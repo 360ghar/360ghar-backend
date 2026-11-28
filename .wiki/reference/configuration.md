@@ -63,7 +63,7 @@ Active contributors: Saksham, Ravi
 |---|---|
 | `FIREBASE_PROJECT_ID` | Firebase project for FCM push. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to the FCM service account JSON. |
-| `ENABLE_NOTIF_SCHEDULER` | Whether to register the notification scheduler job. |
+| `ENABLE_NOTIF_SCHEDULER` | Whether to send the daily 09:00 marketing notification to active users through per-user consent checks. |
 | `NOTIF_SCHED_TZ` | Timezone for notification scheduling (default `Asia/Kolkata`). |
 | `EMAIL_SENDER_ADDRESS`, `EMAIL_SENDER_NAME`, `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` | SMTP relay config. |
 | `SMS_PROVIDER_API_URL`, `SMS_PROVIDER_API_KEY`, `SMS_SENDER_ID` | SMS gateway config (sender ID defaults to `360GHAR`). |

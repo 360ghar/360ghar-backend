@@ -2,7 +2,7 @@
 
 Active contributors: Saksham, Ravi
 
-The notifications system is a multi-channel dispatch pipeline that delivers push (FCM), email, SMS, and in-app notifications. A central type registry in `notification_config.py` declares every notification type with its category, priority, allowed channels, TTL, and frequency cap; the dispatcher computes the effective channel set per user based on their `notification_settings` JSON; and a shared APScheduler job fires daily marketing pushes.
+The notifications system is a multi-channel dispatch pipeline that delivers push (FCM), email, SMS, and in-app notifications. A central type registry in `notification_config.py` declares every notification type with its category, priority, allowed channels, TTL, and frequency cap; the dispatcher computes the effective channel set per user based on their `notification_settings` JSON; and a shared APScheduler job sends a daily marketing message to active users through that per-user consent gate.
 
 ## Directory layout
 
@@ -60,8 +60,8 @@ graph TD
     FCM --> SUPA[Supabase push API]
     SUPA --> FCM_API[(FCM HTTP v1)]
     FCM_API --> Device[User device]
-    Sched[AsyncIOScheduler 09:00 daily] -->|ENABLE_NOTIF_SCHEDULER| MKT[no job: topic channel removed]
-    MKT --> SUPA
+    Sched[AsyncIOScheduler 09:00 daily] -->|ENABLE_NOTIF_SCHEDULER| MKT[active users in batches]
+    MKT --> DISP
     Flat[flatmates events] --> PUSH[push_notification.py]
     PUSH --> DISP
     PUSH --> RT[Supabase Broadcast new_notification]
@@ -74,7 +74,7 @@ Push uses Firebase Cloud Messaging through Supabase's push API. `notifications/f
 
 The flatmates module has its own thin push helper in `push_notification.py` that wraps `dispatch_notification_to_user` for flatmates events (`new_match`, `new_message`, listing approved, visit scheduled/confirmed) and queues a Supabase Realtime `new_notification` broadcast to the user's private flatmates channel.
 
-The scheduler in `notification_scheduler.py` no longer registers a job. Its daily topic push was removed with the topic channel. A scheduled campaign must dispatch per user through `dispatch_notification_to_user`, so the consent gate applies. `ENABLE_NOTIF_SCHEDULER` has no effect.
+The scheduler in `notification_scheduler.py` registers one 09:00 job on the shared scheduler when `ENABLE_NOTIF_SCHEDULER=true`. It selects active users in batches and calls `dispatch_notification_to_users`, so every recipient uses the same channel settings and marketing-consent gate as an admin send. It never uses the removed topic channel.
 
 ## Integration points
 
