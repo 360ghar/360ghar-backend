@@ -189,12 +189,12 @@ async def update_maintenance_status(
         first = exc.errors()[0]
         raise BadRequestException(detail=f"{first['loc'][0]}: {first['msg']}") from None
     updated = await update_pm_maintenance_request(
-        db, actor=actor, request_id=request_id, body=body
+        db,
+        actor=actor,
+        request_id=request_id,
+        body=body,
+        clear_work_order_status=status_norm == "open",
     )
-    if status_norm == "open":
-        # Reopening is the one supported reset that clears a work order.
-        updated.work_order_status = None
-        await db.flush()
     return updated
 
 

@@ -235,8 +235,14 @@ async def update_maintenance_request(
     actor: User,
     request_id: int,
     body: MaintenanceRequestUpdate,
+    clear_work_order_status: bool = False,
 ) -> MaintenanceRequest:
-    """Apply a PATCH. Only keys the client sent change; an explicit null clears a nullable field."""
+    """Apply a PATCH through the PM transition and authorization rules.
+
+    Only keys the client sent change. ``clear_work_order_status`` is an internal
+    service operation used when reopening a request from an agent tool. The
+    public PATCH schema intentionally rejects a null work-order status.
+    """
     req = await db.get(MaintenanceRequest, request_id)
     if not req:
         raise NotFoundException(detail="Maintenance request not found")
@@ -261,6 +267,15 @@ async def update_maintenance_request(
         _check_transition(
             WORK_ORDER_TRANSITIONS, wo_current, body.work_order_status.value, "work order"
         )
+    if clear_work_order_status:
+        if body.request_status is not MaintenanceRequestStatus.open:
+            raise BadRequestException(
+                detail="clear_work_order_status requires an open request status"
+            )
+        if "work_order_status" in sent:
+            raise BadRequestException(
+                detail="clear_work_order_status cannot be combined with work_order_status"
+            )
     for name in ("estimated_cost", "actual_cost"):
         value = getattr(body, name)
         if name in sent and value is not None and value < 0:
@@ -273,6 +288,8 @@ async def update_maintenance_request(
         if name == "request_status" and value is None:
             continue
         setattr(req, name, value)
+    if clear_work_order_status:
+        req.work_order_status = None
 
     await db.flush()
     await db.refresh(req)
