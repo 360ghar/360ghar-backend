@@ -120,7 +120,7 @@ Copy `.env.example` to `.env` and configure. Key variable groups:
 - **Database/Supabase**: `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_*_KEY`
 - **Redis/Cache**: `REDIS_URL`
 - **AI Providers**: `AGNES_AI_API_KEY`, `PERPLEXITY_API_KEY`, `GOOGLE_API_KEY` (embeddings only)
-- **Notifications**: `EMAIL_*`, `SMS_*`, `ENABLE_NOTIF_SCHEDULER`
+- **Notifications**: `EMAIL_*`, `SMS_*`, `ENABLE_NOTIF_SCHEDULER` (daily 09:00 per-user marketing job), `NOTIF_SCHED_TZ`
 - **Vector Search**: `VECTOR_SYNC_ENABLED`, `GEMINI_EMBED_MODEL`
 - **Blog Auto-Publish**: `AUTO_BLOG_ENABLED`, `AUTO_BLOG_CRON`
 - **Serverless/Scale-to-Zero**: `SERVERLESS_ENABLED` (schedulers, cache), `DB_NULL_POOL` (NullPool)

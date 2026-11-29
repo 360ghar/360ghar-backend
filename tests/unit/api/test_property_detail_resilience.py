@@ -40,6 +40,9 @@ async def test_property_detail_view_count_failure_does_not_skip_user_enrichment(
         "app.api.api_v1.endpoints.properties.get_property",
         new=AsyncMock(return_value=property_data),
     ), patch(
+        "app.api.api_v1.endpoints.properties.attach_tour_links",
+        new=AsyncMock(),
+    ), patch(
         "app.api.api_v1.endpoints.properties.increment_property_view_count",
         new=AsyncMock(side_effect=Exception("statement timeout")),
     ), patch(
