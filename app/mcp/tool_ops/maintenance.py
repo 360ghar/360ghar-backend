@@ -23,7 +23,6 @@ from app.models.pm_maintenance import MaintenanceRequest
 from app.models.users import User
 from app.schemas.pagination import encode_cursor, read_offset, trim_offset_lookahead
 from app.schemas.pm_maintenance import MaintenanceRequestUpdate
-from app.schemas.user import User as UserSchema
 from app.services.pm_maintenance import create_maintenance_request as create_pm_maintenance_request
 from app.services.pm_maintenance import update_maintenance_request as update_pm_maintenance_request
 
@@ -131,7 +130,7 @@ def _parse_scheduled(value: str | datetime | None) -> datetime | None:
 async def update_maintenance_status(
     db: AsyncSession,
     *,
-    actor: User | UserSchema,
+    actor: User,
     request_id: int,
     status: str,
     notes: str | None = None,
@@ -189,7 +188,7 @@ async def update_maintenance_status(
     except ValidationError as exc:
         first = exc.errors()[0]
         raise BadRequestException(detail=f"{first['loc'][0]}: {first['msg']}") from None
-    updated = await update_pm_maintenance_request(  # type: ignore[arg-type]
+    updated = await update_pm_maintenance_request(
         db, actor=actor, request_id=request_id, body=body
     )
     if status_norm == "open":
