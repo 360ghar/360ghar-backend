@@ -52,6 +52,8 @@ class Tour(Base):
         Index("idx_tours_user_id", "user_id"),
         Index("idx_tours_status", "status"),
         Index("idx_tours_user_status", "user_id", "status"),
+        # Mirrors supabase/migrations/20261027000000_tour_property_link.sql.
+        Index("idx_tours_property_id", "property_id"),
         # Mirrors supabase/migrations/20260723000000_tour_short_code.sql (partial unique index).
         Index(
             "idx_tours_short_code",
@@ -64,6 +66,10 @@ class Tour(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # The listing this tour shows. A property delete unlinks the tour; it does not delete it.
+    property_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("properties.id", ondelete="SET NULL"), nullable=True
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

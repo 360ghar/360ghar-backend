@@ -14,14 +14,18 @@ restartPolicyMaxRetries = 3
 [deploy.env]
 ENVIRONMENT = "production"
 DEBUG = "false"
+# Serverless controls in-process schedulers only. DB pooling is separate:
+# NullPool removed the client-side cap, so every concurrent request became a
+# Supavisor client and the pooler hit its 200-connection limit (EMAXCONN).
 SERVERLESS_ENABLED = "true"
-# Burst headroom for the app-side pool (DB_NULL_POOL is false). Overflow
-# connections open per use and close on return. The SSE chat uses the BG pool.
-DB_MAX_OVERFLOW = "10"
-# Main pool: wait at most 5 s for a connection, then answer 503. The web Worker gives up
-# after 6 s; uvicorn does not cancel the handler then, so a longer wait only queues work
-# nobody reads. The Railway service variable must carry the same value (it wins over this
-# file). The background pool (jobs, SSE chat) keeps DB_BG_POOL_TIMEOUT (default 15 s).
+DB_USE_NULL_POOL = "false"
+DB_POOL_SIZE = "8"
+DB_MAX_OVERFLOW = "2"
+DB_BG_POOL_SIZE = "2"
+DB_BG_MAX_OVERFLOW = "0"
 DB_POOL_TIMEOUT = "5"
-DB_BG_MAX_OVERFLOW = "8"
+# Budget allows up to 10 replicas at 12 clients each; DB_REPLICA_COUNT must
+# match the actual Railway replica count so startup can enforce it.
+DB_POOLER_CLIENT_BUDGET = "120"
+DB_REPLICA_COUNT = "1"
 PUBLIC_BASE_URL = "https://api.360ghar.com"

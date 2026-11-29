@@ -15285,6 +15285,66 @@
         ]
       }
     },
+    "/api/v1/flatmates/maintenance/pause-stale-listings": {
+      "post": {
+        "tags": [
+          "flatmates-admin"
+        ],
+        "summary": "Pause stale flatmate listings (cron)",
+        "description": "Auto-pause flatmate/PG listings that have not been updated recently.\n\nCron-only (``X-Cron-Secret``). Runs nightly from\n``.github/workflows/flatmates-maintenance-nightly.yml``; it used to run\ninline on every property browse/search/recommendation request and on the\nadmin moderation queue, which opened a write transaction (and a Supavisor\nclient) before the search cache was even checked.",
+        "operationId": "pause_stale_listings_api_v1_flatmates_maintenance_pause_stale_listings_post",
+        "parameters": [
+          {
+            "name": "x-cron-secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Cron-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaleListingPauseResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications/devices/register": {
       "post": {
         "tags": [
@@ -57613,6 +57673,28 @@
               }
             ],
             "title": "Compatibility Score"
+          },
+          "tour_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Id"
+          },
+          "tour_cover_pano_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Cover Pano Url"
           }
         },
         "type": "object",
@@ -59231,6 +59313,28 @@
             ],
             "title": "Compatibility Score"
           },
+          "tour_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Id"
+          },
+          "tour_cover_pano_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Cover Pano Url"
+          },
           "user_has_scheduled_visit": {
             "anyOf": [
               {
@@ -60804,6 +60908,17 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
           },
           "title": {
             "type": "string",
@@ -64550,6 +64665,20 @@
         "title": "StaircaseInfo",
         "description": "Information about staircase."
       },
+      "StaleListingPauseResult": {
+        "properties": {
+          "paused": {
+            "type": "integer",
+            "title": "Paused"
+          }
+        },
+        "type": "object",
+        "required": [
+          "paused"
+        ],
+        "title": "StaleListingPauseResult",
+        "description": "How many flatmate/PG listings the maintenance job auto-paused."
+      },
       "StampDutyCalculationRequest": {
         "properties": {
           "property_value": {
@@ -65394,6 +65523,17 @@
             "type": "string",
             "title": "Id"
           },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -65825,6 +65965,19 @@
                 "type": "null"
               }
             ]
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Listing this tour shows. The caller must own it."
           }
         },
         "additionalProperties": false,
@@ -66290,6 +66443,19 @@
               }
             ],
             "title": "Thumbnail Url"
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Listing this tour shows. null unlinks it."
           }
         },
         "additionalProperties": false,
@@ -66312,6 +66478,17 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
           },
           "title": {
             "type": "string",

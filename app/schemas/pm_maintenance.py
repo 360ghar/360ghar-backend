@@ -31,7 +31,7 @@ class MaintenanceRequestUpdate(PatchModel):
     request_status: Annotated[MaintenanceRequestStatus | None, NotNullable] = None
     urgency: Annotated[MaintenanceUrgency | None, NotNullable] = None
     assigned_agent_id: int | None = None
-    work_order_status: WorkOrderStatus | None = None
+    work_order_status: Annotated[WorkOrderStatus | None, NotNullable] = None
     estimated_cost: Annotated[Money | None, Field(ge=0)] = None
     actual_cost: Annotated[Money | None, Field(ge=0)] = None
     scheduled_for: UtcDateTime | None = None

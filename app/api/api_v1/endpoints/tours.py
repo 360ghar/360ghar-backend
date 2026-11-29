@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.api_v1.dependencies.auth import get_current_active_user
 from app.core.database import get_db
 from app.core.logging import get_logger
-from app.models.enums import TourStatus
+from app.models.enums import TourStatus, UserRole
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     PublicTourWithScenes,
@@ -90,6 +90,7 @@ async def create_tour(
         db=db,
         user_id=current_user.id,
         data=tour_data,
+        is_admin=current_user.role == UserRole.admin,
     )
     return tour
 
@@ -138,6 +139,7 @@ async def update_tour(
         tour_id=tour_id,
         user_id=current_user.id,
         data=tour_data,
+        is_admin=current_user.role == UserRole.admin,
     )
 
 

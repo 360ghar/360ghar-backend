@@ -8,12 +8,14 @@ Active contributors: Saksham, Ravi
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Postgres connection string. SQLAlchemy converts `postgresql://`/`postgres://` to `postgresql+psycopg://`. Railway/serverless Supabase deploys must use the transaction pooler on port `6543`; the shared pooler session-mode URL on port `5432` is rejected in production. |
-| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` | Main pool tuning (HTTP/MCP traffic). Ignored when `DB_NULL_POOL=true`. Defaults are `4`, `0`, `10`, `180`. Railway production sets `DB_MAX_OVERFLOW=10` and `DB_POOL_TIMEOUT=5` (under the web Worker's 6 s timeout); connections past the pool size open per use and close on return. |
-| `DB_NULL_POOL` | When `true`, both engines use `NullPool`: a new pooler connection per session, for hosts that scale to zero. Default `false`. A scale-to-zero host sets both `DB_NULL_POOL=true` and `SERVERLESS_ENABLED=true`; `DB_NULL_POOL` alone leaves the in-process schedulers running. A long-running container keeps it `false`: per-session connects add 10-50 ms and Supavisor connect/auth log lines on every request. |
-| `DB_BG_POOL_SIZE`, `DB_BG_MAX_OVERFLOW`, `DB_BG_POOL_TIMEOUT` | Background pool tuning (schedulers, scrapers, assistant SSE streams). Defaults are `1`, `0`, `15`. Railway production sets `DB_BG_MAX_OVERFLOW=8` so concurrent chats do not queue. |
-| `DB_READ_STATEMENT_TIMEOUT_MS` | Per-request statement timeout (ms, default `8000`) for interactive read endpoints like property search. Applied via `SET LOCAL` so a stalled query fails fast and frees its pooler connection instead of holding it until the 2-minute server default. `0` disables the guardrail. |
-| `SERVERLESS_ENABLED` | When `true`, skips schedulers and falls back to in-memory cache. It does not choose the pool; see `DB_NULL_POOL`. Use this with Supabase transaction pooling (`:6543`) in Railway production. |
+| `DATABASE_URL` | Postgres connection string. SQLAlchemy converts `postgresql://`/`postgres://` to `postgresql+psycopg://`. Railway/serverless Supabase deploys must use the transaction pooler on port `6543`; a Supabase pooler URL on any other port is rejected in production. |
+| `DB_USE_NULL_POOL` | Use SQLAlchemy `NullPool` (one physical connection per request) instead of the bounded `AsyncAdaptedQueuePool`. Default `false`. Only enable on a platform that cannot hold connections open for scale-to-zero; under `NullPool` every concurrent request becomes a Supavisor client, so the pooler's 200-slot limit surfaces as `EMAXCONN`. Independent of `SERVERLESS_ENABLED`. |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` | Main pool tuning (HTTP/MCP traffic). Defaults are `8`, `2`, `10`, `180`; production (`railway.toml`) sets `DB_POOL_TIMEOUT=5`. Inert when `DB_USE_NULL_POOL=true`. |
+| `DB_BG_POOL_SIZE`, `DB_BG_MAX_OVERFLOW` | Background pool tuning (schedulers, scrapers, long-running tasks). Defaults are `2`, `0`. |
+| `DB_POOLER_CLIENT_BUDGET` | Supavisor client slots shared by every replica. Startup refuses to run in production when `DB_REPLICA_COUNT × (DB_POOL_SIZE + DB_MAX_OVERFLOW + DB_BG_POOL_SIZE + DB_BG_MAX_OVERFLOW)` exceeds it; other environments log a warning. Default `120`, leaving headroom below Supavisor's hard limit of 200 for migrations and scripts. |
+| `DB_REPLICA_COUNT` | Expected number of application replicas. Set explicitly because the process cannot discover Railway's replica count. Default `1`. |
+| `DB_READ_STATEMENT_TIMEOUT_MS` | Per-request statement timeout (ms, default `8000`) for interactive read endpoints like property search. Applied at connection open via libpq `options`, and re-applied inside the transaction (`SET LOCAL` via `apply_statement_timeout`) by uncached property searches — the Supavisor transaction pooler does not reliably honour startup options, so a stalled query fails fast and frees its pooler connection instead of holding it until the 2-minute server default. `0` disables the guardrail. |
+| `SERVERLESS_ENABLED` | When `true`, skips in-process schedulers and falls back to the in-memory cache backend so the service can scale to zero. It no longer selects the DB pool — use `DB_USE_NULL_POOL` for that. Use Supabase transaction pooling (`:6543`) in Railway. |
 | `SUPABASE_URL` | Supabase project URL. Used for JWKS fetch, auth introspection, push notifications. |
 | `SUPABASE_PUBLISHABLE_KEY` | Supabase anon/publishable key. |
 | `SUPABASE_SECRET_KEY` | Supabase service-role key (admin operations like user deletion). |
@@ -98,7 +100,7 @@ Active contributors: Saksham, Ravi
 | `SECRET_KEY`, `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES` | App-level secret and JWT config (informational - Supabase controls actual token expiry). |
 | `PUBLIC_BASE_URL` | Public API URL for OAuth metadata, MCP resource URIs, share previews. Required in production. |
 | `PUBLIC_APP_URL` | Frontend URL for share previews. |
-| `COMPANY_CONTACT_NUMBER` | Company phone shown as a listing contact to guests and to signed-in users with no active relationship manager (and to agents when the owner has no active agent with a number). Defaults to `+919999900876`. |
+| `COMPANY_CONTACT_NUMBER` | Company phone shown as a listing contact to viewers who are not the owner or an admin, when the listing has no assigned agent. Unset means no fallback contact. |
 | `SENTRY_DSN` | Sentry project DSN. When unset, error tracking is disabled. |
 | `SENTRY_ENABLE_TRACING` | Enables Sentry performance tracing. Defaults to `false` so small-tier deployments send errors only unless explicitly opted in. |
 | `SENTRY_TRACES_SAMPLE_RATE` | Performance sample rate used only when `SENTRY_ENABLE_TRACING=true`. Defaults to `0.05` when tracing is enabled and no explicit rate is set. |

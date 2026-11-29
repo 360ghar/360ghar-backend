@@ -559,6 +559,10 @@ class Property(PropertyInDB):
     distance_km: float | None = None  # For location-based searches
     liked: bool | None = None  # For swipe history - indicates if user liked this property
     compatibility_score: float | None = None  # Auth-aware score vs current user
+    # Set by attach_tour_links on the list and detail routes. Null when no public tour
+    # is linked. The cover is the first scene's panorama (equirectangular image URL).
+    tour_id: str | None = None
+    tour_cover_pano_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

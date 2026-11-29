@@ -13,22 +13,34 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.logging import get_logger
 from app.core.utils import utc_now
 from app.core.websocket import manager as ws_manager
-from app.models.enums import AIJobType
+from app.models.enums import AIJobStatus, AIJobType
 from app.models.tours import AIJob
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.tour import validate_ai_result
 
 logger = get_logger(__name__)
 
-TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "cancelled"})
+TERMINAL_JOB_STATUSES = frozenset(
+    status.value for status in (AIJobStatus.completed, AIJobStatus.failed, AIJobStatus.cancelled)
+)
 
 
 class AIJobCancelledError(Exception):
     """Raised inside a worker when its job was cancelled. The worker stops and writes nothing more."""
+
+
+def _validate_job_update(status: str, progress: int) -> AIJobStatus:
+    try:
+        status_value = AIJobStatus(status)
+    except ValueError as exc:
+        raise BadRequestException(detail=f"Invalid AI job status: {status}") from exc
+    if not 0 <= progress <= 100:
+        raise BadRequestException(detail="AI job progress must be between 0 and 100")
+    return status_value
 
 
 async def create_ai_job(
@@ -69,6 +81,8 @@ async def update_job_status(
     A cancelled job raises ``AIJobCancelledError`` so the worker stops. Any other
     terminal job ignores the write, so a late worker cannot move it out of that state.
     """
+    status_value = _validate_job_update(status, progress)
+
     # populate_existing: the worker session keeps AIJob in its identity map, and a
     # cancel from another session must be seen on the next write. FOR UPDATE makes the
     # status check and the write atomic with cancel_ai_job, which locks the same row.
@@ -92,21 +106,21 @@ async def update_job_status(
         logger.info("AI job %s is %s; ignoring %s update", job_id, job.status, status)
         return job
 
-    if result and status == "completed":
+    if result and status_value == AIJobStatus.completed:
         # Completed results must match the schema for the job type (see schemas.tour).
         # Validate before any field changes, so a failure leaves the job as it was.
         result = validate_ai_result(job.job_type, result)
 
-    job.status = status
+    job.status = status_value.value
     job.progress = progress
 
     if increment_retry:
         job.retry_count = (job.retry_count or 0) + 1
 
-    if status == "processing" and not job.started_at:
+    if status_value == AIJobStatus.processing and not job.started_at:
         job.started_at = utc_now()
 
-    if status in ("completed", "failed", "cancelled"):
+    if status_value in (AIJobStatus.completed, AIJobStatus.failed, AIJobStatus.cancelled):
         job.completed_at = utc_now()
 
     if result:
@@ -121,7 +135,7 @@ async def update_job_status(
     # Broadcast update via WebSocket
     try:
         ws_update = {
-            "status": status,
+            "status": status_value.value,
             "progress": progress,
             "result": result,
             "error_message": error_message,
@@ -129,9 +143,9 @@ async def update_job_status(
         await ws_manager.send_job_update(job_id, ws_update)
 
         # Send completion/error notifications to user
-        if status == "completed" and result:
+        if status_value == AIJobStatus.completed and result:
             await ws_manager.broadcast_job_completion(job_id, job.user_id, result)
-        elif status == "failed" and error_message:
+        elif status_value == AIJobStatus.failed and error_message:
             await ws_manager.broadcast_job_error(job_id, job.user_id, error_message)
     except Exception as e:
         # Don't fail the job update if WebSocket broadcast fails

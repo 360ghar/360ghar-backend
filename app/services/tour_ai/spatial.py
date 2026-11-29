@@ -51,11 +51,13 @@ SPATIAL_SYSTEM_PROMPT = (
     "1 = right edge) and the opening's FLOOR point as floor_y_fraction in [0,1] "
     "(0 = top, 1 = bottom; a doorway threshold floor is usually 0.6-0.8).\n\n"
     "Rules:\n"
-    "- Classify the room from PIXELS, never assume from any filename hint.\n"
+    "- Classify the room from the pixels and the filename hint together.\n"
     "- An opening is a physical doorway (open or closed), an open archway, a glass sliding "
     "door to a balcony/terrace, or a passage. Do NOT report plain windows, mirrors, walls, "
     "curtains, or furniture as openings. DO report stairs (specify if they go UP or DOWN).\n"
-    "- BE CONSERVATIVE: Most rooms only have 1 or 2 doorways. Do NOT hallucinate doorways.\n"
+    "- Report EVERY traversable opening you can see, including open-plan connections with no "
+    "door frame (e.g. a living area that flows into a kitchen or dining area). Do NOT invent "
+    "openings that are not visible.\n"
     "- NEVER return multiple openings for the same physical doorway. Group them into one.\n"
     "- For each opening, say which room type is visible THROUGH it (leads_to_room_type) "
     "and your confidence. If the door is closed/unknown, set leads_to_room_type to null.\n"
@@ -68,7 +70,12 @@ SPATIAL_SYSTEM_PROMPT = (
 
 def _build_user_prompt(filename_hint: str | None) -> str:
     room_list = ", ".join(ROOM_TYPES)
-    hint = f"\nWeak filename hint (may be WRONG, verify from pixels): {filename_hint}" if filename_hint else ""
+    hint = (
+        f"\nFilename hint from the uploader (usually correct): {filename_hint}. "
+        "Use it for room_type unless the pixels clearly show a different room."
+        if filename_hint
+        else ""
+    )
     return (
         "Analyse this 360 panorama and return JSON with this exact shape:\n"
         "{\n"
@@ -105,6 +112,16 @@ def _frac_to_floor_pitch(y_fraction: float | None) -> float:
         return NAV_PITCH_DEFAULT
     pitch = 90.0 - min(1.0, max(0.0, float(y_fraction))) * 180.0
     return round(min(NAV_PITCH_MAX, max(NAV_PITCH_MIN, pitch)), 1)
+
+
+PUCK_PITCH_MIN = -40.0
+PUCK_PITCH_MAX = 5.0
+
+
+def _frac_to_puck_pitch(y_fraction: float) -> float:
+    """Pitch for a puck placed inside an opening (may be above the floor to clear furniture)."""
+    pitch = 90.0 - min(1.0, max(0.0, float(y_fraction))) * 180.0
+    return round(min(PUCK_PITCH_MAX, max(PUCK_PITCH_MIN, pitch)), 1)
 
 
 async def analyze_panorama(
@@ -177,6 +194,118 @@ async def analyze_panorama(
         "facing_yaw": facing_yaw,
         "openings": openings,
     }
+
+
+REFINE_WINDOW_DEG = 120.0
+REFINE_MAX_SHIFT_DEG = 40.0
+
+
+def crop_around_yaw(image_bytes: bytes, yaw: float, window_deg: float = REFINE_WINDOW_DEG) -> tuple[bytes, int]:
+    """Return a JPEG crop of the panorama centred on ``yaw`` (wraps across the seam), and its width."""
+    import io
+
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    w, h = img.size
+    center_x = (yaw + 180.0) / 360.0 * w
+    half = window_deg / 360.0 * w / 2
+    left = int(round(center_x - half)) % w
+    crop_w = int(round(2 * half))
+    # Tile the panorama twice side by side so a window across the seam is one slice.
+    tiled = Image.new("RGB", (w * 2, h))
+    tiled.paste(img, (0, 0))
+    tiled.paste(img, (w, 0))
+    crop = tiled.crop((left, 0, left + crop_w, h))
+    buf = io.BytesIO()
+    crop.save(buf, format="JPEG", quality=85)
+    return buf.getvalue(), crop_w
+
+
+def crop_fraction_to_yaw(center_yaw: float, x_fraction: float, window_deg: float = REFINE_WINDOW_DEG) -> float:
+    """Map an x position inside a crop made by :func:`crop_around_yaw` back to panorama yaw."""
+    x = min(1.0, max(0.0, float(x_fraction)))
+    yaw = center_yaw + (x - 0.5) * window_deg
+    return round(((yaw + 180.0) % 360.0) - 180.0, 1)
+
+
+def _angle_diff(a: float, b: float) -> float:
+    d = abs(a - b) % 360.0
+    return min(d, 360.0 - d)
+
+
+async def refine_openings(
+    provider: Any,
+    image_base64: str,
+    room_type: str,
+    openings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Second vision pass: re-centre each opening on a crop around its coarse yaw.
+
+    The full-width panorama gives coarse x positions (often 10-20 deg off, or snapped
+    to the seam). A crop centred on the candidate lets the model place the doorway
+    centre and threshold precisely, and confirm or correct the room it leads to.
+    Openings are never dropped here; only position and target are corrected.
+    """
+    import base64
+
+    # ponytail: one vision call per opening (~3-5 per panorama); batch crops if cost matters.
+    image_bytes = base64.b64decode(image_base64)
+    room_list = ", ".join(ROOM_TYPES)
+    refined: list[dict[str, Any]] = []
+    for op in openings:
+        crop, _ = crop_around_yaw(image_bytes, op["yaw"])
+        hint = op.get("leads_to_room_type") or "unknown"
+        prompt = (
+            f"This is a {int(REFINE_WINDOW_DEG)}-degree slice of a 360 photo taken in a {room_type}. "
+            f"A traversable opening (doorway, archway, glass door, passage or open-plan connection) "
+            f"was detected near the horizontal CENTER, reportedly leading to: {hint}.\n"
+            "Return STRICT JSON: {\n"
+            '  "kind": one of ["door", "open_plan", "archway", "glass_door", "passage", "not_an_opening"] '
+            "(not_an_opening = wardrobe, cupboard, window, mirror, wall or furniture),\n"
+            '  "x_fraction": 0.0-1.0 horizontal CENTER of that opening in THIS slice,\n'
+            '  "puck_y_fraction": 0.0-1.0 a point INSIDE the opening (on the door leaf, the floor just past '
+            "the threshold, or the open space through it) that is NOT covered by sofas, tables, chairs, "
+            "beds or other furniture; prefer the lowest such point,\n"
+            f'  "leads_to_room_type": one of [{room_list}] or null, judged from what is visible through it,\n'
+            '  "leads_to_confidence": 0.0-1.0\n'
+            "}"
+        )
+        messages = [AIMessage(role=AIRole.USER, content=prompt)]
+        vision = VisionInput(image_base64=base64.b64encode(crop).decode("utf-8"), mime_type="image/jpeg")
+        try:
+            raw = await _complete_json_with_retry(provider, messages, vision)
+        except Exception as exc:
+            logger.info("spatial: refine call failed at yaw %s, keeping coarse: %s", op["yaw"], exc)
+            refined.append(op)
+            continue
+        new = dict(op)
+        if raw.get("kind") == "not_an_opening":
+            # A "door" that is really a wardrobe or cupboard: drop it. Open-plan and passage
+            # candidates are often misjudged on a crop, so those stay at their coarse position.
+            if op.get("type") in ("door", "other"):
+                continue
+            refined.append(new)
+            continue
+        if raw.get("x_fraction") is not None:
+            yaw = crop_fraction_to_yaw(op["yaw"], raw["x_fraction"])
+            # A large jump means the model locked onto a different opening; keep coarse.
+            if _angle_diff(yaw, op["yaw"]) <= REFINE_MAX_SHIFT_DEG:
+                new["yaw"] = yaw
+        if raw.get("puck_y_fraction") is not None:
+            new["pitch"] = _frac_to_puck_pitch(raw["puck_y_fraction"])
+        leads = raw.get("leads_to_room_type")
+        leads = str(leads).strip().lower().replace(" ", "_") if leads else None
+        if leads in ROOM_TYPES and float(raw.get("leads_to_confidence") or 0) >= new["leads_to_confidence"]:
+            new["leads_to_room_type"] = leads
+            new["leads_to_confidence"] = float(raw.get("leads_to_confidence") or 0)
+        refined.append(new)
+    # Two candidates may converge on one doorway after refinement; keep the more confident.
+    out: list[dict[str, Any]] = []
+    for op in sorted(refined, key=lambda o: -o["leads_to_confidence"]):
+        if all(_angle_diff(op["yaw"], o["yaw"]) >= 8.0 for o in out):
+            out.append(op)
+    return out
 
 
 def _title_from_type(room_type: str) -> str:
@@ -319,10 +448,14 @@ def build_graph(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
             has_reciprocal = any(h["target_scene_id"] == s["id"] for h in target_scene["hotspots"])
             if has_reciprocal:
                 continue
-            # Prefer an opening in target that points back at this room type.
-            op = _best_opening_for(target_scene, s["room_type"])
+            # Back-link only on an opening that points at this room, or one still free.
+            # If the target has neither, its doors are all taken by other rooms, so the
+            # forward link is unsupported: drop it. Pass 3 restores reachability.
+            op = _reciprocal_opening(target_scene, s["room_type"])
             if op is None:
-                continue  # leave one-way; still reachable elsewhere
+                if target_scene["openings"]:
+                    s["hotspots"].remove(hs)
+                continue  # no openings detected at all: keep one-way, nothing contradicts it
             _add_hotspot(target_scene, s["id"], op, s["title"])
 
     # Pass 3: connectivity repair (every scene reachable from the start scene).
@@ -430,6 +563,18 @@ def _best_opening_for(scene: dict[str, Any], target_room_type: str) -> dict[str,
     pool = matching or scene["openings"]
     free = [o for o in pool if o["yaw"] not in used_yaws]
     pool = free or pool
+    if not pool:
+        return None
+    return cast(dict[str, Any], max(pool, key=lambda o: o.get("leads_to_confidence", 0.0)))
+
+
+def _reciprocal_opening(scene: dict[str, Any], target_room_type: str) -> dict[str, Any] | None:
+    """Opening in ``scene`` for a back-link: one that leads to ``target_room_type``,
+    else one with no puck on it yet. None when every opening is taken by another room."""
+    used = [h["position"]["yaw"] for h in scene["hotspots"]]
+    free = [o for o in scene["openings"] if all(_angle_diff(o["yaw"], y) >= 8.0 for y in used)]
+    matching = [o for o in scene["openings"] if o.get("leads_to_room_type") == target_room_type]
+    pool = [o for o in matching if o in free] or matching or free
     if not pool:
         return None
     return cast(dict[str, Any], max(pool, key=lambda o: o.get("leads_to_confidence", 0.0)))
@@ -657,12 +802,24 @@ async def analyze_and_build_scenes(
         )
         return analysis
 
-    results = await asyncio.gather(*[_analyze_one(p) for p in panoramas])
+    async def _analyze_and_refine(p: dict[str, Any]) -> dict[str, Any] | None:
+        analysis = await _analyze_one(p)
+        if analysis is None or not analysis["openings"]:
+            return analysis
+        try:
+            async with _VISION_SEMAPHORE:
+                analysis["openings"] = await refine_openings(
+                    provider, p["image_base64"], analysis["room_type"], analysis["openings"]
+                )
+        except Exception as exc:
+            logger.warning("spatial: refine failed for %s, keeping coarse openings: %s", p.get("key"), exc)
+        return analysis
+
+    results = await asyncio.gather(*[_analyze_and_refine(p) for p in panoramas])
     analyses = [r for r in results if r is not None]
 
     if not analyses:
         raise RuntimeError("spatial: all panorama analyses failed")
-
     scenes = assign_scene_ids(analyses)
     build_graph(scenes)
     return scenes

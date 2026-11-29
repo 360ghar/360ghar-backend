@@ -99,7 +99,7 @@ class AgnesProvider(AIProvider):
             "model": self.config.model,
             "messages": self._build_messages(messages, vision_input),
             "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens,
+            "max_tokens": min(self.config.max_tokens, 4096),  # Agnes rejects > 4096
         }
 
         client = self._get_http_client()
@@ -133,7 +133,7 @@ class AgnesProvider(AIProvider):
             "model": self.config.model,
             "messages": self._build_messages(messages, vision_input),
             "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens,
+            "max_tokens": min(self.config.max_tokens, 4096),  # Agnes rejects > 4096
         }
 
         if json_schema:
