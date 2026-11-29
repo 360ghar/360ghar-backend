@@ -1,11 +1,13 @@
 """Create, read, update, delete operations for properties."""
 
+import dataclasses
 from collections.abc import Iterable
 from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import DateTime, func, select, update
 from sqlalchemy import delete as sa_delete
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,10 +30,13 @@ from app.models.enums import (
     ImageCategory,
     PropertyPurpose,
     PropertyType,
+    TourStatus,
+    TourVisibility,
     UserRole,
     VisitStatus,
 )
 from app.models.properties import Amenity, Property, PropertyAmenity, PropertyImage
+from app.models.tours import Scene, Tour
 from app.models.users import User as UserModel
 from app.repositories.property_repository import PropertyRepository
 from app.schemas.amenity import Amenity as AmenitySchema
@@ -56,7 +61,12 @@ from app.services.property.helpers import (
     validate_listing_contract,
 )
 from app.services.property.keyset import KeySpec, keyset_after
-from app.services.visibility import PUBLIC_LISTING_PREFERENCE_KEYS, public_listing_preferences
+from app.services.visibility import (
+    PUBLIC_LISTING_PREFERENCE_KEYS,
+    Viewer,
+    as_viewer,
+    public_listing_preferences,
+)
 from app.utils.validators import ValidationUtils
 
 logger = get_logger(__name__)
@@ -389,6 +399,33 @@ async def create_property(
         raise
 
 
+async def load_viewer(db: AsyncSession, user: Viewer | Any | None) -> Viewer:
+    """The viewer with their active relationship manager (users.agent_id) set as ``manager``.
+
+    mask_owner_contact shows that manager's number to a signed-in viewer. A viewer built
+    without this call gets the company number, so the owner's number never leaks.
+    """
+    viewer = as_viewer(user)
+    if getattr(viewer.user, "agent_id", None) is None or viewer.is_admin or viewer.is_agent:
+        return viewer
+    # Read the current assignment: a cached auth snapshot's agent_id can be stale.
+    stmt = (
+        select(Agent)
+        .join(UserModel, UserModel.agent_id == Agent.id)
+        .where(UserModel.id == viewer.id, Agent.is_active.is_(True))
+    )
+    try:
+        # A savepoint, so a failed lookup does not abort the request's transaction.
+        async with db.begin_nested():
+            agent = (await db.execute(stmt)).scalar_one_or_none()
+    except SQLAlchemyError:
+        logger.warning("Relationship manager lookup failed for user %s", viewer.id, exc_info=True)
+        return viewer
+    if agent is None:
+        return viewer
+    return dataclasses.replace(viewer, manager=PropertyAgent.model_validate(agent))
+
+
 async def attach_owner_agents(
     db: AsyncSession, props: Iterable[PropertySchema | dict[str, Any] | None]
 ) -> None:
@@ -420,6 +457,54 @@ async def attach_owner_agents(
             prop["agent"] = ref.model_dump(mode="json")
         else:
             prop.agent = ref
+
+
+async def attach_tour_links(
+    db: AsyncSession, props: Iterable[PropertySchema | dict[str, Any] | None]
+) -> None:
+    """Set ``tour_id`` and ``tour_cover_pano_url`` on each listing from its linked tour.
+
+    One query for all listings. Only a tour any viewer may open counts (published, not
+    private, not deleted); with several, the most recently published wins. The cover is
+    the image_url of that tour's first scene by order_index. Runs after the cache reads,
+    so a link change shows at once. Mutates schemas or list-row dicts in place.
+    """
+    found = [p for p in props if p is not None]
+
+    def id_of(prop: PropertySchema | dict[str, Any]) -> Any:
+        return prop.get("id") if isinstance(prop, dict) else prop.id
+
+    property_ids = list({id_of(p) for p in found} - {None})
+    if not property_ids:
+        return
+    cover_url = (
+        select(Scene.image_url)
+        .where(Scene.tour_id == Tour.id)
+        .order_by(Scene.order_index, Scene.id)
+        .limit(1)
+        .correlate(Tour)
+        .scalar_subquery()
+    )
+    result = await db.execute(
+        select(Tour.property_id, Tour.id, cover_url)
+        .where(
+            Tour.property_id.in_(property_ids),
+            Tour.deleted_at.is_(None),
+            Tour.status == TourStatus.published,
+            Tour.visibility != TourVisibility.private,
+        )
+        .distinct(Tour.property_id)
+        .order_by(Tour.property_id, Tour.published_at.desc().nulls_last(), Tour.id)
+    )
+    links = {property_id: (tour_id, url) for property_id, tour_id, url in result.tuples().all()}
+    for prop in found:
+        tour_id, url = links.get(id_of(prop), (None, None))
+        if isinstance(prop, dict):
+            prop["tour_id"] = tour_id
+            prop["tour_cover_pano_url"] = url
+        else:
+            prop.tour_id = tour_id
+            prop.tour_cover_pano_url = url
 
 
 async def get_property(db: AsyncSession, property_id: int) -> PropertyDetail:

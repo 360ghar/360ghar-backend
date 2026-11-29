@@ -47,17 +47,20 @@ from app.schemas.property import (
     UnifiedPropertyFilter,
 )
 from app.schemas.user import User as UserSchema
+from app.services.ai.nl_search import register_filter_builder
 from app.services.auth_user_cache import AuthUserSnapshot
 from app.services.content.property_summary import generate_property_content
 from app.services.flatmates.compatibility import calculate_property_compatibility_score
 from app.services.property import (
     attach_owner_agents,
+    attach_tour_links,
     create_property,
     delete_property,
     get_property,
     get_property_recommendations,
     increment_property_view_count,
     list_user_properties,
+    load_viewer,
     update_property,
 )
 from app.services.property.search_orchestration import (
@@ -252,6 +255,9 @@ def build_property_filters(
         raise RequestValidationError(_query_filter_errors(exc)) from exc
 
 
+register_filter_builder(build_property_filters)
+
+
 @router.post(
     "",
     response_model=Property,
@@ -344,6 +350,7 @@ async def get_my_properties(
         with_total=page.include_total,
     )
     await attach_owner_agents(db, rows)
+    await attach_tour_links(db, rows)
     return build_cursor_page(
         mask_owner_contacts(rows, current_user),
         limit=page.limit,
@@ -375,7 +382,7 @@ async def get_properties_list(
 
     binding = _filter_binding(filters)
     cursor_payload = page.decoded(binding)
-    logger.info(
+    logger.debug(
         "Property search request",
         extra={
             "user": user_id or "anonymous",
@@ -395,14 +402,15 @@ async def get_properties_list(
         endpoint_name="get_properties_list",
         unavailable_detail="Property search is temporarily unavailable. Please retry shortly.",
     )
+    await attach_tour_links(db, rows)
 
-    logger.info(
+    logger.debug(
         "Property search completed — found %s properties",
         len(rows),
     )
 
     return build_cursor_page(
-        mask_owner_contacts(rows, current_user),
+        mask_owner_contacts(rows, await load_viewer(db, current_user)),
         limit=page.limit,
         next_payload=next_payload,
         total=total,
@@ -444,8 +452,9 @@ async def semantic_property_search(
         endpoint_name="semantic_property_search",
         unavailable_detail="Semantic search is temporarily unavailable. Please retry shortly.",
     )
+    await attach_tour_links(db, rows)
     return build_cursor_page(
-        mask_owner_contacts(rows, current_user),
+        mask_owner_contacts(rows, await load_viewer(db, current_user)),
         limit=page.limit,
         next_payload=next_payload,
         total=total,
@@ -485,8 +494,9 @@ async def get_recommendations(
             page.limit,
             with_total=page.include_total,
         )
+        await attach_tour_links(db, rows)
         return build_cursor_page(
-            mask_owner_contacts(rows, current_user),
+            mask_owner_contacts(rows, await load_viewer(db, current_user)),
             limit=page.limit,
             next_payload=next_payload,
             total=total,
@@ -547,6 +557,7 @@ async def get_property_details(
 
     # The detail response carries the viewer's own visit fields. Other responses do not.
     detail = property_data
+    await attach_tour_links(db, [detail])
 
     # If user is authenticated, enrich with user-specific context
     if current_user:
@@ -578,7 +589,7 @@ async def get_property_details(
             # Log and continue without blocking property details
             logger.error("Failed to enrich property %s with user context: %s", property_id, e)
 
-    return mask_owner_contact(detail, current_user)
+    return mask_owner_contact(detail, await load_viewer(db, current_user))
 
 
 @router.put(

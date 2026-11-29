@@ -7,12 +7,14 @@ to work unchanged.
 
 from app.services.property.crud import (
     attach_owner_agents,
+    attach_tour_links,
     create_property,
     delete_property,
     get_all_amenities,
     get_property,
     increment_property_view_count,
     list_user_properties,
+    load_viewer,
     update_property,
 )
 from app.services.property.helpers import (
@@ -40,12 +42,14 @@ from app.services.property.search_orchestration import (
 __all__ = [
     # CRUD
     "attach_owner_agents",
+    "attach_tour_links",
     "create_property",
     "delete_property",
     "get_all_amenities",
     "get_property",
     "increment_property_view_count",
     "list_user_properties",
+    "load_viewer",
     "update_property",
     # Search
     "get_unified_properties_optimized",

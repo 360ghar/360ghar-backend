@@ -57,10 +57,17 @@ class ConnectionManager:
         self.user_connections: dict[int, set[WebSocket]] = {}
         # Lock for thread-safe operations
         self._lock = asyncio.Lock()
+        # Serialize snapshots and updates per job so one slow job does not block every job.
+        self._job_locks: dict[str, asyncio.Lock] = {}
+
+    async def _get_job_lock(self, job_id: str) -> asyncio.Lock:
+        async with self._lock:
+            return self._job_locks.setdefault(job_id, asyncio.Lock())
 
     async def connect_job(self, websocket: WebSocket, job_id: str) -> None:
         """Register an accepted, authenticated socket for a job. The caller accepts it."""
         async with self._lock:
+            self._job_locks.setdefault(job_id, asyncio.Lock())
             if job_id not in self.job_connections:
                 self.job_connections[job_id] = set()
             self.job_connections[job_id].add(websocket)
@@ -104,7 +111,7 @@ class ConnectionManager:
         return dead
 
     @asynccontextmanager
-    async def job_snapshot_section(self):
+    async def job_snapshot_section(self, job_id: str):
         """Serialize the initial job snapshot against live ``job_update`` sends.
 
         The endpoint holds this section while it re-reads the job and sends the
@@ -113,18 +120,20 @@ class ConnectionManager:
         Updates can no longer be dropped on an unregistered socket nor arrive
         before a stale snapshot.
         """
-        async with self._lock:
+        async with await self._get_job_lock(job_id):
             yield
 
     async def send_job_update(self, job_id: str, data: dict[str, Any]) -> None:
         """Send one ``job_update`` frame to every socket connected to ``job_id``.
 
-        Holds the manager lock while sending so the frame is ordered against a
-        snapshot being sent in ``job_snapshot_section``.
+        Holds the job lock while sending so the frame is ordered against a snapshot
+        being sent in ``job_snapshot_section``. The manager lock is held only while
+        copying the socket set.
         """
         message = job_frame(job_id, data).model_dump_json()
-        async with self._lock:
-            sockets = list(self.job_connections.get(job_id, set()))
+        async with await self._get_job_lock(job_id):
+            async with self._lock:
+                sockets = list(self.job_connections.get(job_id, set()))
             if not sockets:
                 return
             dead = await self._send_text(sockets, message)

@@ -12,7 +12,15 @@ import asyncio
 from collections import OrderedDict
 from typing import Any
 
-from app.core.exceptions import ForbiddenException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import (
+    ForbiddenException,
+    PropertyNotFoundException,
+    PropertyOwnershipError,
+)
+from app.models.properties import Property
 from app.models.tours import Scene, Tour
 
 # ---------------------------------------------------------------------------
@@ -30,6 +38,19 @@ def _ensure_scene_ownership(scene: Scene, user_id: int, action: str = "access") 
     """Raise 403 if user doesn't own the scene's tour."""
     if scene.tour.user_id != user_id:
         raise ForbiddenException(detail=f"You don't have permission to {action} this scene")
+
+
+async def ensure_property_link_allowed(
+    db: AsyncSession, property_id: int, user_id: int, is_admin: bool
+) -> None:
+    """Raise 404 if the property does not exist, 403 if the caller neither owns it nor is admin."""
+    owner_id = (
+        await db.execute(select(Property.owner_id).where(Property.id == property_id))
+    ).scalar_one_or_none()
+    if owner_id is None:
+        raise PropertyNotFoundException()
+    if owner_id != user_id and not is_admin:
+        raise PropertyOwnershipError(detail="You can only link a tour to your own property")
 
 
 # ---------------------------------------------------------------------------

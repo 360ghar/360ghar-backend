@@ -57673,6 +57673,28 @@
               }
             ],
             "title": "Compatibility Score"
+          },
+          "tour_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Id"
+          },
+          "tour_cover_pano_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Cover Pano Url"
           }
         },
         "type": "object",
@@ -59291,6 +59313,28 @@
             ],
             "title": "Compatibility Score"
           },
+          "tour_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Id"
+          },
+          "tour_cover_pano_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tour Cover Pano Url"
+          },
           "user_has_scheduled_visit": {
             "anyOf": [
               {
@@ -60864,6 +60908,17 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
           },
           "title": {
             "type": "string",
@@ -65468,6 +65523,17 @@
             "type": "string",
             "title": "Id"
           },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -65899,6 +65965,19 @@
                 "type": "null"
               }
             ]
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Listing this tour shows. The caller must own it."
           }
         },
         "additionalProperties": false,
@@ -66364,6 +66443,19 @@
               }
             ],
             "title": "Thumbnail Url"
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id",
+            "description": "Listing this tour shows. null unlinks it."
           }
         },
         "additionalProperties": false,
@@ -66386,6 +66478,17 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
           },
           "title": {
             "type": "string",

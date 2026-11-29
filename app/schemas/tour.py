@@ -776,6 +776,9 @@ class TourCreate(WriteModel):
     is_public: bool | None = False  # Deprecated: Use visibility instead
     visibility: TourVisibility = TourVisibility.private
     settings: TourSettings | None = None
+    property_id: int | None = Field(
+        default=None, gt=0, description="Listing this tour shows. The caller must own it."
+    )
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"title": "TourCreate"})
 
@@ -789,12 +792,16 @@ class TourUpdate(PatchModel):
     visibility: Annotated[TourVisibility | None, NotNullable] = None
     settings: TourSettings | None = None
     thumbnail_url: str | None = Field(default=None, max_length=500)
+    property_id: int | None = Field(
+        default=None, gt=0, description="Listing this tour shows. null unlinks it."
+    )
 
 
 class TourCore(BaseModel):
     """Tour fields that every viewer may see. Owner-only fields are added by Tour."""
 
     id: str
+    property_id: int | None = None
     title: str
     description: str | None = None
     status: TourStatus

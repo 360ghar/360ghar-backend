@@ -153,7 +153,7 @@ async def websocket_job_updates(websocket: WebSocket, job_id: str):
         # or its frame is delivered after the snapshot below. It can no longer
         # be dropped on an unregistered socket or overwritten by a stale
         # snapshot. The session still closes before ``_serve``.
-        async with manager.job_snapshot_section():
+        async with manager.job_snapshot_section(job_id):
             async with AsyncSessionLocal() as db:
                 try:
                     job = await tour_ai.get_ai_job(db, job_id, user_id)
