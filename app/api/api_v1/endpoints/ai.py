@@ -10,7 +10,7 @@ This module provides REST API endpoints for AI-powered features:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import (
@@ -19,7 +19,10 @@ from app.api.api_v1.dependencies.auth import (
 )
 from app.core.database import get_bg_session_factory, get_db
 from app.core.logging import get_logger
+from app.models.enums import AIJobStatus
+from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
+    AIJobBase,
     AIJobResponse,
     AIJobStatusResponse,
     DescriptionOptions,
@@ -247,6 +250,36 @@ async def generate_tour_descriptions(
 # ====================
 # AI Job Management
 # ====================
+
+
+@router.get("/jobs", response_model=CursorPage[AIJobBase], summary="List AI jobs")
+async def list_ai_jobs(
+    page: CursorParams = Depends(),
+    tour_id: str | None = Query(None, min_length=1, description="Filter by tour"),
+    status_filter: AIJobStatus | None = Query(
+        None, alias="status", description="Filter by job status"
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+):
+    """List the current user's AI jobs with optional tour and status filters."""
+    filters = {"tour_id": tour_id, "status": status_filter}
+    jobs, next_payload, total = await tour_ai.get_user_ai_jobs(
+        db=db,
+        user_id=current_user.id,
+        status_filter=status_filter.value if status_filter else None,
+        tour_id=tour_id,
+        cursor_payload=page.decoded(filters),
+        limit=page.limit,
+        with_total=page.include_total,
+    )
+    return build_cursor_page(
+        [AIJobBase.model_validate(job) for job in jobs],
+        limit=page.limit,
+        next_payload=next_payload,
+        total=total,
+        filters=filters,
+    )
 
 
 @router.get("/jobs/{job_id}", response_model=AIJobStatusResponse, summary="Get AI job")

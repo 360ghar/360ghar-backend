@@ -30,6 +30,7 @@
   "/api/v1/agents/{agent_id}/availability",
   "/api/v1/agents/{agent_id}/stats",
   "/api/v1/agents/{agent_id}/visits",
+  "/api/v1/ai/jobs",
   "/api/v1/ai/jobs/{job_id}",
   "/api/v1/ai/jobs/{job_id}/cancel",
   "/api/v1/ai/legal-draft",

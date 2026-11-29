@@ -175,11 +175,16 @@ async def get_user_ai_jobs(
     user_id: int,
     status_filter: str | None = None,
     *,
+    tour_id: str | None = None,
     cursor_payload: dict | None = None,
     limit: int = 20,
     with_total: bool = False,
 ) -> tuple[list[AIJob], dict | None, int | None]:
-    """Get AI jobs for a user (keyset pagination on created_at)."""
+    """Get a user's AI jobs with optional tour and status filters.
+
+    The user predicate is always applied before the optional tour filter, so a
+    tour identifier can never expose another user's jobs.
+    """
     if cursor_payload is None:
         cursor_payload = {}
 
@@ -187,6 +192,8 @@ async def get_user_ai_jobs(
 
     if status_filter:
         stmt = stmt.where(AIJob.status == status_filter)
+    if tour_id:
+        stmt = stmt.where(AIJob.tour_id == tour_id)
 
     count_total: int | None = None
     if with_total:
