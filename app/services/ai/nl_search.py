@@ -12,6 +12,7 @@ import hashlib
 import inspect
 import json
 import re
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Annotated, Any, get_type_hints
 
@@ -88,14 +89,29 @@ def _simplify(schema: Any, defs: dict[str, Any]) -> Any:
     return {k: _simplify(v, defs) for k, v in schema.items() if k not in ("title", "default", "$defs")}
 
 
+_filter_builder: Callable[..., Any] | None = None
+
+
+def register_filter_builder(builder: Callable[..., Any]) -> None:
+    """Set the dependency whose query parameters define the filter schema.
+
+    The property endpoints call this on import, so this service never imports the API layer.
+    """
+    global _filter_builder
+    _filter_builder = builder
+    filter_specs.cache_clear()
+
+
 @lru_cache(maxsize=1)
 def filter_specs() -> dict[str, tuple[TypeAdapter[Any], dict[str, Any]]]:
     """{param name: (validator, JSON schema)} for every filter the model may set."""
-    from app.api.api_v1.endpoints.properties import build_property_filters
+    builder = _filter_builder
+    if builder is None:
+        raise RuntimeError("nl_search filter builder is not registered")
 
-    hints = get_type_hints(build_property_filters, include_extras=True)
+    hints = get_type_hints(builder, include_extras=True)
     specs: dict[str, tuple[TypeAdapter[Any], dict[str, Any]]] = {}
-    for name, param in inspect.signature(build_property_filters).parameters.items():
+    for name, param in inspect.signature(builder).parameters.items():
         if name not in ALLOWED:
             continue
         adapter: TypeAdapter[Any] = TypeAdapter(Annotated[hints[name], param.default])

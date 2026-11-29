@@ -27,6 +27,7 @@ async def _daily_marketing_job() -> None:
     """Send the daily marketing message through the per-user consent gate."""
     try:
         async with AsyncSessionLocalBG() as db:
+            # shortcut: one in-memory audience snapshot; paginate by a stable user key before it exceeds worker memory.
             user_ids = await find_user_ids_for_segment(db, is_active=True, limit=None)
             succeeded = 0
             for start in range(0, len(user_ids), MARKETING_BATCH_SIZE):

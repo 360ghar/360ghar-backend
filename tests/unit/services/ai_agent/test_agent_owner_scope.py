@@ -598,6 +598,7 @@ async def test_admin_mcp_maintenance_open_clears_completion_and_schedule(world, 
     assert result["ok"] is True
     await world.db.refresh(req)
     assert req.request_status == MaintenanceRequestStatus.open
+    assert req.work_order_status is None
     assert req.completed_at is None
     assert req.scheduled_for is None
 

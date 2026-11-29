@@ -34,7 +34,12 @@ from app.schemas.tour import (
     TourSettings,
     TourUpdate,
 )
-from app.services.tour.helpers import _ensure_tour_ownership, drop_keys, merge_json
+from app.services.tour.helpers import (
+    _ensure_tour_ownership,
+    drop_keys,
+    ensure_property_link_allowed,
+    merge_json,
+)
 
 logger = get_logger(__name__)
 
@@ -65,6 +70,7 @@ def _tour_row(tour: Tour, scene_count: int) -> dict[str, Any]:
     return {
         "id": tour.id,
         "user_id": tour.user_id,
+        "property_id": tour.property_id,
         "title": tour.title,
         "description": tour.description,
         "status": tour.status,
@@ -188,9 +194,18 @@ def _apply_publish_state(tour: Tour) -> None:
     """Set the publish fields. An unlisted tour stays unlisted. Any other tour becomes public."""
     tour.status = TourStatus.published
     tour.published_at = utc_now()
-    if tour.visibility != TourVisibility.unlisted:
-        tour.visibility = TourVisibility.public
-    tour.is_public = tour.visibility == TourVisibility.public
+    keeps_unlisted = tour.visibility == TourVisibility.unlisted
+    _set_visibility(tour, TourVisibility.unlisted if keeps_unlisted else TourVisibility.public)
+
+
+def _visibility_columns(visibility: TourVisibility) -> dict[str, Any]:
+    """The visibility column and the legacy is_public flag. They must always agree."""
+    return {"visibility": visibility, "is_public": visibility == TourVisibility.public}
+
+
+def _set_visibility(tour: Tour, visibility: TourVisibility) -> None:
+    for field, value in _visibility_columns(visibility).items():
+        setattr(tour, field, value)
 
 
 def _stored_settings(settings: TourSettings | None) -> dict[str, Any] | None:
@@ -198,11 +213,13 @@ def _stored_settings(settings: TourSettings | None) -> dict[str, Any] | None:
     return settings.model_dump(exclude_none=True) if settings is not None else None
 
 
-async def create_tour(db: AsyncSession, user_id: int, data: TourCreate) -> Tour:
-    """Create a new tour as a draft."""
+async def create_tour(
+    db: AsyncSession, user_id: int, data: TourCreate, *, is_admin: bool = False
+) -> Tour:
+    """Create a new tour as a draft. A property_id must name a property the caller owns."""
+    if data.property_id is not None:
+        await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
     visibility = data.visibility or TourVisibility.private
-    # Keep is_public in sync for backward compatibility
-    is_public = visibility == TourVisibility.public
 
     tour = Tour(
         id=str(uuid4()),
@@ -210,9 +227,9 @@ async def create_tour(db: AsyncSession, user_id: int, data: TourCreate) -> Tour:
         title=data.title,
         description=data.description,
         status=TourStatus.draft,
-        is_public=is_public,
-        visibility=visibility,
+        **_visibility_columns(visibility),
         settings=_stored_settings(data.settings),
+        property_id=data.property_id,
     )
 
     db.add(tour)
@@ -222,17 +239,24 @@ async def create_tour(db: AsyncSession, user_id: int, data: TourCreate) -> Tour:
     return await get_tour(db=db, tour_id=tour.id, user_id=user_id, include_scenes=True)
 
 
-async def update_tour(db: AsyncSession, tour_id: str, user_id: int, data: TourUpdate) -> Tour:
-    """Update a tour. Only the fields the client sent change. Settings are deep-merged."""
+async def update_tour(
+    db: AsyncSession, tour_id: str, user_id: int, data: TourUpdate, *, is_admin: bool = False
+) -> Tour:
+    """Update a tour. Only the fields the client sent change. Settings are deep-merged.
+
+    A property_id must name a property the caller owns. An explicit null unlinks the tour.
+    """
     tour = await get_tour(db, tour_id, user_id, include_scenes=False)
     _ensure_tour_ownership(tour, user_id, "update")
+    if data.property_id is not None and data.property_id != tour.property_id:
+        await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
 
     update_data = data.model_dump(exclude_unset=True)
     update_data.pop("settings", None)
 
     # Handle visibility/is_public sync for backward compatibility
     if "visibility" in update_data:
-        update_data["is_public"] = update_data["visibility"] == TourVisibility.public
+        update_data.update(_visibility_columns(update_data["visibility"]))
     elif "is_public" in update_data:
         update_data["visibility"] = (
             TourVisibility.public if update_data["is_public"] else TourVisibility.private
@@ -263,7 +287,9 @@ async def delete_tour(db: AsyncSession, tour_id: str, user_id: int) -> bool:
     tour = await get_tour(db, tour_id, user_id, include_scenes=False)
     _ensure_tour_ownership(tour, user_id, "delete")
 
-    tour.deleted_at = utc_now()
+    archived_at = utc_now()
+    tour.archived_at = archived_at
+    tour.deleted_at = archived_at
     tour.status = TourStatus.archived
     await db.commit()
 
@@ -306,9 +332,8 @@ async def unpublish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     _ensure_tour_ownership(tour, user_id, "unpublish")
 
     tour.status = TourStatus.draft
-    if tour.visibility != TourVisibility.unlisted:
-        tour.visibility = TourVisibility.private
-    tour.is_public = tour.visibility == TourVisibility.public
+    keeps_unlisted = tour.visibility == TourVisibility.unlisted
+    _set_visibility(tour, TourVisibility.unlisted if keeps_unlisted else TourVisibility.private)
 
     await db.commit()
 
@@ -327,8 +352,7 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
         title=f"{original.title} (Copy)",
         description=original.description,
         status=TourStatus.draft,
-        is_public=original.visibility == TourVisibility.public,
-        visibility=original.visibility,
+        **_visibility_columns(original.visibility),
         settings=original.settings,
         thumbnail_url=original.thumbnail_url,
     )

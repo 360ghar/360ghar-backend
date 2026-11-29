@@ -162,7 +162,9 @@ async def update_maintenance_status(
     if request is None:
         raise NotFoundException(detail="Maintenance request not found")
 
-    fields: dict[str, Any] = {"request_status": states[0], "work_order_status": states[1]}
+    fields: dict[str, Any] = {"request_status": states[0]}
+    if states[1] is not None:
+        fields["work_order_status"] = states[1]
     if status_norm == "open":
         fields.update(scheduled_for=None, completed_at=None)
     elif status_norm == "completed" and request.completed_at is None:
@@ -187,7 +189,14 @@ async def update_maintenance_status(
     except ValidationError as exc:
         first = exc.errors()[0]
         raise BadRequestException(detail=f"{first['loc'][0]}: {first['msg']}") from None
-    return await update_pm_maintenance_request(db, actor=actor, request_id=request_id, body=body)  # type: ignore[arg-type]
+    updated = await update_pm_maintenance_request(  # type: ignore[arg-type]
+        db, actor=actor, request_id=request_id, body=body
+    )
+    if status_norm == "open":
+        # Reopening is the one supported reset that clears a work order.
+        updated.work_order_status = None
+        await db.flush()
+    return updated
 
 
 async def create_maintenance_request(

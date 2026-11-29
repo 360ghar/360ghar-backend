@@ -7,10 +7,25 @@ import uuid
 import pytest
 from sqlalchemy import select, update
 
-from app.models.enums import AIJobType
+from app.core.exceptions import BadRequestException
+from app.models.enums import AIJobStatus, AIJobType
 from app.models.tours import AIJob
 from app.services.tour_ai.helpers import _run_with_semaphore
-from app.services.tour_ai.jobs import AIJobCancelledError, create_ai_job, update_job_status
+from app.services.tour_ai.jobs import (
+    AIJobCancelledError,
+    _validate_job_update,
+    create_ai_job,
+    update_job_status,
+)
+
+
+def test_ai_job_update_validates_status_and_progress():
+    assert _validate_job_update("processing", 50) is AIJobStatus.processing
+
+    with pytest.raises(BadRequestException):
+        _validate_job_update("unknown", 50)
+    with pytest.raises(BadRequestException):
+        _validate_job_update("processing", 101)
 
 
 async def _job(db_session, user, status: str = "processing") -> AIJob:

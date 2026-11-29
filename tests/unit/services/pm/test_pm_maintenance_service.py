@@ -3,6 +3,7 @@ Tests for PM maintenance service module.
 """
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import (
@@ -109,6 +110,12 @@ class TestUpdateMaintenanceRequest:
 
         assert result is not None
         assert result.estimated_cost == 2500.0
+
+    def test_work_order_status_rejects_explicit_null(self):
+        from app.schemas.pm_maintenance import MaintenanceRequestUpdate
+
+        with pytest.raises(ValidationError):
+            MaintenanceRequestUpdate.model_validate({"work_order_status": None})
 
 
 class TestMaintenanceEnums:
