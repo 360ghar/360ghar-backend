@@ -49,6 +49,16 @@ class FixedWindowCounters:
         self._items[key] = (count, item[1])
         return count
 
+    def get(self, key: str) -> int:
+        """Return a live counter value without changing its window."""
+        item = self._items.get(key)
+        if item is None:
+            return 0
+        if item[1] is not None and item[1] <= time.monotonic():
+            self._items.pop(key, None)
+            return 0
+        return item[0]
+
     def _sweep(self, now: float) -> None:
         if now - self._last_sweep < _SWEEP_INTERVAL:
             return

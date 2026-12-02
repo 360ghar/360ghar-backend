@@ -37,6 +37,10 @@ class NullCacheBackend:
         """Always returns None."""
         return None
 
+    async def get_counter(self, key: str) -> int:
+        """Always returns zero."""
+        return 0
+
     async def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
         """Always returns True (pretend success), but logs a warning."""
         logger.warning("NullCacheBackend: discarding write for key '%s' — cache is disabled", key)
@@ -221,6 +225,13 @@ class CacheManager:
     async def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
         """Set value in cache."""
         return await self.backend.set(key, value, ttl)
+
+    async def get_counter(self, key: str) -> int:
+        """Read a live fixed-window counter without changing its TTL or value."""
+        backend = self.backend
+        if hasattr(backend, "get_counter"):
+            return int(await backend.get_counter(key))
+        return int(await backend.get(key) or 0)
 
     async def incr(self, key: str, ttl: int | None = None) -> int:
         """Atomically add 1 to a counter and return the new value (fixed window of ``ttl`` s).

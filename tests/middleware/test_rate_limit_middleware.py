@@ -117,8 +117,8 @@ class TestRateLimitIntegration:
         with patch("app.middleware.rate_limit.get_cache_manager") as mock_cache:
             mock_manager = AsyncMock()
             mock_manager.is_available.return_value = False
-            # Counter-based rate limiter expects integer counts from cache.get
-            mock_manager.get.return_value = 0
+            mock_manager.incr.return_value = 1
+            mock_manager.get_counter.return_value = 0
             mock_cache.return_value = mock_manager
 
             transport = ASGITransport(app=app)
@@ -168,15 +168,73 @@ class TestRateLimitIntegration:
         with patch("app.middleware.rate_limit.get_cache_manager") as mock_cache:
             mock_manager = AsyncMock()
             mock_manager.is_available.return_value = True
-            # Simulate that cache already has 2 requests in the current window
-            mock_manager.get.return_value = 2
+            # The atomic increment observes the third request after two prior calls.
+            mock_manager.incr.return_value = 3
+            mock_manager.get_counter.return_value = 0
             mock_cache.return_value = mock_manager
 
             transport = ASGITransport(app=app)
             async with AsyncClient(transport=transport, base_url="http://test") as client:
                 response = await client.get("/limited")
-                # Should be rate limited since current_count (2) >= calls (2)
                 assert response.status_code == 429
+                mock_manager.decr.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_two_window_estimate_uses_atomic_increment(self, monkeypatch):
+        """The current window is incremented before the weighted estimate is checked."""
+        from app.middleware.rate_limit import RateLimitMiddleware
+
+        middleware = RateLimitMiddleware(FastAPI(), calls=2, period=60)
+        mock_manager = AsyncMock()
+        mock_manager.incr.return_value = 1
+        mock_manager.get_counter.return_value = 2
+
+        monkeypatch.setattr("app.middleware.rate_limit.get_cache_manager", lambda: mock_manager)
+        monkeypatch.setattr("app.middleware.rate_limit.time.time", lambda: 61)
+
+        allowed = await middleware.check_rate_limit("ip:test", "/limited")
+
+        assert allowed is False
+        mock_manager.incr.assert_awaited_once()
+        mock_manager.decr.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_two_window_estimate_reads_process_local_counter(self, monkeypatch):
+        """The previous window remains visible when the cache uses fixed counters."""
+        from app.core.cache.backends.memory import InMemoryCacheBackend
+        from app.core.cache.manager import CacheManager
+        from app.middleware.rate_limit import RateLimitMiddleware
+
+        manager = CacheManager(backend=InMemoryCacheBackend(max_size=10))
+        await manager.connect()
+        middleware = RateLimitMiddleware(FastAPI(), calls=2, period=60)
+        monkeypatch.setattr("app.middleware.rate_limit.get_cache_manager", lambda: manager)
+        monkeypatch.setattr("app.middleware.rate_limit.time.time", lambda: 61)
+
+        previous_key = "rate_limit:global:ip:test:0"
+        await manager.incr(previous_key, ttl=120)
+        await manager.incr(previous_key, ttl=120)
+
+        assert await middleware.check_rate_limit("ip:test", "/limited") is False
+        assert await manager.get_counter(previous_key) == 2
+
+    @pytest.mark.asyncio
+    async def test_global_limit_allows_exactly_calls_and_refunds_rejection(self, monkeypatch):
+        """The current window accepts its cap and refunds the rejected increment."""
+        from app.core.cache.backends.memory import InMemoryCacheBackend
+        from app.core.cache.manager import CacheManager
+        from app.middleware.rate_limit import RateLimitMiddleware
+
+        manager = CacheManager(backend=InMemoryCacheBackend(max_size=10))
+        await manager.connect()
+        middleware = RateLimitMiddleware(FastAPI(), calls=2, period=60)
+        monkeypatch.setattr("app.middleware.rate_limit.get_cache_manager", lambda: manager)
+        monkeypatch.setattr("app.middleware.rate_limit.time.time", lambda: 60)
+
+        assert await middleware.check_rate_limit("ip:test", "/limited") is True
+        assert await middleware.check_rate_limit("ip:test", "/limited") is True
+        assert await middleware.check_rate_limit("ip:test", "/limited") is False
+        assert await manager.get_counter("rate_limit:global:ip:test:1") == 2
 
 
 class TestRateLimitScopes:

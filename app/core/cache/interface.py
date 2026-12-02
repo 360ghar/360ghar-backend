@@ -23,6 +23,10 @@ class CacheBackend(Protocol):
         """Store value in cache with optional TTL in seconds. Returns success status."""
         ...
 
+    async def get_counter(self, key: str) -> int:
+        """Read a live fixed-window counter without changing its TTL or value."""
+        ...
+
     async def get_and_delete(self, key: str) -> Any | None:
         """Atomically retrieve value and delete key. Returns None if not found or expired.
 

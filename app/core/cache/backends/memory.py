@@ -168,6 +168,10 @@ class InMemoryCacheBackend:
         """Take back one count from a live ``incr`` window. Used to refund a refused request."""
         return self._counters.decr(key)
 
+    async def get_counter(self, key: str) -> int:
+        """Read a live fixed-window counter without changing its TTL or value."""
+        return self._counters.get(key)
+
     async def get_and_delete(self, key: str) -> Any | None:
         """Atomically get value and delete key under the same lock.
 
