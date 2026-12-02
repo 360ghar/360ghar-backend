@@ -268,6 +268,7 @@ async def dispatch_notification_to_users(
                 "Bulk dispatch failed for user",
                 extra={"user_db_id": uid, "type_key": type_key, "error": str(e)},
             )
+            await db.rollback()
             results.append({"user_id": uid, "error": str(e)})
 
     return {

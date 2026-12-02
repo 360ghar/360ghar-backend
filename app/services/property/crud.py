@@ -464,10 +464,10 @@ async def attach_tour_links(
 ) -> None:
     """Set ``tour_id`` and ``tour_cover_pano_url`` on each listing from its linked tour.
 
-    One query for all listings. Only a tour any viewer may open counts (published, not
-    private, not deleted); with several, the most recently published wins. The cover is
-    the image_url of that tour's first scene by order_index. Runs after the cache reads,
-    so a link change shows at once. Mutates schemas or list-row dicts in place.
+    One query for all listings. Only a public, published, non-deleted tour counts; with
+    several, the most recently published wins. The cover is the image_url of that tour's
+    first scene by order_index. Runs after the cache reads, so a link change shows at once.
+    Mutates schemas or list-row dicts in place.
     """
     found = [p for p in props if p is not None]
 
@@ -491,7 +491,7 @@ async def attach_tour_links(
             Tour.property_id.in_(property_ids),
             Tour.deleted_at.is_(None),
             Tour.status == TourStatus.published,
-            Tour.visibility != TourVisibility.private,
+            Tour.visibility == TourVisibility.public,
         )
         .distinct(Tour.property_id)
         .order_by(Tour.property_id, Tour.published_at.desc().nulls_last(), Tour.id)

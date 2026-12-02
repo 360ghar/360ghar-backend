@@ -192,3 +192,27 @@ async def test_private_or_draft_tour_is_not_exposed_on_property(
     assert detail.status_code == 200, detail.text
     assert detail.json()["tour_id"] is None
     assert detail.json()["tour_cover_pano_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_unlisted_tour_is_not_exposed_on_property(
+    guest_client, db_session, test_user, test_property
+):
+    await _tour(
+        db_session,
+        test_user,
+        property_id=test_property.id,
+        visibility=TourVisibility.unlisted,
+    )
+
+    detail = await guest_client.get(f"/api/v1/properties/{test_property.id}")
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["tour_id"] is None
+    assert detail.json()["tour_cover_pano_url"] is None
+
+    listed = await guest_client.get("/api/v1/properties", params={"limit": 100})
+    assert listed.status_code == 200, listed.text
+    row = next(item for item in listed.json()["items"] if item["id"] == test_property.id)
+    assert row["tour_id"] is None
+    assert row["tour_cover_pano_url"] is None
