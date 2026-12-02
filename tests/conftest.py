@@ -292,6 +292,7 @@ async def _isolated_rate_limit_cache():
     key = settings.AGNES_AI_API_KEY or "test-agnes-key"
     with (
         patch("app.middleware.rate_limit.get_cache_manager", return_value=cache),
+        patch("app.api.api_v1.endpoints.public.get_cache_manager", return_value=cache),
         patch.object(settings, "AGNES_AI_API_KEY", key),
     ):
         yield

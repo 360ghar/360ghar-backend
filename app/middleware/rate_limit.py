@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import math
 import time
 from collections.abc import Callable
@@ -32,8 +31,6 @@ class RateLimitMiddleware:
         self.calls = calls
         self.period = period
         self.scope = scope
-        # ponytail: per-process lock keeps get+set atomic within one worker; use an atomic cache INCR if the API runs several instances.
-        self._lock = asyncio.Lock()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] not in ("http", "websocket"):
@@ -153,26 +150,24 @@ class RateLimitMiddleware:
         current_key = f"rate_limit:{self.scope}:{client_id}:{current_window}"
         previous_key = f"rate_limit:{self.scope}:{client_id}:{previous_window}"
 
-        async with self._lock:
-            # Get counts from both windows
-            current_count = await cache.get(current_key) or 0
-            previous_count = await cache.get(previous_key) or 0
+        # INCR is atomic on Redis and the in-memory backend. Increment first so
+        # concurrent requests cannot all observe the same current-window count.
+        current_count = await cache.incr(current_key, ttl=self.period * 2)
+        previous_count = await cache.get_counter(previous_key)
 
-            # Calculate weighted count (previous window contribution decays over time).
-            # Use math.ceil so the previous window is never under-counted due to
-            # integer truncation — without this, a single request in the previous
-            # window is silently dropped when weight < 1.0, allowing the limit to
-            # be exceeded by 1.
-            elapsed_in_window = now % self.period
-            weight = 1.0 - (elapsed_in_window / self.period)
-            estimated_count = math.ceil(previous_count * weight) + current_count
+        # Calculate weighted count (previous window contribution decays over time).
+        # Use math.ceil so the previous window is never under-counted due to
+        # integer truncation — without this, a single request in the previous
+        # window is silently dropped when weight < 1.0, allowing the limit to
+        # be exceeded by 1.
+        elapsed_in_window = now % self.period
+        weight = 1.0 - (elapsed_in_window / self.period)
+        estimated_count = math.ceil(previous_count * weight) + current_count
 
-            if estimated_count >= self.calls:
-                logger.warning("Rate limit exceeded for %s on %s", client_id, path)
-                return False
-
-            # Increment current window
-            await cache.set(current_key, current_count + 1, ttl=self.period * 2)
+        if estimated_count > self.calls:
+            await cache.decr(current_key)
+            logger.warning("Rate limit exceeded for %s on %s", client_id, path)
+            return False
 
         return True
 

@@ -173,6 +173,18 @@ class RedisCacheBackend:
             self.stats.errors += 1
             return 0
 
+    async def get_counter(self, key: str) -> int:
+        """Read a live fixed-window counter without changing its TTL or value."""
+        if not self._client:
+            return 0
+        try:
+            value = await self._client.get(self._make_key(key))
+            return int(value or 0)
+        except Exception as e:
+            logger.error("Redis counter read error for %s: %s", key, e)
+            self.stats.errors += 1
+            return 0
+
     async def get_and_delete(self, key: str) -> Any | None:
         """Atomically retrieve value and delete key from Redis.
 

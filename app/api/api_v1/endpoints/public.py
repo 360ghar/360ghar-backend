@@ -4,23 +4,20 @@ Public 360 Virtual Tour API Endpoints.
 Unauthenticated endpoints for viewing published tours, tracking viewer events,
 and liking tours. Every write from a viewer is rate-limited per IP. Views, events
 and likes are counted once per viewer, keyed on the server-side client IP (see the
-dedupe windows in services.tour). The rate limits are kept in memory, per worker
-process, so the effective limit is the per-worker limit times the worker count.
+dedupe windows in services.tour).
 """
 
 from __future__ import annotations
 
-import threading
 import time
 import uuid as _uuid
-from collections import defaultdict
-from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import get_cache_manager
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.utils import utc_now
@@ -35,74 +32,42 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 
-# ── Per-IP sliding-window rate limiter ─────────────────────────────────────────
-# One helper serves the like and event endpoints. Each store is a per-worker dict.
-_REAP_INTERVAL_S = 300  # reap stale keys every 5 minutes
-_reaper_lock = threading.Lock()
-
-
-def _is_ip_rate_limited(
+async def _is_ip_rate_limited(
     client_ip: str,
     *,
-    store: dict[str, Any],
+    key_prefix: str,
     limit: int,
     window_s: int,
-    last_reap_attr: str,
 ) -> bool:
-    """Return True if ``client_ip`` has exceeded the per-IP rate limit.
-
-    Mutates ``store[client_ip]`` in place (prune to window, append now) and
-    periodically reaps keys whose entire window has expired. The reaper is
-    guarded by a module-level lock so concurrent workers don't race on the
-    same dict.
-    """
-    now = time.monotonic()
-    window_start = now - window_s
-    timestamps = store[client_ip]
-    store[client_ip] = [t for t in timestamps if t > window_start]
-    if len(store[client_ip]) >= limit:
-        return True
-    store[client_ip].append(now)
-
-    last_reap = store.get(last_reap_attr, 0.0)
-    if now - last_reap > _REAP_INTERVAL_S:
-        with _reaper_lock:
-            if now - store.get(last_reap_attr, 0.0) <= _REAP_INTERVAL_S:
-                return False
-            store[last_reap_attr] = now
-            stale = [k for k, v in store.items() if k == last_reap_attr or not v]
-            for k in stale:
-                if k != last_reap_attr:
-                    del store[k]
-    return False
+    """Return True if ``client_ip`` has exceeded a shared fixed-window limit."""
+    now = int(time.time())
+    window = now // window_s
+    key = f"public_rate_limit:{key_prefix}:{client_ip}:{window}"
+    return await get_cache_manager().incr(key, ttl=window_s * 2) > limit
 
 
-_like_store: dict[str, Any] = defaultdict(list)
 _LIKE_RATE_LIMIT = 10  # max requests
 _LIKE_RATE_WINDOW_S = 60  # per window
 
-_event_store: dict[str, Any] = defaultdict(list)
 _EVENT_RATE_LIMIT = 120  # max requests per window (generous for heatmap pings)
 _EVENT_RATE_WINDOW_S = 60
 
 
-def _is_event_rate_limited(client_ip: str) -> bool:
-    return _is_ip_rate_limited(
+async def _is_event_rate_limited(client_ip: str) -> bool:
+    return await _is_ip_rate_limited(
         client_ip,
-        store=_event_store,
+        key_prefix="event",
         limit=_EVENT_RATE_LIMIT,
         window_s=_EVENT_RATE_WINDOW_S,
-        last_reap_attr="_last_event_reap",
     )
 
 
-def _is_like_rate_limited(client_ip: str) -> bool:
-    return _is_ip_rate_limited(
+async def _is_like_rate_limited(client_ip: str) -> bool:
+    return await _is_ip_rate_limited(
         client_ip,
-        store=_like_store,
+        key_prefix="like",
         limit=_LIKE_RATE_LIMIT,
         window_s=_LIKE_RATE_WINDOW_S,
-        last_reap_attr="_last_like_reap",
     )
 
 
@@ -235,10 +200,11 @@ async def track_tour_event(
     in event_data. Those values feed the heatmap.
     """
     client_ip = get_client_ip(request)
-    if _is_event_rate_limited(client_ip):
+    if await _is_event_rate_limited(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Event rate limit exceeded. Try again later.",
+            headers={"Retry-After": str(_EVENT_RATE_WINDOW_S)},
         )
 
     tour = await _get_public_tour(db, tour_id)
@@ -294,10 +260,11 @@ async def like_tour(
     Like a public tour. A viewer's second like does not change the count.
     """
     client_ip = get_client_ip(request)
-    if _is_like_rate_limited(client_ip):
+    if await _is_like_rate_limited(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Like rate limit exceeded. Try again later.",
+            headers={"Retry-After": str(_LIKE_RATE_WINDOW_S)},
         )
 
     tour = await _get_public_tour(db, tour_id)
@@ -343,10 +310,11 @@ async def unlike_tour(
     Remove this viewer's like from a public tour. Without a like, the count does not change.
     """
     client_ip = get_client_ip(request)
-    if _is_like_rate_limited(client_ip):
+    if await _is_like_rate_limited(client_ip):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Like rate limit exceeded. Try again later.",
+            headers={"Retry-After": str(_LIKE_RATE_WINDOW_S)},
         )
 
     tour = await _get_public_tour(db, tour_id)
