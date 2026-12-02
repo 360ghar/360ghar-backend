@@ -39,10 +39,18 @@ plans
 tests
 docs
 scripts
+!scripts/
+scripts/*
+!scripts/run_supabase_migrations.py
 tools
 populate_data
 seed_data
 supabase
+!supabase/
+supabase/*
+!supabase/migrations/
+supabase/migrations/*
+!supabase/migrations/*.sql
 supabase-backup
 
 # --- Agent / editor / assistant tooling ---
