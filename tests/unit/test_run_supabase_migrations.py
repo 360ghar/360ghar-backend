@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from scripts.run_supabase_migrations import _normalise_database_url, _to_libpq_url
+from pathlib import Path
+
+import pytest
+
+from scripts.run_supabase_migrations import (
+    _ensure_safe_migration_start,
+    _normalise_database_url,
+    _to_libpq_url,
+)
 
 
 def test_raw_special_characters_are_encoded() -> None:
@@ -21,3 +29,30 @@ def test_driver_qualified_url_can_be_converted_for_psycopg() -> None:
 def test_libpq_url_is_unchanged() -> None:
     url = "postgresql://user:password@db.example.com:6543/postgres"
     assert _to_libpq_url(url) == url
+
+
+class _UsersTableCursor:
+    def execute(self, _query: str) -> None:
+        pass
+
+    def fetchone(self) -> tuple[str]:
+        return ("users",)
+
+
+class _FreshDatabaseCursor:
+    def execute(self, _query: str) -> None:
+        pass
+
+    def fetchone(self) -> tuple[None]:
+        return (None,)
+
+
+def test_existing_schema_without_baseline_history_fails_closed() -> None:
+    files = [Path("20260621000000_extensions_and_functions.sql")]
+    with pytest.raises(RuntimeError, match="Refusing to replay historical migrations"):
+        _ensure_safe_migration_start(_UsersTableCursor(), set(), files)
+
+
+def test_fresh_schema_can_start_without_baseline_history() -> None:
+    files = [Path("20260621000000_extensions_and_functions.sql")]
+    _ensure_safe_migration_start(_FreshDatabaseCursor(), set(), files)
