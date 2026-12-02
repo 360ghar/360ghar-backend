@@ -382,7 +382,10 @@ async def send_to_user(
                     )
                 return error_code
 
-    outcomes = await asyncio.gather(*[_send_one(t) for t in tokens])
+    outcomes: list[str | None] = []
+    for start in range(0, len(tokens), PUSH_FANOUT_CONCURRENCY):
+        batch = tokens[start : start + PUSH_FANOUT_CONCURRENCY]
+        outcomes.extend(await asyncio.gather(*(_send_one(t) for t in batch)))
     errors = [code for code in outcomes if code is not None]
     sent = len(outcomes) - len(errors)
     result: dict[str, Any] = {
