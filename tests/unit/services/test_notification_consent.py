@@ -127,15 +127,21 @@ async def test_unknown_type_key_sends_nothing():
 async def test_bulk_dispatch_rolls_back_before_continuing_after_error(monkeypatch):
     db = MagicMock()
     db.rollback = AsyncMock()
+    events = []
 
     async def dispatch(_db, *, user_db_id, **_kwargs):
+        events.append(f"dispatch:{user_db_id}")
         if user_db_id == 1:
             raise RuntimeError("db down")
         return {"error": None}
 
+    async def rollback():
+        events.append("rollback")
+
     monkeypatch.setattr(
         "app.services.notification_dispatcher.dispatch_notification_to_user", dispatch
     )
+    db.rollback.side_effect = rollback
 
     result = await dispatch_notification_to_users(
         db,
@@ -148,3 +154,4 @@ async def test_bulk_dispatch_rolls_back_before_continuing_after_error(monkeypatc
     db.rollback.assert_awaited_once()
     assert result["succeeded"] == 1
     assert result["details"][0] == {"user_id": 1, "error": "db down"}
+    assert events == ["dispatch:1", "rollback", "dispatch:2"]

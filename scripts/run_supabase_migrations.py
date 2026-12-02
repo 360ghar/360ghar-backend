@@ -83,6 +83,13 @@ def _normalise_database_url(url: str) -> str:
     return url
 
 
+def _to_libpq_url(url: str) -> str:
+    """Remove SQLAlchemy's psycopg driver suffix before a libpq connection."""
+    if url.startswith("postgresql+psycopg://"):
+        return "postgresql://" + url[len("postgresql+psycopg://") :]
+    return url
+
+
 def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env_file: str | None = None) -> None:
     """Connect to the database and apply pending migrations."""
     import psycopg
@@ -110,6 +117,10 @@ def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env
         sys.exit(1)
 
     database_url = _normalise_database_url(database_url)
+
+    # psycopg accepts libpq URLs, while the application uses SQLAlchemy's
+    # driver-qualified form for async connections.
+    database_url = _to_libpq_url(database_url)
 
     # Supabase pooler requires SSL — append sslmode if not already present.
     # Local Postgres (CI drift DB, local dev) usually has SSL disabled, so only
