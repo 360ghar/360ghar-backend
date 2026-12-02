@@ -142,6 +142,8 @@ class RateLimitMiddleware:
         a sliding window in O(1) time and space.
         """
         cache = get_cache_manager()
+        # Serverless mode uses an in-memory backend per instance. Redis shares
+        # the counter across instances when distributed limits are required.
 
         now = int(time.time())
         current_window = now // self.period

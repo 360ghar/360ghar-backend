@@ -218,6 +218,24 @@ class TestRateLimitIntegration:
         assert await middleware.check_rate_limit("ip:test", "/limited") is False
         assert await manager.get_counter(previous_key) == 2
 
+    @pytest.mark.asyncio
+    async def test_global_limit_allows_exactly_calls_and_refunds_rejection(self, monkeypatch):
+        """The current window accepts its cap and refunds the rejected increment."""
+        from app.core.cache.backends.memory import InMemoryCacheBackend
+        from app.core.cache.manager import CacheManager
+        from app.middleware.rate_limit import RateLimitMiddleware
+
+        manager = CacheManager(backend=InMemoryCacheBackend(max_size=10))
+        await manager.connect()
+        middleware = RateLimitMiddleware(FastAPI(), calls=2, period=60)
+        monkeypatch.setattr("app.middleware.rate_limit.get_cache_manager", lambda: manager)
+        monkeypatch.setattr("app.middleware.rate_limit.time.time", lambda: 60)
+
+        assert await middleware.check_rate_limit("ip:test", "/limited") is True
+        assert await middleware.check_rate_limit("ip:test", "/limited") is True
+        assert await middleware.check_rate_limit("ip:test", "/limited") is False
+        assert await manager.get_counter("rate_limit:global:ip:test:1") == 2
+
 
 class TestRateLimitScopes:
     """Tests for rate limit scopes."""
