@@ -90,7 +90,13 @@ def _to_libpq_url(url: str) -> str:
     return url
 
 
-def _ensure_safe_migration_start(cursor, applied: set[str], sql_files: list[Path]) -> None:
+def _ensure_safe_migration_start(
+    cursor,
+    applied: set[str],
+    sql_files: list[Path],
+    *,
+    baseline_files: list[Path] | None = None,
+) -> None:
     """Refuse to replay the initial migration on an existing schema.
 
     The runner owns ``schema_migrations``. An existing database without its
@@ -99,7 +105,8 @@ def _ensure_safe_migration_start(cursor, applied: set[str], sql_files: list[Path
     A fresh database has no ``public.users`` table and remains eligible for a
     complete migration run.
     """
-    if not sql_files or sql_files[0].stem in applied:
+    baseline_files = baseline_files or sql_files
+    if not baseline_files or baseline_files[0].stem in applied:
         return
 
     cursor.execute("SELECT to_regclass('public.users')")
@@ -151,7 +158,8 @@ def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env
         separator = "&" if "?" in database_url else "?"
         database_url = f"{database_url}{separator}sslmode=require"
 
-    sql_files = _discover_sql_files(target_file)
+    all_sql_files = _discover_sql_files()
+    sql_files = all_sql_files if target_file is None else _discover_sql_files(target_file)
     if not sql_files:
         print("No migration files found.")
         return
@@ -163,7 +171,7 @@ def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env
             cur.execute(_CREATE_MIGRATIONS_TABLE)
 
             applied = _get_applied_versions(cur)
-            _ensure_safe_migration_start(cur, applied, sql_files)
+            _ensure_safe_migration_start(cur, applied, sql_files, baseline_files=all_sql_files)
             pending = [f for f in sql_files if f.stem not in applied]
 
             if not pending:
