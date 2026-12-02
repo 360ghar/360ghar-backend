@@ -90,6 +90,27 @@ def _to_libpq_url(url: str) -> str:
     return url
 
 
+def _ensure_safe_migration_start(cursor, applied: set[str], sql_files: list[Path]) -> None:
+    """Refuse to replay the initial migration on an existing schema.
+
+    The runner owns ``schema_migrations``. An existing database without its
+    history cannot be distinguished from a partially migrated database, so
+    replaying the first migration could fail on already-existing tables/types.
+    A fresh database has no ``public.users`` table and remains eligible for a
+    complete migration run.
+    """
+    if not sql_files or sql_files[0].stem in applied:
+        return
+
+    cursor.execute("SELECT to_regclass('public.users')")
+    if cursor.fetchone()[0] is not None:
+        raise RuntimeError(
+            "schema_migrations has no baseline history for an existing schema. "
+            "Refusing to replay historical migrations. Bootstrap migration history "
+            "before deploying."
+        )
+
+
 def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env_file: str | None = None) -> None:
     """Connect to the database and apply pending migrations."""
     import psycopg
@@ -142,6 +163,7 @@ def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env
             cur.execute(_CREATE_MIGRATIONS_TABLE)
 
             applied = _get_applied_versions(cur)
+            _ensure_safe_migration_start(cur, applied, sql_files)
             pending = [f for f in sql_files if f.stem not in applied]
 
             if not pending:
