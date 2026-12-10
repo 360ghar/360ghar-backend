@@ -942,40 +942,31 @@ async def delete_property(db: AsyncSession, property_id: int, actor: UserSchema)
         raise
 
 
-async def increment_property_view_count(db: AsyncSession, property_id: int):
-    """Increment view count for a property"""
-    logger.debug("Incrementing view count for property %s", property_id)
-
-    try:
-        # Update view count
-        stmt = (
-            update(Property)
-            .where(Property.id == property_id)
-            .values(
-                view_count=Property.view_count + 1,
-                # Preserve updated_at: a cosmetic view-count bump must not mark the
-                # row changed, otherwise the model's onupdate=func.now() fires and
-                # (a) makes vector-sync re-pull this property every day and
-                # (b) dirties updated_at on the cached detail payload. Setting the
-                # column to itself bypasses the onupdate.
-                updated_at=Property.updated_at,
-            )
+async def increment_property_view_count(db: AsyncSession, property_id: int) -> bool:
+    """Count a view without waiting for a concurrently locked listing row."""
+    # A cosmetic counter must not hold a scarce pool slot while another
+    # request edits this listing. SKIP LOCKED keeps the DB operation atomic
+    # and intentionally drops this best-effort increment under contention.
+    unlocked_id = (
+        select(Property.id)
+        .where(Property.id == property_id)
+        .with_for_update(skip_locked=True)
+        .cte("unlocked_property_view")
+    )
+    stmt = (
+        update(Property)
+        .where(Property.id == unlocked_id.c.id)
+        .values(
+            view_count=Property.view_count + 1,
+            # Prevent a cosmetic count change triggering vector re-sync.
+            updated_at=Property.updated_at,
         )
-
-        result = await db.execute(stmt)
-        await db.flush()
-
-        if getattr(result, "rowcount", 0) > 0:
-            logger.debug("View count incremented for property %s", property_id)
-        else:
-            logger.warning("Property %s not found for view count increment", property_id)
-
-        return getattr(result, "rowcount", 0) > 0
-    except Exception as e:
-        logger.error(
-            "Failed to increment view count for property %s: %s", property_id, e, exc_info=True
-        )
-        raise
+        .returning(Property.id)
+        .execution_options(synchronize_session="fetch")
+    )
+    result = await db.execute(stmt)
+    await db.flush()
+    return result.scalar_one_or_none() is not None
 
 
 async def get_all_amenities(db: AsyncSession) -> list[dict]:

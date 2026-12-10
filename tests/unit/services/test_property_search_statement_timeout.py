@@ -115,3 +115,21 @@ async def test_cached_hit_never_opens_a_timeout_transaction(mock_db_session):
 
     assert items == []
     assert events.events == []
+
+
+@pytest.mark.asyncio
+async def test_remote_embedding_runs_before_db_checkout_and_errors_fall_back(mock_db_session):
+    filters = UnifiedPropertyFilter(search_query="synthetic test query", semantic_search=True)
+    with _SearchEvents(mock_db_session, cached=None) as events:
+        async def slow_provider(_query):
+            assert events.events == [], "embedding must not hold a search connection"
+            events.events.append("embedding")
+            raise RuntimeError("simulated provider failure")
+
+        with patch("app.services.property.search.embed_query", side_effect=slow_provider):
+            items, _next, _total = await get_unified_properties_optimized(
+                mock_db_session, filters, None, {}, 10
+            )
+
+    assert items == []
+    assert events.events[:3] == ["embedding", "timeout", "query"]

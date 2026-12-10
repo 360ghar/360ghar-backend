@@ -546,15 +546,6 @@ async def get_property_details(
         if moderation_status != "live" and not (is_owner or is_admin):
             raise HTTPException(status_code=404, detail="Property not found")
 
-    # Increment view count (best-effort, skipped for crawlers so the GET stays
-    # read-only and cacheable). A failure here must never break the response.
-    if not _is_bot_user_agent(request.headers.get("user-agent")):
-        try:
-            async with db.begin_nested():
-                await increment_property_view_count(db, property_id)
-        except Exception as view_exc:  # noqa: BLE001
-            logger.warning("View count increment failed for %s: %s", property_id, view_exc)
-
     # The detail response carries the viewer's own visit fields. Other responses do not.
     detail = property_data
     await attach_tour_links(db, [detail])
@@ -589,7 +580,19 @@ async def get_property_details(
             # Log and continue without blocking property details
             logger.error("Failed to enrich property %s with user context: %s", property_id, e)
 
-    return mask_owner_contact(detail, await load_viewer(db, current_user))
+    response = mask_owner_contact(detail, await load_viewer(db, current_user))
+
+    # Increment view count (best-effort, skipped for crawlers so the GET stays
+    # read-only and cacheable). Do this after the read/enrichment work so the
+    # transaction holds the listing row lock for as little time as possible.
+    if not _is_bot_user_agent(request.headers.get("user-agent")):
+        try:
+            async with db.begin_nested():
+                await increment_property_view_count(db, property_id)
+        except Exception as view_exc:  # noqa: BLE001
+            logger.warning("View count increment failed for %s: %s", property_id, view_exc)
+
+    return response
 
 
 @router.put(
