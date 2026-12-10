@@ -61,7 +61,7 @@ app/services/
 
 ## Key abstractions
 
-Property search checks the first-page cache before any embedding request or search SQL. On a cache miss, it resolves an optional external embedding before setting the statement timeout or issuing queries, avoiding a checked-out search connection during the provider wait. An unavailable embedding falls back to full-text filtering. Provider exceptions are logged by type rather than by potentially sensitive message.
+Property search checks the first-page cache before any embedding request or search SQL. On a cache miss, it resolves an optional external embedding before setting the statement timeout or issuing queries, avoiding a checked-out search connection during the provider wait. An unavailable embedding falls back to full-text filtering. When the provider fails, the property-search service logs the exception type without copying its message. This does not change the embedding client's existing retry logging.
 
 | Abstraction | Example | Purpose |
 |---|---|---|
