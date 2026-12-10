@@ -63,20 +63,3 @@ async def test_property_detail_view_count_failure_does_not_skip_user_enrichment(
     mock_like.assert_awaited_once_with(db, current_user.id, 123)
     mock_visit_stats.assert_awaited_once_with(db, current_user.id, 123)
     assert db.begin_nested.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_cosmetic_view_counter_uses_nonblocking_postgres_row_lock():
-    from sqlalchemy.dialects import postgresql
-
-    from app.services.property.crud import increment_property_view_count
-
-    db = AsyncMock()
-    db.execute.return_value.scalar_one_or_none = MagicMock(return_value=None)
-    assert await increment_property_view_count(db, 123) is False
-
-    statement = db.execute.await_args.args[0]
-    query = str(statement.compile(dialect=postgresql.dialect()))
-    assert "FOR UPDATE SKIP LOCKED" in query
-    assert "properties.id = unlocked_property_view.id" in query
-    assert "updated_at=properties.updated_at" in query

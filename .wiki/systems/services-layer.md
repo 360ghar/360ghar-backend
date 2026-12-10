@@ -61,6 +61,8 @@ app/services/
 
 ## Key abstractions
 
+Property search checks the first-page cache before any embedding request or search SQL. On a cache miss, it resolves an optional external embedding before setting the statement timeout or issuing queries, avoiding a checked-out search connection during the provider wait. An unavailable embedding falls back to full-text filtering. Provider exceptions are logged by type rather than by potentially sensitive message.
+
 | Abstraction | Example | Purpose |
 |---|---|---|
 | Service class | `class CoreService: def __init__(self, db: AsyncSession)` | Holds the session, exposes async methods |
