@@ -189,6 +189,29 @@ async def get_unified_properties_optimized(
             if hit is not None:
                 return hit
 
+        # Resolve the remote embedding before the first DB statement so a slow
+        # provider cannot pin a request pool connection. Failures still use text search.
+        semantic_enabled = bool(filters.semantic_search and filters.search_query)
+        semantic_embedding = None
+        if semantic_enabled and filters.search_query:
+            try:
+                vector_vals = await embed_query(filters.search_query)
+                if vector_vals:
+                    semantic_embedding = (
+                        vector_vals[0] if isinstance(vector_vals[0], list) else vector_vals
+                    )
+                else:
+                    semantic_enabled = False
+                    logger.warning(
+                        "Semantic search requested but embedding service returned no vector"
+                    )
+            except Exception as exc:
+                semantic_enabled = False
+                logger.warning(
+                    "Semantic embedding generation failed, falling back to text search",
+                    extra={"error_type": type(exc).__name__},
+                )
+
         # Bound this read so a stalled DB backend fails fast instead of holding a
         # pooler connection until the 2-minute server default and cascading into
         # pool exhaustion. Scoped to the current transaction (SET LOCAL); the
@@ -236,27 +259,6 @@ async def get_unified_properties_optimized(
             query_options.append(selectinload(Property.owner).load_only(*_OWNER_COMPAT_LOAD_ONLY))
         query = select(Property).options(*query_options)
         count_query = select(func.count(Property.id))
-
-        # Semantic search embeds the query first. Any failure falls back to text search.
-        semantic_enabled = bool(filters.semantic_search and filters.search_query)
-        semantic_embedding = None
-        if semantic_enabled and filters.search_query:
-            try:
-                vector_vals = await embed_query(filters.search_query)
-                if vector_vals:
-                    semantic_embedding = (
-                        vector_vals[0] if isinstance(vector_vals[0], list) else vector_vals
-                    )
-                else:
-                    semantic_enabled = False
-                    logger.warning(
-                        "Semantic search requested but embedding service returned no vector"
-                    )
-            except Exception as e:
-                semantic_enabled = False
-                logger.error(
-                    "Semantic embedding generation failed, falling back to text search: %s", e
-                )
 
         # Every property filter comes from the shared builder. The text match is a hard
         # filter only when semantic search is not in use.

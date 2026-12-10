@@ -11,10 +11,13 @@ ordering rather than SQL text.
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.repositories.property_query_builder import PropertyQueryBuilder
 from app.schemas.property import UnifiedPropertyFilter
 from app.services.property.search import get_unified_properties_optimized
 
@@ -115,3 +118,36 @@ async def test_cached_hit_never_opens_a_timeout_transaction(mock_db_session):
 
     assert items == []
     assert events.events == []
+
+
+@pytest.mark.asyncio
+async def test_remote_embedding_runs_before_db_checkout_and_errors_fall_back(
+    mock_db_session: AsyncMock,
+) -> None:
+    filters = UnifiedPropertyFilter(search_query="synthetic test query", semantic_search=True)
+    original_build = PropertyQueryBuilder.build
+    text_filters: list[bool] = []
+
+    async def record_text_filter(
+        builder: PropertyQueryBuilder, db: AsyncSession, **kwargs: Any
+    ) -> tuple[list[Any], Any | None, dict[str, Any]]:
+        text_filters.append(kwargs["hard_filter_text"])
+        return await original_build(builder, db, **kwargs)
+
+    with _SearchEvents(mock_db_session, cached=None) as events:
+        async def slow_provider(query: str) -> None:
+            events.events.append("embedding")
+            raise RuntimeError(f"simulated provider failure for {query}")
+
+        with (
+            patch("app.services.property.search.embed_query", side_effect=slow_provider) as embed,
+            patch.object(PropertyQueryBuilder, "build", record_text_filter),
+        ):
+            items, _next, _total = await get_unified_properties_optimized(
+                mock_db_session, filters, None, {}, 10
+            )
+
+    embed.assert_awaited_once_with("synthetic test query")
+    assert items == []
+    assert events.events[:3] == ["embedding", "timeout", "query"]
+    assert text_filters == [True], "provider failure must apply the full-text predicate"
