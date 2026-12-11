@@ -57,7 +57,9 @@ class AlertMatcherService(BaseScraper):
         result = await db.execute(
             select(AuctionAlert)
             .where(AuctionAlert.is_active == True)  # noqa: E712
-            .order_by(AuctionAlert.id)
+            # Rotate by least-recent notification so a busy low-ID alert cannot
+            # consume the match cap on every run while later alerts starve.
+            .order_by(AuctionAlert.last_notified_at.asc().nullsfirst(), AuctionAlert.id)
         )
         alerts = result.scalars().all()
         if not alerts:
