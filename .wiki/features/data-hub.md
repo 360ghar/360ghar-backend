@@ -248,3 +248,8 @@ New scrapers extend `BaseScraper`, implement `_scrape()` (returning a list or st
 | `app/api/api_v1/endpoints/data_hub/router.py` | Sub-router composition |
 | `app/api/api_v1/endpoints/data_hub/scraper.py` | Manual trigger + run history |
 | `app/api/api_v1/endpoints/data_hub/calculations.py` | Stamp duty / registration fee |
+
+
+## Auction-alert matching bounds
+
+AlertMatcherService evaluates active alerts in least-recent-notification order (nulls first, then id), which prevents a busy low-id alert from monopolizing a run. It caps each run at 1,000 collected matches. The cap bounds notification writes and memory without a fixed alert window that would starve higher-id alerts; AuctionAlertDelivery rows continue to provide idempotent delivery tracking.
