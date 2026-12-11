@@ -132,4 +132,4 @@ Services own the unit of work: they begin queries on the injected session, commi
 
 ## Bounded background work
 
-The auction-alert matcher orders active alerts by least-recent notification (nulls first, then id) so repeated runs rotate through the full active set. It caps a run at 1,000 in-memory matches and notification writes; delivered rows remain the durable dedupe record, and an alert that does not fit the current cap remains eligible on a later run.
+The auction-alert matcher scans at most 250 active alerts per run using a deterministic 15-minute ID rotation with wraparound, so repeated runs advance through the full active set even after restarts. It caps collected matches and dispatch attempts at 1,000; a dispatch may write multiple per-device and in-app delivery rows. Delivered rows remain the durable dedupe record, and alerts outside the current window remain eligible on a later rotation.
