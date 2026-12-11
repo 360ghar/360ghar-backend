@@ -81,7 +81,7 @@ class AlertMatcherService(BaseScraper):
             )
             alerts.extend(wrap_result.scalars().all())
 
-        matches = []
+        matches: list[dict] = []
         for alert in alerts:
             # Build filter for bank auctions
             filters = [
