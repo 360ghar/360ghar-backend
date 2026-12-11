@@ -12,6 +12,11 @@ from app.services.data_hub.base_scraper import BaseScraper
 
 logger = logging.getLogger(__name__)
 
+# Keep a single alert run bounded so a large account cannot fan out
+# unbounded Supabase reads, notification writes, or in-memory matches.
+MAX_ALERTS_PER_RUN = 250
+MAX_MATCHES_PER_RUN = 1_000
+
 
 def _delivered(alert_id: int, auction_type: str, auction_id_column):
     """True when this auction was already sent for this alert."""
@@ -50,7 +55,10 @@ class AlertMatcherService(BaseScraper):
         since = datetime.now(timezone.utc) - timedelta(hours=24)
         # Get all active alerts
         result = await db.execute(
-            select(AuctionAlert).where(AuctionAlert.is_active == True)  # noqa: E712
+            select(AuctionAlert)
+            .where(AuctionAlert.is_active == True)  # noqa: E712
+            .order_by(AuctionAlert.id)
+            .limit(MAX_ALERTS_PER_RUN)
         )
         alerts = result.scalars().all()
         if not alerts:
@@ -114,6 +122,12 @@ class AlertMatcherService(BaseScraper):
                 [*new_bank_auctions, *new_court_auctions], key=lambda a: a.created_at
             )
             for auction in auctions:
+                if len(matches) >= MAX_MATCHES_PER_RUN:
+                    logger.info(
+                        "Alert run reached match cap (%s); remaining alerts will retry next run",
+                        MAX_MATCHES_PER_RUN,
+                    )
+                    return matches
                 matches.append(
                     {
                         "alert_id": alert.id,
