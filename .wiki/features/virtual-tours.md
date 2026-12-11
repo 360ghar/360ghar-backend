@@ -127,3 +127,8 @@ Add new AI job types by extending `AIJobType` in `app/models/enums.py`, adding a
 | `app/services/tour_ai/helpers.py` | Retry + semaphore + image download |
 | `app/services/custom_domain.py` | Domain registration + verification |
 | `app/models/tours.py` | Tour ORM models (largest model file) |
+
+
+## Tour-generation image lifetime
+
+When non-spatial title or description generation is enabled (including a single-scene run), each panorama is downloaded, consumed by the vision request, and then released; it is not retained in the spatial panorama cache for the lifetime of the job. Optimization follows the same release behavior unless in-process spatial linking is enabled for at least two scenes. Spatial linking requires at least two scenes and retains its required panorama set while building the navigation graph.

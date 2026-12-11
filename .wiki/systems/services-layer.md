@@ -128,3 +128,8 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/data_hub/rera_project_detail.py` | FORM REP-I parser (`parse_rep_i`) and the weekly filing detail scraper |
 | `app/services/data_hub/watchlist.py` | Saved-project CRUD, idempotent add, per-user limit |
 | `app/services/data_hub/watchlist_alerts.py` | Pure change checks plus the weekly watchlist alert dispatch |
+
+
+## Bounded background work
+
+The auction-alert matcher scans at most 250 active alerts per run using a deterministic 15-minute ID rotation with wraparound, so repeated runs advance through the full active set even after restarts. It caps collected matches and dispatch attempts at 1,000; a dispatch may write multiple per-device and in-app delivery rows. Delivered rows remain the durable dedupe record, and alerts outside the current window remain eligible on a later rotation.
