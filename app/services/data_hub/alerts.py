@@ -13,8 +13,8 @@ from app.services.data_hub.base_scraper import BaseScraper
 logger = logging.getLogger(__name__)
 
 # Keep a single alert run bounded so a large account cannot fan out
-# unbounded Supabase reads, notification writes, or in-memory matches.
-MAX_ALERTS_PER_RUN = 250
+# unbounded notification writes or in-memory matches. Active alerts are not
+# capped here: a fixed lowest-ID window would starve later alerts forever.
 MAX_MATCHES_PER_RUN = 1_000
 
 
@@ -58,7 +58,6 @@ class AlertMatcherService(BaseScraper):
             select(AuctionAlert)
             .where(AuctionAlert.is_active == True)  # noqa: E712
             .order_by(AuctionAlert.id)
-            .limit(MAX_ALERTS_PER_RUN)
         )
         alerts = result.scalars().all()
         if not alerts:
