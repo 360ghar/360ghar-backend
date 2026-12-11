@@ -127,3 +127,8 @@ Add new AI job types by extending `AIJobType` in `app/models/enums.py`, adding a
 | `app/services/tour_ai/helpers.py` | Retry + semaphore + image download |
 | `app/services/custom_domain.py` | Domain registration + verification |
 | `app/models/tours.py` | Tour ORM models (largest model file) |
+
+
+## Tour-generation image lifetime
+
+For non-spatial generation, each panorama is downloaded, consumed by the vision request, and then released; it is not retained in the spatial panorama cache for the lifetime of the job. Spatial generation still retains its required panorama set while building the navigation graph.
