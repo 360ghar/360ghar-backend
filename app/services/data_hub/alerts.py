@@ -3,7 +3,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, exists, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,8 +13,8 @@ from app.services.data_hub.base_scraper import BaseScraper
 logger = logging.getLogger(__name__)
 
 # Keep a single alert run bounded so a large account cannot fan out
-# unbounded notification writes or in-memory matches. Active alerts are not
-# capped here: a fixed lowest-ID window would starve later alerts forever.
+# unbounded auction reads, notification attempts, or in-memory matches.
+MAX_ALERTS_PER_RUN = 250
 MAX_MATCHES_PER_RUN = 1_000
 
 
@@ -53,17 +53,32 @@ class AlertMatcherService(BaseScraper):
         are read oldest first, at most 10 per auction table per alert per run.
         """
         since = datetime.now(timezone.utc) - timedelta(hours=24)
-        # Get all active alerts
+        # Select a bounded, rotating ID window. A time-based pivot avoids
+        # retaining a cursor in process memory and still gives every active
+        # alert a turn after restarts.
+        active = AuctionAlert.is_active == True  # noqa: E712
+        max_id_result = await db.execute(select(func.max(AuctionAlert.id)).where(active))
+        max_alert_id = max_id_result.scalar_one_or_none()
+        if max_alert_id is None:
+            return []
+        rotation_slot = int(datetime.now(timezone.utc).timestamp() // (15 * 60))
+        pivot = (rotation_slot * MAX_ALERTS_PER_RUN) % max_alert_id + 1
+
         result = await db.execute(
             select(AuctionAlert)
-            .where(AuctionAlert.is_active == True)  # noqa: E712
-            # Rotate by least-recent notification so a busy low-ID alert cannot
-            # consume the match cap on every run while later alerts starve.
-            .order_by(AuctionAlert.last_notified_at.asc().nullsfirst(), AuctionAlert.id)
+            .where(active, AuctionAlert.id >= pivot)
+            .order_by(AuctionAlert.id)
+            .limit(MAX_ALERTS_PER_RUN)
         )
-        alerts = result.scalars().all()
-        if not alerts:
-            return []
+        alerts = list(result.scalars().all())
+        if len(alerts) < MAX_ALERTS_PER_RUN:
+            wrap_result = await db.execute(
+                select(AuctionAlert)
+                .where(active, AuctionAlert.id < pivot)
+                .order_by(AuctionAlert.id)
+                .limit(MAX_ALERTS_PER_RUN - len(alerts))
+            )
+            alerts.extend(wrap_result.scalars().all())
 
         matches = []
         for alert in alerts:
