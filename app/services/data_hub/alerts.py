@@ -58,7 +58,8 @@ class AlertMatcherService(BaseScraper):
         # alert a turn after restarts.
         active = AuctionAlert.is_active == True  # noqa: E712
         max_id_result = await db.execute(select(func.max(AuctionAlert.id)).where(active))
-        max_alert_id = max_id_result.scalar_one_or_none()
+        max_alert_ids = max_id_result.scalars().all()
+        max_alert_id = max_alert_ids[0] if max_alert_ids else None
         if max_alert_id is None:
             return []
         rotation_slot = int(datetime.now(timezone.utc).timestamp() // (15 * 60))
