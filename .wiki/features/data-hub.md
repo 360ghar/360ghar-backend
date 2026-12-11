@@ -252,4 +252,4 @@ New scrapers extend `BaseScraper`, implement `_scrape()` (returning a list or st
 
 ## Auction-alert matching bounds
 
-AlertMatcherService evaluates active alerts in least-recent-notification order (nulls first, then id), which prevents a busy low-id alert from monopolizing a run. It caps each run at 1,000 collected matches. The cap bounds notification writes and memory without a fixed alert window that would starve higher-id alerts; AuctionAlertDelivery rows continue to provide idempotent delivery tracking.
+AlertMatcherService scans at most 250 active alerts per run using a deterministic 15-minute ID rotation (with wraparound), so the bounded read window advances across restarts. It collects at most 1,000 matches and dispatches at most 1,000 alert records per run; per-device and in-app notification writes can exceed that count. AuctionAlertDelivery rows remain the idempotent delivery record, and alerts outside the current window remain eligible on a later rotation.
