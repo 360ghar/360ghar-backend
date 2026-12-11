@@ -131,4 +131,4 @@ Add new AI job types by extending `AIJobType` in `app/models/enums.py`, adding a
 
 ## Tour-generation image lifetime
 
-For non-spatial generation, each panorama is downloaded, consumed by the vision request, and then released; it is not retained in the spatial panorama cache for the lifetime of the job. Spatial generation still retains its required panorama set while building the navigation graph.
+For non-spatial generation (including a single-scene run), each panorama is downloaded, consumed by the vision request, and then released; it is not retained in the spatial panorama cache for the lifetime of the job. Spatial linking requires at least two scenes and retains its required panorama set while building the navigation graph.
