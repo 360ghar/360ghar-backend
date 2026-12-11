@@ -305,7 +305,8 @@ async def _run_tour_generation(
 
                     if generate_titles or generate_descriptions:
                         image_base64, mime_type = await _download_image_as_base64(scene.image_url)
-                        downloaded_panoramas[scene.id] = (image_base64, mime_type)
+                        # Non-spatial generation consumes the image immediately; do not retain
+                        # every panorama in the spatial cache for the lifetime of the job.
                         vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                         del image_base64
 
