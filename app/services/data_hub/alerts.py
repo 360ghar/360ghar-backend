@@ -61,7 +61,10 @@ class AlertMatcherService(BaseScraper):
         for start in range(0, len(alert_ids), ALERT_BATCH_SIZE):
             batch_ids = alert_ids[start : start + ALERT_BATCH_SIZE]
             batch_result = await db.execute(
-                select(AuctionAlert).where(AuctionAlert.id.in_(batch_ids))
+                select(AuctionAlert).where(
+                    AuctionAlert.id.in_(batch_ids),
+                    AuctionAlert.is_active == True,  # noqa: E712
+                )
             )
             by_id = {alert.id: alert for alert in batch_result.scalars().all()}
             for alert_id in batch_ids:
