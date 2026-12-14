@@ -1,7 +1,8 @@
 """Auction alert matching — finds new auctions matching user alert preferences."""
 
 import logging
-from datetime import datetime, timedelta, timezone
+import math
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import and_, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -16,6 +17,33 @@ logger = logging.getLogger(__name__)
 # unbounded auction reads, notification attempts, or in-memory matches.
 MAX_ALERTS_PER_RUN = 250
 MAX_MATCHES_PER_RUN = 1_000
+# The matcher runs once a day, so the alert window advances once a day. The
+# auction lookback must cover a full rotation cycle, or an alert outside the
+# window loses the auctions created before its next turn. Delivery rows dedupe,
+# so a longer lookback never re-sends an auction.
+MAX_LOOKBACK_DAYS = 30
+
+
+def alert_window(max_alert_id: int, today: date) -> tuple[int, int]:
+    """Return ``(pivot, lookback_days)`` for the daily alert rotation.
+
+    The ID space ``1..max_alert_id`` is split into blocks of
+    ``MAX_ALERTS_PER_RUN`` IDs. Each day starts at the next block, so every
+    active alert gets a turn within ``cycle_days`` runs. The run reads at most
+    ``MAX_ALERTS_PER_RUN`` alerts from the pivot, so a block never holds more
+    alerts than one run can read. The lookback is one day longer than the cycle.
+    """
+    cycle_days = max(1, math.ceil(max_alert_id / MAX_ALERTS_PER_RUN))
+    pivot = (today.toordinal() % cycle_days) * MAX_ALERTS_PER_RUN + 1
+    lookback_days = min(cycle_days + 1, MAX_LOOKBACK_DAYS)
+    if cycle_days + 1 > MAX_LOOKBACK_DAYS:
+        logger.warning(
+            "Alert rotation cycle (%s days) exceeds the %s-day lookback; "
+            "some alerts can miss auctions",
+            cycle_days,
+            MAX_LOOKBACK_DAYS,
+        )
+    return pivot, lookback_days
 
 
 def _delivered(alert_id: int, auction_type: str, auction_id_column):
@@ -46,24 +74,23 @@ class AlertMatcherService(BaseScraper):
             return await self._find_matches(db)
 
     async def _find_matches(self, db: AsyncSession) -> list[dict]:
-        """Get active alerts, find matching auctions added in the last 24h and not yet sent.
+        """Get a window of active alerts, find matching auctions not yet sent.
 
         An auction already sent for an alert has an ``AuctionAlertDelivery`` row and
         is skipped. A failed send writes no row, so the next run retries it. Matches
         are read oldest first, at most 10 per auction table per alert per run.
         """
-        since = datetime.now(timezone.utc) - timedelta(hours=24)
-        # Select a bounded, rotating ID window. A time-based pivot avoids
-        # retaining a cursor in process memory and still gives every active
-        # alert a turn after restarts.
+        # Select a bounded ID window that advances once a day. The pivot comes
+        # from the date, so it needs no stored cursor and survives restarts.
         active = AuctionAlert.is_active == True  # noqa: E712
         max_id_result = await db.execute(select(func.max(AuctionAlert.id)).where(active))
         max_alert_ids = max_id_result.scalars().all()
         max_alert_id = max_alert_ids[0] if max_alert_ids else None
         if max_alert_id is None:
             return []
-        rotation_slot = int(datetime.now(timezone.utc).timestamp() // (15 * 60))
-        pivot = (rotation_slot * MAX_ALERTS_PER_RUN) % max_alert_id + 1
+        now = datetime.now(timezone.utc)
+        pivot, lookback_days = alert_window(max_alert_id, now.date())
+        since = now - timedelta(days=lookback_days)
 
         result = await db.execute(
             select(AuctionAlert)
@@ -141,7 +168,8 @@ class AlertMatcherService(BaseScraper):
             for auction in auctions:
                 if len(matches) >= MAX_MATCHES_PER_RUN:
                     logger.info(
-                        "Alert run reached match cap (%s); remaining alerts will retry next run",
+                        "Alert run reached match cap (%s); unsent matches stay eligible "
+                        "while they are inside the lookback",
                         MAX_MATCHES_PER_RUN,
                     )
                     return matches
