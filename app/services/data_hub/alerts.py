@@ -1,6 +1,7 @@
 """Auction alert matching — finds new auctions matching user alert preferences."""
 
 import logging
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, exists, select
@@ -11,6 +12,15 @@ from app.models.data_hub import AuctionAlert, AuctionAlertDelivery, BankAuction,
 from app.services.data_hub.base_scraper import BaseScraper
 
 logger = logging.getLogger(__name__)
+
+# Keep a single alert run bounded: alerts load in batches, and the run stops
+# after a fixed number of matches.
+ALERT_BATCH_SIZE = 250
+MAX_MATCHES_PER_RUN = 1_000
+# The matcher checks every active alert once a day. Matches stay eligible for
+# this many days, so a match skipped by the run cap is sent on a later run.
+# Delivery rows dedupe, so the lookback never re-sends an auction.
+LOOKBACK_DAYS = 7
 
 
 def _delivered(alert_id: int, auction_type: str, auction_id_column):
@@ -40,24 +50,41 @@ class AlertMatcherService(BaseScraper):
         async with session_factory() as db:
             return await self._find_matches(db)
 
+    async def _iter_active_alerts(self, db: AsyncSession) -> AsyncIterator[AuctionAlert]:
+        """Yield every active alert, least recently notified first, in batches."""
+        id_result = await db.execute(
+            select(AuctionAlert.id)
+            .where(AuctionAlert.is_active.is_(True))
+            .order_by(AuctionAlert.last_notified_at.asc().nulls_first(), AuctionAlert.id)
+        )
+        alert_ids = list(id_result.scalars().all())
+        for start in range(0, len(alert_ids), ALERT_BATCH_SIZE):
+            batch_ids = alert_ids[start : start + ALERT_BATCH_SIZE]
+            batch_result = await db.execute(
+                select(AuctionAlert).where(
+                    AuctionAlert.id.in_(batch_ids),
+                    AuctionAlert.is_active.is_(True),
+                )
+            )
+            by_id = {alert.id: alert for alert in batch_result.scalars().all()}
+            for alert_id in batch_ids:
+                alert = by_id.get(alert_id)
+                if alert is not None:
+                    yield alert
+
     async def _find_matches(self, db: AsyncSession) -> list[dict]:
-        """Get active alerts, find matching auctions added in the last 24h and not yet sent.
+        """Check every active alert for matching auctions not yet sent.
 
         An auction already sent for an alert has an ``AuctionAlertDelivery`` row and
         is skipped. A failed send writes no row, so the next run retries it. Matches
         are read oldest first, at most 10 per auction table per alert per run.
+        Alerts that were never notified, or notified longest ago, go first, so
+        the run cap does not starve the same alerts each day.
         """
-        since = datetime.now(timezone.utc) - timedelta(hours=24)
-        # Get all active alerts
-        result = await db.execute(
-            select(AuctionAlert).where(AuctionAlert.is_active == True)  # noqa: E712
-        )
-        alerts = result.scalars().all()
-        if not alerts:
-            return []
+        since = datetime.now(timezone.utc) - timedelta(days=LOOKBACK_DAYS)
 
-        matches = []
-        for alert in alerts:
+        matches: list[dict] = []
+        async for alert in self._iter_active_alerts(db):
             # Build filter for bank auctions
             filters = [
                 BankAuction.created_at >= since,
@@ -126,6 +153,15 @@ class AlertMatcherService(BaseScraper):
                         else None,
                     }
                 )
+                # Return at once, so the alert iterator loads no further batch.
+                if len(matches) >= MAX_MATCHES_PER_RUN:
+                    logger.info(
+                        "Alert run reached match cap (%s); unsent matches stay eligible "
+                        "for %s days",
+                        MAX_MATCHES_PER_RUN,
+                        LOOKBACK_DAYS,
+                    )
+                    return matches
         return matches
 
     async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:

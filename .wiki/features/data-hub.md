@@ -75,7 +75,7 @@ app/models/
 | `_playwright_browser` | `app/services/data_hub/base_scraper.py` | Headless Chromium context manager for JS-rendered scrapers |
 | `ScraperRun` | `app/models/data_hub.py` | Per-run audit row with `scraper_name, run_type, status, stats, error` |
 | Provenance service | `app/services/data_hub/provenance.py` | Source metadata, allowlisted assertions, no-op-aware revisions, safe summaries |
-| `AlertMatcherService` | `app/services/data_hub/alerts.py` | Matches last-24h auctions to active `AuctionAlert` rows |
+| `AlertMatcherService` | `app/services/data_hub/alerts.py` | Matches unsent auctions from the last 7 days to active `AuctionAlert` rows |
 | `start_data_hub_scheduler` | `app/services/data_hub_scheduler.py` | Registers daily/weekly/quarterly cron jobs on shared scheduler |
 | `_SCRAPER_SEMAPHORE` | `app/services/data_hub_scheduler.py` | `asyncio.Semaphore(3)` limiting concurrent scrapers |
 
@@ -125,7 +125,7 @@ The scheduler registers three cron jobs on the shared `AsyncIOScheduler` from `a
 
 Three scrapers are special. `ReraProjectScraper`, `CircleRateScraper`, and others with `requires_playwright=True` launch headless Chromium through `_playwright_browser()` to handle JS-rendered government sites. `JamabandiScraper` is user-initiated, not scheduler-driven: the jamabandi site requires a CAPTCHA solved in the browser, so the API endpoint accepts the user's CAPTCHA token and calls the scraper directly. `ReraPortalIdScanner` is also never scheduled, and it refuses to run without an explicit `end_id` so no call path can turn it into an unbounded crawl.
 
-`AlertMatcherService` is registered as a daily scraper. It queries `AuctionAlert` rows where `is_active == True`, builds filters against `BankAuction` and `CourtAuction` rows created in the last 24 hours (matching on bank name, property type, price range), and dispatches email notifications for matches.
+`AlertMatcherService` is registered as a daily scraper. It queries `AuctionAlert` rows where `is_active == True`, builds filters against `BankAuction` and `CourtAuction` rows created in the last 7 days that were not yet sent for the alert (matching on bank name, property type, price range), and dispatches email notifications for matches.
 
 ### RERA filing detail (`rera_project_detail.py`)
 
@@ -248,3 +248,8 @@ New scrapers extend `BaseScraper`, implement `_scrape()` (returning a list or st
 | `app/api/api_v1/endpoints/data_hub/router.py` | Sub-router composition |
 | `app/api/api_v1/endpoints/data_hub/scraper.py` | Manual trigger + run history |
 | `app/api/api_v1/endpoints/data_hub/calculations.py` | Stamp duty / registration fee |
+
+
+## Auction-alert matching bounds
+
+AlertMatcherService checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.

@@ -305,7 +305,8 @@ async def _run_tour_generation(
 
                     if generate_titles or generate_descriptions:
                         image_base64, mime_type = await _download_image_as_base64(scene.image_url)
-                        downloaded_panoramas[scene.id] = (image_base64, mime_type)
+                        # Non-spatial generation consumes the image immediately; do not retain
+                        # every panorama in the spatial cache for the lifetime of the job.
                         vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                         del image_base64
 
@@ -816,13 +817,21 @@ async def _run_tour_optimization(
             update_titles = bool(options.get("update_titles"))
             update_descriptions = bool(options.get("update_descriptions"))
             language = options.get("language") or "English"
+            # Spatial linking reuses downloaded panoramas only for the
+            # in-process navigation path and only when at least two scenes exist.
+            retain_panoramas = (
+                bool(options.get("spatial"))
+                and total_scenes >= 2
+                and not settings.USE_DAYTONA_SANDBOX
+            )
             downloaded_panoramas: dict[str, tuple[str, str]] = {}
 
             for index, scene in enumerate(scenes):
                 progress = int(5 + (70 * (index + 1) / max(total_scenes, 1)))
 
                 image_base64, mime_type = await _download_image_as_base64(scene.image_url)
-                downloaded_panoramas[scene.id] = (image_base64, mime_type)
+                if retain_panoramas:
+                    downloaded_panoramas[scene.id] = (image_base64, mime_type)
                 vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                 del image_base64
 
