@@ -54,7 +54,7 @@ class AlertMatcherService(BaseScraper):
         """Yield every active alert, least recently notified first, in batches."""
         id_result = await db.execute(
             select(AuctionAlert.id)
-            .where(AuctionAlert.is_active == True)  # noqa: E712
+            .where(AuctionAlert.is_active.is_(True))
             .order_by(AuctionAlert.last_notified_at.asc().nulls_first(), AuctionAlert.id)
         )
         alert_ids = list(id_result.scalars().all())
@@ -63,7 +63,7 @@ class AlertMatcherService(BaseScraper):
             batch_result = await db.execute(
                 select(AuctionAlert).where(
                     AuctionAlert.id.in_(batch_ids),
-                    AuctionAlert.is_active == True,  # noqa: E712
+                    AuctionAlert.is_active.is_(True),
                 )
             )
             by_id = {alert.id: alert for alert in batch_result.scalars().all()}
@@ -85,6 +85,13 @@ class AlertMatcherService(BaseScraper):
 
         matches: list[dict] = []
         async for alert in self._iter_active_alerts(db):
+            if len(matches) >= MAX_MATCHES_PER_RUN:
+                logger.info(
+                    "Alert run reached match cap (%s); unsent matches stay eligible for %s days",
+                    MAX_MATCHES_PER_RUN,
+                    LOOKBACK_DAYS,
+                )
+                return matches
             # Build filter for bank auctions
             filters = [
                 BankAuction.created_at >= since,
