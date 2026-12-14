@@ -85,13 +85,6 @@ class AlertMatcherService(BaseScraper):
 
         matches: list[dict] = []
         async for alert in self._iter_active_alerts(db):
-            if len(matches) >= MAX_MATCHES_PER_RUN:
-                logger.info(
-                    "Alert run reached match cap (%s); unsent matches stay eligible for %s days",
-                    MAX_MATCHES_PER_RUN,
-                    LOOKBACK_DAYS,
-                )
-                return matches
             # Build filter for bank auctions
             filters = [
                 BankAuction.created_at >= since,
@@ -148,14 +141,6 @@ class AlertMatcherService(BaseScraper):
                 [*new_bank_auctions, *new_court_auctions], key=lambda a: a.created_at
             )
             for auction in auctions:
-                if len(matches) >= MAX_MATCHES_PER_RUN:
-                    logger.info(
-                        "Alert run reached match cap (%s); unsent matches stay eligible "
-                        "for %s days",
-                        MAX_MATCHES_PER_RUN,
-                        LOOKBACK_DAYS,
-                    )
-                    return matches
                 matches.append(
                     {
                         "alert_id": alert.id,
@@ -168,6 +153,15 @@ class AlertMatcherService(BaseScraper):
                         else None,
                     }
                 )
+                # Return at once, so the alert iterator loads no further batch.
+                if len(matches) >= MAX_MATCHES_PER_RUN:
+                    logger.info(
+                        "Alert run reached match cap (%s); unsent matches stay eligible "
+                        "for %s days",
+                        MAX_MATCHES_PER_RUN,
+                        LOOKBACK_DAYS,
+                    )
+                    return matches
         return matches
 
     async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
