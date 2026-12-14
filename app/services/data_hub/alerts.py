@@ -1,10 +1,10 @@
 """Auction alert matching — finds new auctions matching user alert preferences."""
 
 import logging
-import math
-from datetime import date, datetime, timedelta, timezone
+from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,37 +13,14 @@ from app.services.data_hub.base_scraper import BaseScraper
 
 logger = logging.getLogger(__name__)
 
-# Keep a single alert run bounded so a large account cannot fan out
-# unbounded auction reads, notification attempts, or in-memory matches.
-MAX_ALERTS_PER_RUN = 250
+# Keep a single alert run bounded: alerts load in batches, and the run stops
+# after a fixed number of matches.
+ALERT_BATCH_SIZE = 250
 MAX_MATCHES_PER_RUN = 1_000
-# The matcher runs once a day, so the alert window advances once a day. The
-# auction lookback must cover a full rotation cycle, or an alert outside the
-# window loses the auctions created before its next turn. Delivery rows dedupe,
-# so a longer lookback never re-sends an auction.
-MAX_LOOKBACK_DAYS = 30
-
-
-def alert_window(max_alert_id: int, today: date) -> tuple[int, int]:
-    """Return ``(pivot, lookback_days)`` for the daily alert rotation.
-
-    The ID space ``1..max_alert_id`` is split into blocks of
-    ``MAX_ALERTS_PER_RUN`` IDs. Each day starts at the next block, so every
-    active alert gets a turn within ``cycle_days`` runs. The run reads at most
-    ``MAX_ALERTS_PER_RUN`` alerts from the pivot, so a block never holds more
-    alerts than one run can read. The lookback is one day longer than the cycle.
-    """
-    cycle_days = max(1, math.ceil(max_alert_id / MAX_ALERTS_PER_RUN))
-    pivot = (today.toordinal() % cycle_days) * MAX_ALERTS_PER_RUN + 1
-    lookback_days = min(cycle_days + 1, MAX_LOOKBACK_DAYS)
-    if cycle_days + 1 > MAX_LOOKBACK_DAYS:
-        logger.warning(
-            "Alert rotation cycle (%s days) exceeds the %s-day lookback; "
-            "some alerts can miss auctions",
-            cycle_days,
-            MAX_LOOKBACK_DAYS,
-        )
-    return pivot, lookback_days
+# The matcher checks every active alert once a day. Matches stay eligible for
+# this many days, so a match skipped by the run cap is sent on a later run.
+# Delivery rows dedupe, so the lookback never re-sends an auction.
+LOOKBACK_DAYS = 7
 
 
 def _delivered(alert_id: int, auction_type: str, auction_id_column):
@@ -73,43 +50,38 @@ class AlertMatcherService(BaseScraper):
         async with session_factory() as db:
             return await self._find_matches(db)
 
+    async def _iter_active_alerts(self, db: AsyncSession) -> AsyncIterator[AuctionAlert]:
+        """Yield every active alert, least recently notified first, in batches."""
+        id_result = await db.execute(
+            select(AuctionAlert.id)
+            .where(AuctionAlert.is_active == True)  # noqa: E712
+            .order_by(AuctionAlert.last_notified_at.asc().nulls_first(), AuctionAlert.id)
+        )
+        alert_ids = list(id_result.scalars().all())
+        for start in range(0, len(alert_ids), ALERT_BATCH_SIZE):
+            batch_ids = alert_ids[start : start + ALERT_BATCH_SIZE]
+            batch_result = await db.execute(
+                select(AuctionAlert).where(AuctionAlert.id.in_(batch_ids))
+            )
+            by_id = {alert.id: alert for alert in batch_result.scalars().all()}
+            for alert_id in batch_ids:
+                alert = by_id.get(alert_id)
+                if alert is not None:
+                    yield alert
+
     async def _find_matches(self, db: AsyncSession) -> list[dict]:
-        """Get a window of active alerts, find matching auctions not yet sent.
+        """Check every active alert for matching auctions not yet sent.
 
         An auction already sent for an alert has an ``AuctionAlertDelivery`` row and
         is skipped. A failed send writes no row, so the next run retries it. Matches
         are read oldest first, at most 10 per auction table per alert per run.
+        Alerts that were never notified, or notified longest ago, go first, so
+        the run cap does not starve the same alerts each day.
         """
-        # Select a bounded ID window that advances once a day. The pivot comes
-        # from the date, so it needs no stored cursor and survives restarts.
-        active = AuctionAlert.is_active == True  # noqa: E712
-        max_id_result = await db.execute(select(func.max(AuctionAlert.id)).where(active))
-        max_alert_ids = max_id_result.scalars().all()
-        max_alert_id = max_alert_ids[0] if max_alert_ids else None
-        if max_alert_id is None:
-            return []
-        now = datetime.now(timezone.utc)
-        pivot, lookback_days = alert_window(max_alert_id, now.date())
-        since = now - timedelta(days=lookback_days)
-
-        result = await db.execute(
-            select(AuctionAlert)
-            .where(active, AuctionAlert.id >= pivot)
-            .order_by(AuctionAlert.id)
-            .limit(MAX_ALERTS_PER_RUN)
-        )
-        alerts = list(result.scalars().all())
-        if len(alerts) < MAX_ALERTS_PER_RUN:
-            wrap_result = await db.execute(
-                select(AuctionAlert)
-                .where(active, AuctionAlert.id < pivot)
-                .order_by(AuctionAlert.id)
-                .limit(MAX_ALERTS_PER_RUN - len(alerts))
-            )
-            alerts.extend(wrap_result.scalars().all())
+        since = datetime.now(timezone.utc) - timedelta(days=LOOKBACK_DAYS)
 
         matches: list[dict] = []
-        for alert in alerts:
+        async for alert in self._iter_active_alerts(db):
             # Build filter for bank auctions
             filters = [
                 BankAuction.created_at >= since,
@@ -169,8 +141,9 @@ class AlertMatcherService(BaseScraper):
                 if len(matches) >= MAX_MATCHES_PER_RUN:
                     logger.info(
                         "Alert run reached match cap (%s); unsent matches stay eligible "
-                        "while they are inside the lookback",
+                        "for %s days",
                         MAX_MATCHES_PER_RUN,
+                        LOOKBACK_DAYS,
                     )
                     return matches
                 matches.append(
