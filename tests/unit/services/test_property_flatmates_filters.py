@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from app.core.cache import PropertyCacheManager
 from app.schemas.property import UnifiedPropertyFilter
 from app.services.property.search import get_unified_properties_optimized
 
@@ -240,3 +241,29 @@ async def test_anonymous_first_page_cache_hit_skips_the_database(mock_db_session
     assert next_payload is None
     assert total is None
     mock_db_session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_total", [False, True])
+async def test_first_page_cache_round_trip_keeps_total_and_cursor(mock_db_session, with_total):
+    filters = UnifiedPropertyFilter(city="Pune")
+    with _SearchHarness(mock_db_session):
+        await get_unified_properties_optimized(
+            mock_db_session, filters, None, {}, 10, with_total=with_total
+        )
+        read_args = PropertyCacheManager.get_cached_properties.await_args.args
+        write_args = PropertyCacheManager.cache_properties.await_args.args
+        assert read_args == write_args[:4]
+        assert read_args[0]["include_total"] is with_total
+        cursor = {"id": 8}
+        PropertyCacheManager.get_cached_properties.return_value = {
+            "items": [],
+            "next": cursor,
+            "has_more": True,
+            "total": 42,
+        }
+        rows, next_page, total = await get_unified_properties_optimized(
+            mock_db_session, filters, None, {}, 10, with_total=with_total
+        )
+        assert (rows, next_page, total) == ([], cursor, 42 if with_total else None)
+        PropertyCacheManager.cache_properties.assert_awaited_once()
