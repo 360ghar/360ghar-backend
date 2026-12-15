@@ -200,6 +200,8 @@
     "capture_stitch/compose.py",
     "capture_stitch/geometry.py",
     "capture_stitch/log_format.py",
+    "capture_stitch/metrics.py",
+    "capture_stitch/replay.py",
     "capture_stitch/synthetic.py",
     "cloudinary/service.py",
     "content/dedupe.py",

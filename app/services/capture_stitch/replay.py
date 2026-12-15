@@ -1,0 +1,98 @@
+"""Replay a capture log: align, compose, and write ``pano.jpg`` + ``report.json``."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+from app.services.capture_stitch.align import align_frames
+from app.services.capture_stitch.compose import compose_equirect
+from app.services.capture_stitch.geometry import arkit_to_cv, intrinsics_matrix, quat_to_matrix
+from app.services.capture_stitch.log_format import CaptureLogError, Quat, load_capture_log
+from app.services.capture_stitch.metrics import (
+    pose_correction_deg,
+    seam_residual_px,
+    truth_error_deg,
+)
+
+REPORT_SCHEMA = "tours360.replay-report/1"
+PANO_FILE = "pano.jpg"
+REPORT_FILE = "report.json"
+TRUTH_FILE = "truth.json"
+JPEG_QUALITY = 92
+
+
+def _pair(values: tuple[float, float] | None, first: str, second: str) -> dict[str, float] | None:
+    if values is None:
+        return None
+    return {first: round(values[0], 4), second: round(values[1], 4)}
+
+
+def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str, Any]:
+    """Process one capture log (directory or zip) and return the report written to ``out_dir``."""
+    t0 = time.perf_counter()
+    loaded = load_capture_log(capture)
+    frames = loaded.log.frames
+    images = []
+    for frame, path in zip(frames, loaded.frame_paths, strict=True):
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        if image is None:
+            raise CaptureLogError(f"cannot decode {frame.file}")
+        if (image.shape[1], image.shape[0]) != frame.resolution:
+            raise CaptureLogError(
+                f"{frame.file} is {image.shape[1]}x{image.shape[0]}, the log says "
+                f"{frame.resolution[0]}x{frame.resolution[1]}"
+            )
+        images.append(image)
+    intrinsics = [intrinsics_matrix(f.intrinsics) for f in frames]
+    seeds = [arkit_to_cv(quat_to_matrix(f.pose.orientation_quat)) for f in frames]
+    t_load = time.perf_counter()
+
+    alignment = align_frames(images, intrinsics, seeds)
+    t_align = time.perf_counter()
+
+    composed = compose_equirect(images, intrinsics, alignment.rotations_cv, width)
+    t_compose = time.perf_counter()
+
+    truth_error = None
+    truth_file = loaded.root / TRUTH_FILE
+    if truth_file.is_file():
+        rows = json.loads(truth_file.read_text(encoding="utf-8"))["frames"]
+        truth = [arkit_to_cv(quat_to_matrix(Quat(**row["orientation_quat"]))) for row in rows]
+        isolated = set(alignment.isolated)
+        connected = [i for i in range(len(frames)) if i not in isolated]
+        truth_error = _pair(truth_error_deg(alignment.rotations_cv, truth, connected), "mean", "max_connected")
+
+    timestamps = [f.timestamp_s for f in frames]
+    good = sum(1 for f in frames if f.pose.tracking_quality == "good")
+    report: dict[str, Any] = {
+        "schema": REPORT_SCHEMA,
+        "session_id": loaded.log.session_id,
+        "mode": loaded.log.mode,
+        "frames": len(frames),
+        "isolated": alignment.isolated,
+        "pairs": {"kept": alignment.pairs_kept, "rejected": alignment.pairs_rejected},
+        "pose_correction_deg": _pair(pose_correction_deg(alignment), "mean", "max"),
+        "seam_residual_px_at_8192": _pair(seam_residual_px(alignment, intrinsics), "mean", "p95"),
+        "coverage": round(composed.coverage, 4),
+        "tracking_good_fraction": round(good / len(frames), 4) if frames else 0.0,
+        "capture_duration_s": round(max(timestamps) - min(timestamps), 3) if timestamps else 0.0,
+        "truth_error_deg": truth_error,
+        "warnings": alignment.warnings,
+        "output": {"file": PANO_FILE, "width": width},
+        "timings_s": {
+            "load": round(t_load - t0, 3),
+            "align": round(t_align - t_load, 3),
+            "compose": round(t_compose - t_align, 3),
+        },
+    }
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_dir / PANO_FILE), np.ascontiguousarray(composed.pano), [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+    (out_dir / REPORT_FILE).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
