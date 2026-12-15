@@ -10,7 +10,12 @@ import cv2
 import numpy as np
 import pytest
 
-from app.services.capture_stitch.align import align_frames, relative_rotation_from_homography
+from app.services.capture_stitch.align import (
+    GATE_DEG,
+    _gate_pairs,
+    align_frames,
+    relative_rotation_from_homography,
+)
 from app.services.capture_stitch.geometry import (
     FloatArray,
     arkit_to_cv,
@@ -106,3 +111,50 @@ def test_components_partition_frames(drift_capture: Capture) -> None:
     members = sorted(i for comp in res.components for i in comp)
     assert members == list(range(len(c.images)))
     assert res.isolated == sorted(comp[0] for comp in res.components if len(comp) == 1)
+
+
+K_TEST = np.array([[470.0, 0.0, 240.0], [0.0, 470.0, 320.0], [0.0, 0.0, 1.0]])
+SIZE_TEST = (480, 640)
+
+
+def _pair_matches(h: np.ndarray | None) -> list[cv2.detail.MatchesInfo]:
+    """Two-frame pairwise list in OpenCV order (i * n + j); ``h`` maps frame 0 to frame 1."""
+    out = []
+    for i in range(2):
+        for j in range(2):
+            m = cv2.detail.MatchesInfo()
+            m.src_img_idx, m.dst_img_idx = (i, j) if i != j else (-1, -1)
+            if i != j:
+                m.confidence = 1.5
+                m.num_inliers = 40
+                if h is not None:
+                    m.H = h if i == 0 else np.linalg.inv(h)
+            out.append(m)
+    return out
+
+
+def _homography(r_i: FloatArray, r_j: FloatArray) -> np.ndarray:
+    kc = np.diag([470.0, 470.0, 1.0])
+    return np.asarray(kc @ r_j.T @ r_i @ np.linalg.inv(kc))
+
+
+def test_gate_rejects_confident_pair_without_homography() -> None:
+    # OpenCV can return confidence > 1 with an empty H when the inlier refit fails.
+    seeds = [rotation_from_yaw_pitch(0, 0), rotation_from_yaw_pitch(30, 0)]
+    matches = _pair_matches(None)
+    kept, rejected = _gate_pairs(matches, [K_TEST, K_TEST], seeds, [SIZE_TEST, SIZE_TEST], GATE_DEG)
+    assert (kept, rejected) == (0, 1)
+    assert matches[1].confidence == 0.0 and matches[2].confidence == 0.0
+    assert matches[1].num_inliers == 0 and matches[2].num_inliers == 0
+
+
+def test_gate_decides_both_directions_together() -> None:
+    seeds = [rotation_from_yaw_pitch(0, 0), rotation_from_yaw_pitch(30, 0)]
+    sizes = [SIZE_TEST, SIZE_TEST]
+    agree = _pair_matches(_homography(seeds[0], rotation_from_yaw_pitch(31, 0)))
+    assert _gate_pairs(agree, [K_TEST, K_TEST], seeds, sizes, GATE_DEG) == (1, 0)
+    assert agree[1].confidence == 1.5 and agree[2].confidence == 1.5
+
+    disagree = _pair_matches(_homography(seeds[0], rotation_from_yaw_pitch(36, 0)))
+    assert _gate_pairs(disagree, [K_TEST, K_TEST], seeds, sizes, GATE_DEG) == (0, 1)
+    assert disagree[1].confidence == 0.0 and disagree[2].confidence == 0.0

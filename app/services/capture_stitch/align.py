@@ -44,7 +44,7 @@ class AlignmentResult:
     warnings: list[str] = field(default_factory=list)
 
     def is_confident(self, match: cv2.detail.MatchesInfo) -> bool:
-        return bool(match.src_img_idx >= 0 and match.confidence >= CONF_THRESH)
+        return bool(match.src_img_idx >= 0 and match.confidence > CONF_THRESH)
 
 
 def _orthonormalize(m: FloatArray) -> FloatArray:
@@ -98,7 +98,7 @@ def _pair_mask(seeds: list[FloatArray], intrinsics: list[FloatArray], sizes: lis
 def _components(n: int, matches: list[cv2.detail.MatchesInfo]) -> list[list[int]]:
     adjacency: dict[int, set[int]] = {i: set() for i in range(n)}
     for m in matches:
-        if m.src_img_idx >= 0 and m.confidence >= CONF_THRESH:
+        if m.src_img_idx >= 0 and m.confidence > CONF_THRESH:
             adjacency[m.src_img_idx].add(m.dst_img_idx)
             adjacency[m.dst_img_idx].add(m.src_img_idx)
     seen: set[int] = set()
@@ -140,6 +140,51 @@ def _camera(k: FloatArray, r: FloatArray) -> cv2.detail.CameraParams:
     return cam
 
 
+def _make_adjuster() -> cv2.detail.BundleAdjusterBase:
+    # Reproj, not Ray: BundleAdjusterRay refines focal length whatever the
+    # refinement mask says, and the composer uses the logged intrinsics. A zero
+    # mask keeps focal, aspect and principal point fixed; only rotations move.
+    adjuster = cv2.detail_BundleAdjusterReproj()
+    adjuster.setConfThresh(CONF_THRESH)
+    adjuster.setRefinementMask(np.zeros((3, 3), dtype=np.uint8))
+    return adjuster
+
+
+def _gate_pairs(
+    matches: list[cv2.detail.MatchesInfo],
+    intrinsics: list[FloatArray],
+    seeds: list[FloatArray],
+    sizes: list[tuple[int, int]],
+    gate_deg: float,
+) -> tuple[int, int]:
+    """Zero the confidence of both directions of every pair that fails the pose prior; return (kept, rejected).
+
+    A pair is decided once, from its ``i < j`` entry. A match without a 3x3
+    homography cannot be checked (OpenCV can return one when the refit on
+    inliers fails), so it is rejected.
+    """
+    n = len(seeds)
+    kept = rejected = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            fwd, bwd = matches[i * n + j], matches[j * n + i]
+            if fwd.src_img_idx < 0 or fwd.confidence <= 0:
+                continue
+            h = fwd.H
+            passes = h is not None and np.shape(h) == (3, 3)
+            if passes:
+                rel = relative_rotation_from_homography(h, intrinsics[i], intrinsics[j], sizes[i], sizes[j])
+                passes = rotation_angle_deg(rel, seeds[j].T @ seeds[i]) <= gate_deg
+            if passes:
+                kept += 1
+                continue
+            rejected += 1
+            for m in (fwd, bwd):
+                m.confidence = 0.0
+                m.num_inliers = 0
+    return kept, rejected
+
+
 def _adjust_component(
     comp: list[int],
     features: list[cv2.detail.ImageFeatures],
@@ -166,10 +211,7 @@ def _adjust_component(
             else:
                 sub_matches.append(_copy_match(m, -1, -1))
     cameras = [_camera(intrinsics[g], seeds[g]) for g in comp]
-    adjuster = cv2.detail_BundleAdjusterRay()
-    adjuster.setConfThresh(CONF_THRESH)
-    adjuster.setRefinementMask(np.zeros((3, 3), dtype=np.uint8))
-    ok, cameras = adjuster.apply(sub_features, sub_matches, cameras)
+    ok, cameras = _make_adjuster().apply(sub_features, sub_matches, cameras)
     if not ok:
         raise RuntimeError("bundle adjustment did not converge")
     adjusted = [np.asarray(c.R, dtype=np.float64) for c in cameras]
@@ -203,21 +245,7 @@ def align_frames(
     matches = list(matcher.apply2(features, mask))
     matcher.collectGarbage()
 
-    kept = rejected = 0
-    for m in matches:
-        i, j = m.src_img_idx, m.dst_img_idx
-        if i < 0 or j < 0 or m.confidence <= 0 or m.H is None or np.size(m.H) == 0:
-            continue
-        rel = relative_rotation_from_homography(m.H, intrinsics[i], intrinsics[j], sizes[i], sizes[j])
-        too_far = rotation_angle_deg(rel, seeds[j].T @ seeds[i]) > gate_deg
-        if too_far:
-            m.confidence = 0.0
-            m.num_inliers = 0
-        if i < j:
-            if too_far:
-                rejected += 1
-            else:
-                kept += 1
+    kept, rejected = _gate_pairs(matches, intrinsics, seeds, sizes, gate_deg)
 
     rotations = [s.copy() for s in seeds]
     components = _components(n, matches)
