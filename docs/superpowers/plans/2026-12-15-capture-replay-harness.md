@@ -15,7 +15,7 @@
 - Work in place on the current branch (`refactor/untangle-2026-12-15`); commit after every task; identity `saksham1991999 <saksham1991999@gmail.com>`; no push.
 - Every new `.py` file starts with `from __future__ import annotations` (after the module docstring).
 - Every new module under `app/services/` is listed in `docs/repo-contract.json` → `documented_service_modules` in the same commit (`uv run python scripts/validate_docs_contracts.py` passes).
-- Tests are pure compute: run with `uv run pytest --noconftest -q tests/unit/services/capture_stitch/`. No DB, no network, no files outside `tmp_path`. Never set `TEST_DATABASE_URL` to hosted Supabase.
+- Tests are pure compute: run with `uv run python -m pytest --noconftest -q tests/unit/services/capture_stitch/`. No DB, no network, no files outside `tmp_path`. Never set `TEST_DATABASE_URL` to hosted Supabase.
 - `uv run ruff check app/ scripts/ tests/unit/services/capture_stitch/` and `uv run mypy app/services/capture_stitch/` pass.
 - Seed panoramas (`seed_data/hardcoded/properties/*/equirectangular_images/`, 1774×887 WebP) are git-ignored. Tests must not need them; they are only for the optional local evaluation in Task 7.
 - Angles in public APIs are degrees; internal math is radians.
@@ -60,7 +60,7 @@
 
 The contract doc states: directory layout `session.json` + `frames/NNNN.jpg`; pixels stored as delivered by the sensor (EXIF orientation 1); intrinsics and pose refer to that pixel grid; the conventions above; zip export for AirDrop; both repos keep a byte-identical copy of the example (`360-tours/docs/capture-log-v1.example.json`, backend `tests/fixtures/capture_log/v1_example.json`, mobile `app/test/fixtures/capture_log_v1_example.json`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_example_round_trips_byte_identical(tmp_path):
@@ -87,11 +87,11 @@ def test_non_unit_quaternion_rejected(tmp_path):  # |q| = 1.2
 
 Quaternion check: reject when `abs(|q| − 1) > 1e-3`. Pydantic `ValidationError` is wrapped into `CaptureLogError` with the field path in the message.
 
-- [ ] **Step 2: Run tests — expect FAIL (module missing)**
-  `uv run pytest --noconftest -q tests/unit/services/capture_stitch/test_log_format.py`
-- [ ] **Step 3: Write the contract doc, the example JSON (copy it to the backend fixture), and implement `log_format.py`**
-- [ ] **Step 4: Run tests — expect PASS**; run `uv run python scripts/validate_docs_contracts.py` — expect no errors.
-- [ ] **Step 5: Commit both repos**
+- [x] **Step 2: Run tests — expect FAIL (module missing)**
+  `uv run python -m pytest --noconftest -q tests/unit/services/capture_stitch/test_log_format.py`
+- [x] **Step 3: Write the contract doc, the example JSON (copy it to the backend fixture), and implement `log_format.py`**
+- [x] **Step 4: Run tests — expect PASS**; run `uv run python scripts/validate_docs_contracts.py` — expect no errors.
+- [x] **Step 5: Commit both repos**
   - `360-tours`: `git add docs/capture-log-v1.md docs/capture-log-v1.example.json && git commit -m "docs: add capture log v1 contract"`
   - backend: `git add app/services/capture_stitch tests/unit/services/capture_stitch tests/fixtures/capture_log docs/repo-contract.json && git commit -m "feat(capture-stitch): parse capture log v1"`
 
@@ -116,7 +116,7 @@ Quaternion check: reject when `abs(|q| − 1) > 1e-3`. Pydantic `ValidationError
   - `lonlat_to_rays(lon: np.ndarray, lat: np.ndarray) -> np.ndarray` (…×3 unit CV rays)
   - `rays_to_lonlat(rays: np.ndarray) -> tuple[np.ndarray, np.ndarray]`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_quat_round_trip(): # 50 random rotations: rotation_angle_deg(quat_to_matrix(matrix_to_quat(R)), R) < 1e-9
@@ -130,10 +130,10 @@ def test_forward_ray():  # lonlat_to_rays(0.0, 0.0) == [0, 0, 1]; rays_to_lonlat
 def test_best_fit_rotation_recovers_offset(): # tᵢ = G·sᵢ for random G → returned G within 1e-9 deg
 ```
 
-- [ ] **Step 2: Run — expect FAIL.** `uv run pytest --noconftest -q tests/unit/services/capture_stitch/test_geometry.py`
-- [ ] **Step 3: Implement `geometry.py`** (NumPy only; `cv2.Rodrigues` allowed for `axis_angle`).
-- [ ] **Step 4: Run — expect PASS.**
-- [ ] **Step 5: Commit** `git add app/services/capture_stitch/geometry.py tests/unit/services/capture_stitch/test_geometry.py docs/repo-contract.json && git commit -m "feat(capture-stitch): add frame and equirect conventions"`
+- [x] **Step 2: Run — expect FAIL.** `uv run python -m pytest --noconftest -q tests/unit/services/capture_stitch/test_geometry.py`
+- [x] **Step 3: Implement `geometry.py`** (NumPy only; `cv2.Rodrigues` allowed for `axis_angle`).
+- [x] **Step 4: Run — expect PASS.**
+- [x] **Step 5: Commit** `git add app/services/capture_stitch/geometry.py tests/unit/services/capture_stitch/test_geometry.py docs/repo-contract.json && git commit -m "feat(capture-stitch): add frame and equirect conventions"`
 
 ### Task 3: Synthetic capture generator
 
@@ -154,7 +154,7 @@ def test_best_fit_rotation_recovers_offset(): # tᵢ = G·sᵢ for random G → 
   - Test helper `make_test_pano(width: int = 1024, seed: int = 0) -> np.ndarray` — deterministic, SIFT-rich: sum of five octaves of uniform noise grids (8, 16, 32, 64, 128 cells across) upscaled with `INTER_CUBIC`, plus 200 random filled rectangles and circles; uint8 BGR, shape `(width/2, width, 3)`.
 - CLI: `uv run python scripts/make_synthetic_capture.py <equirect> --out <dir> [--camera main|ultrawide] [--jitter-deg 1] [--drift-deg 2] [--outliers 3,12] [--seed 7]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_plan_matches_mobile_planner_main():  # PHONE_MAIN fov ≈ 54.1×68.5 → 25 targets incl. nadir (mobile 24 + 1)
@@ -165,10 +165,10 @@ def test_synthetic_capture_is_loadable(tmp_path):  # make_synthetic_capture(make
 def test_seed_noise_within_model(tmp_path):  # jitter 1, drift 2, no outliers → every seed-vs-truth angle ≤ 3.0°; outliers=(3,) → frame 3 angle ≥ 3.0°
 ```
 
-- [ ] **Step 2: Run — expect FAIL.**
-- [ ] **Step 3: Implement `synthetic.py`, the helper, and the CLI.**
-- [ ] **Step 4: Run — expect PASS.**
-- [ ] **Step 5: Commit** `git commit -m "feat(capture-stitch): generate synthetic captures with known truth"`
+- [x] **Step 2: Run — expect FAIL.**
+- [x] **Step 3: Implement `synthetic.py`, the helper, and the CLI.**
+- [x] **Step 4: Run — expect PASS.**
+- [x] **Step 5: Commit** `git commit -m "feat(capture-stitch): generate synthetic captures with known truth"`
 
 ### Task 4: Pose-seeded alignment
 
@@ -188,13 +188,13 @@ Algorithm (decided by the 2026-12-15 spike — keep it):
 1. Features: `cv2.SIFT_create(nfeatures=2000)` via `cv2.detail.computeImageFeatures2` on each image (grayscale is fine); set `img_idx = i`.
 2. Pair mask: `mask[i, j] = 1` when `i ≠ j` and the angle between the seed optical axes (`seed[:, 2]`) is below `max(hfov_i, vfov_i)`.
 3. Match: `cv2.detail_BestOf2NearestMatcher(False, 0.3).apply2(features, mask)`.
-4. Gate: for every match with `confidence > 0`, compute the relative rotation from `H` and the prior `seed_j.T @ seed_i`; if they differ by more than `gate_deg`, set `confidence = 0` and `num_inliers = 0`.
+4. Gate (`_gate_pairs`): decide each pair once from its `i < j` entry with `confidence > 0`: compute the relative rotation from `H` and the prior `seed_j.T @ seed_i`; if they differ by more than `gate_deg`, or `H` is missing (OpenCV can return `confidence > 1` with no `H`), set `confidence = 0` and `num_inliers = 0` on both directions.
 5. Components: connected components of the graph whose edges are matches with `confidence > CONF_THRESH`.
-6. **Bundle adjustment per component** of size ≥ 2 only: build sub-lists of `ImageFeatures` and `MatchesInfo` re-indexed to the component (copy fields into new objects; keep `src_img_idx = −1` entries as −1), `CameraParams` from the seeds (`focal = fx`, `aspect = fy/fx`, `ppx = cx`, `ppy = cy`, `R` float32), `cv2.detail_BundleAdjusterRay()` with `setConfThresh(CONF_THRESH)` and a zero `setRefinementMask` (focal fixed). If `apply` returns `ok = False`, keep that component at its seeds and add a warning.
+6. **Bundle adjustment per component** of size ≥ 2 only: build sub-lists of `ImageFeatures` and `MatchesInfo` re-indexed to the component (copy fields into new objects; keep `src_img_idx = −1` entries as −1), `CameraParams` from the seeds (`focal = fx`, `aspect = fy/fx`, `ppx = cx`, `ppy = cy`, `R` float32), `cv2.detail_BundleAdjusterReproj()` with `setConfThresh(CONF_THRESH)` and a zero `setRefinementMask` (intrinsics fixed). Changed from `BundleAdjusterRay` during execution: the Ray adjuster refines focal length whatever the mask says. If `apply` returns `ok = False`, keep that component at its seeds and add a warning.
 7. Gauge: per component, `G = best_fit_rotation(seeds, adjusted)`; final `R = G @ R_adjusted`.
 8. Frames in components of size 1 keep their seed exactly and are listed in `isolated`.
 
-- [ ] **Step 1: Write the failing tests** (fixture: `make_test_pano(2048)` — a 1024-wide pano upsamples too much for sharp keypoints — and `PHONE_MAIN`)
+- [x] **Step 1: Write the failing tests** (fixture: `make_test_pano(2048)` — a 1024-wide pano upsamples too much for sharp keypoints — and `PHONE_MAIN`)
 
 ```python
 def test_relative_rotation_from_exact_homography():  # H = Kc_j R_j.T R_i Kc_i⁻¹ from two known rotations → angle to prior < 1e-6
@@ -209,10 +209,10 @@ def test_textureless_frame_keeps_seed_pose(tmp_path):  # replace image 5 with fl
 
 Spike reference (3 seed living rooms, `PHONE_MAIN`, jitter 1°, drift 2°): mean error 0.77° → 0.13–0.15°; connected frames ≤ 0.4°; isolated frames keep seed error (≤ 0.74°). Record the procedural-pano numbers in the mobile ExecPlan's Artifacts.
 
-- [ ] **Step 2: Run — expect FAIL.**
-- [ ] **Step 3: Implement `align.py`.**
-- [ ] **Step 4: Run — expect PASS.**
-- [ ] **Step 5: Commit** `git commit -m "feat(capture-stitch): pose-seeded alignment with per-component bundle adjustment"`
+- [x] **Step 2: Run — expect FAIL.**
+- [x] **Step 3: Implement `align.py`.**
+- [x] **Step 4: Run — expect PASS.**
+- [x] **Step 5: Commit** `git commit -m "feat(capture-stitch): pose-seeded alignment with per-component bundle adjustment"`
 
 ### Task 5: Equirect composer
 
@@ -233,7 +233,7 @@ Algorithm:
 4. `cv2.detail_BlocksGainCompensator()` over all placements; `cv2.detail_GraphCutSeamFinder("COST_COLOR")` at a scale where the canvas is 1024 px wide (resize masks back with `INTER_NEAREST`, then AND with the full-scale masks); `cv2.detail_MultiBandBlender(0, 5)` (5 bands).
 5. Crop `[:, pad : pad + W]`. `coverage` = fraction of cropped pixels with blend mask > 0.
 
-- [ ] **Step 1: Write the failing tests** (synthetic capture from `make_test_pano(1024)`, rotations = truth, `width=1024`)
+- [x] **Step 1: Write the failing tests** (synthetic capture from `make_test_pano(1024)`, rotations = truth, `width=1024`)
 
 ```python
 def test_compose_reproduces_source():  # coverage ≥ 0.98; mean abs error vs source over rows 10 %–90 % < 10 (0–255 scale)
@@ -242,10 +242,10 @@ def test_pole_frames_cover_poles():  # top 2 % and bottom 2 % of rows: coverage 
 def test_output_shape():  # width 2048 → pano.shape == (1024, 2048, 3), dtype uint8
 ```
 
-- [ ] **Step 2: Run — expect FAIL.**
-- [ ] **Step 3: Implement `compose.py`.** Record the measured MAE in the mobile ExecPlan's Artifacts; if the 10 limit is too loose or too tight against the first real run, change it there with a Decision Log entry.
-- [ ] **Step 4: Run — expect PASS.**
-- [ ] **Step 5: Commit** `git commit -m "feat(capture-stitch): compose equirect with gain, graph-cut seams and multiband blend"`
+- [x] **Step 2: Run — expect FAIL.**
+- [x] **Step 3: Implement `compose.py`.** Record the measured MAE in the mobile ExecPlan's Artifacts; if the 10 limit is too loose or too tight against the first real run, change it there with a Decision Log entry.
+- [x] **Step 4: Run — expect PASS.**
+- [x] **Step 5: Commit** `git commit -m "feat(capture-stitch): compose equirect with gain, graph-cut seams and multiband blend"`
 
 ### Task 6: Metrics, replay pipeline and CLI
 
@@ -259,30 +259,30 @@ def test_output_shape():  # width 2048 → pano.shape == (1024, 2048, 3), dtype 
 - Produces:
   - `seam_residual_px(result: AlignmentResult, intrinsics: list[np.ndarray], ref_width: int = 8192) -> tuple[float, float]` — over every inlier match of every kept pair (`confidence > CONF_THRESH`): angle between the two back-projected world rays × `ref_width / (2π)`; returns `(mean, p95)`. Keypoints come from `features[src].keypoints[m.queryIdx]` and `features[dst].keypoints[m.trainIdx]`, inliers from `inliers_mask`.
   - `pose_correction_deg(result: AlignmentResult) -> tuple[float, float]` — `(mean, max)` of `rotation_angle_deg(seed, refined)` over non-isolated frames (how wrong the phone's pose was).
-  - `truth_error_deg(rotations_cv: list[np.ndarray], truth_cv: list[np.ndarray], connected: list[int]) -> tuple[float, float]` — after `best_fit_rotation`; `(mean over all, max over connected)`.
+  - `truth_error_deg(rotations_cv: list[np.ndarray], truth_cv: list[np.ndarray], main_component: list[int]) -> tuple[float, float]` — global rotation fitted on the largest component; `(mean over all, max over main_component)`. Changed during execution from a fit over all frames, which let isolated seeds skew the main component.
   - `REPORT_SCHEMA = "tours360.replay-report/1"`
   - `replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict` — load (Task 1), convert poses to CV, run `align_frames`, `compose_equirect`, write `out_dir/pano.jpg` (q92) and `out_dir/report.json`, return the report dict:
-    `{"schema", "session_id", "mode", "frames", "isolated": [...], "pairs": {"kept", "rejected"}, "pose_correction_deg": {"mean", "max"}, "seam_residual_px_at_8192": {"mean", "p95"}, "coverage", "tracking_good_fraction", "capture_duration_s", "truth_error_deg": {"mean", "max_connected"} | null, "output": {"file": "pano.jpg", "width"}, "timings_s": {"load", "align", "compose"}}`
+    `{"schema", "session_id", "mode", "frames", "components": [sizes, largest first], "isolated": [...], "pairs": {"kept", "rejected"}, "pose_correction_deg": {"mean", "max"}, "seam_residual_px_at_8192": {"mean", "p95"}, "coverage", "tracking_good_fraction", "capture_duration_s", "truth_error_deg": {"mean", "max_main"} | null, "output": {"file": "pano.jpg", "width"}, "timings_s": {"load", "align", "compose"}}`
     `truth_error_deg` is filled when `truth.json` exists next to `session.json`.
 - CLI: `uv run python scripts/replay_capture.py <session_dir_or_zip> --out <dir> [--width 8192]` prints the report as JSON; exit code 0, or 2 on `CaptureLogError` (message to stderr).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_replay_synthetic_end_to_end(tmp_path):  # make_synthetic_capture(make_test_pano(1024), …); replay_capture(…, width=1024)
     r = json.loads((out / "report.json").read_text())
     assert r["schema"] == "tours360.replay-report/1" and (out / "pano.jpg").exists()
-    assert r["truth_error_deg"]["max_connected"] < 0.5 and r["coverage"] >= 0.98
+    assert r["truth_error_deg"]["max_main"] < 0.5 and r["coverage"] >= 0.98
     assert r["seam_residual_px_at_8192"]["mean"] < 2.5
 def test_seam_residual_small_for_truth():  # align result with rotations replaced by truth → mean < 2.0 px at 8192
 # 1 px of a 480×640, f=470 frame ≈ 0.12° ≈ 2.8 px at 8192, so these limits sit near keypoint noise.
 def test_cli_bad_log_exit_code(tmp_path):  # subprocess on a dir with schema v2 → returncode 2, stderr mentions "schema"
 ```
 
-- [ ] **Step 2: Run — expect FAIL.**
-- [ ] **Step 3: Implement `metrics.py`, `replay.py`, and the CLI.** If a residual limit fails on the procedural pano, report the measured value in the mobile ExecPlan instead of loosening it silently.
-- [ ] **Step 4: Run the whole package** `uv run pytest --noconftest -q tests/unit/services/capture_stitch/` — expect all PASS; `uv run ruff check app/ scripts/ tests/unit/services/capture_stitch/`; `uv run mypy app/services/capture_stitch/`; `uv run python scripts/validate_docs_contracts.py`.
-- [ ] **Step 5: Commit** `git commit -m "feat(capture-stitch): replay capture logs into panorama and quality report"`
+- [x] **Step 2: Run — expect FAIL.**
+- [x] **Step 3: Implement `metrics.py`, `replay.py`, and the CLI.** If a residual limit fails on the procedural pano, report the measured value in the mobile ExecPlan instead of loosening it silently.
+- [x] **Step 4: Run the whole package** `uv run python -m pytest --noconftest -q tests/unit/services/capture_stitch/` — expect all PASS; `uv run ruff check app/ scripts/ tests/unit/services/capture_stitch/`; `uv run mypy app/services/capture_stitch/`; `uv run python scripts/validate_docs_contracts.py`.
+- [x] **Step 5: Commit** `git commit -m "feat(capture-stitch): replay capture logs into panorama and quality report"`
 
 ### Task 7: Local evaluation on the seed set and docs
 
@@ -294,9 +294,9 @@ def test_cli_bad_log_exit_code(tmp_path):  # subprocess on a dir with schema v2 
 **Interfaces:**
 - CLI: `uv run python scripts/eval_capture_stitch.py [--seed-dir seed_data/hardcoded/properties] [--limit 20] [--camera main|ultrawide] --out <dir>` — for each of the first `--limit` panoramas (sorted paths), make a synthetic capture (default `NoiseModel`), replay at width 2048, collect `truth_error_deg`, `isolated`, `coverage`, `seam_residual_px_at_8192`; write `summary.json` with per-pano rows and medians; exit 0 with a message when `--seed-dir` does not exist.
 
-- [ ] **Step 1: Implement the script** (no test — it is a local evaluation wrapper around tested code).
-- [ ] **Step 2: Run** `uv run python scripts/eval_capture_stitch.py --limit 20 --out /tmp/…/eval` for `main` and `ultrawide`. Expected: median `truth_error_deg.mean` < 0.3°, median coverage ≥ 0.98.
-- [ ] **Step 3: Record** both result tables (date, command, medians, worst 3 panoramas) in `360-tours/docs/VERIFICATION_LOG.md` and the mobile ExecPlan's Artifacts.
-- [ ] **Step 4: Commit both repos**
+- [x] **Step 1: Implement the script** (no test — it is a local evaluation wrapper around tested code).
+- [x] **Step 2: Run** `uv run python scripts/eval_capture_stitch.py --limit 20 --out /tmp/…/eval` for `main` and `ultrawide`. Expected: median `truth_error_deg.mean` < 0.3°, median coverage ≥ 0.98.
+- [x] **Step 3: Record** both result tables (date, command, medians, worst 3 panoramas) in `360-tours/docs/VERIFICATION_LOG.md` and the mobile ExecPlan's Artifacts.
+- [x] **Step 4: Commit both repos**
   - backend: `git commit -m "feat(capture-stitch): add seed-set evaluation script and docs"`
   - `360-tours`: `git commit -m "docs: record capture replay evaluation"`
