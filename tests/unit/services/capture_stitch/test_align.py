@@ -105,6 +105,19 @@ def test_textureless_frame_keeps_seed_pose(drift_capture: Capture) -> None:
     assert max(e for i, e in enumerate(errors) if i not in res.isolated) < 0.5
 
 
+def test_alignment_is_repeatable(drift_capture: Capture) -> None:
+    c = drift_capture
+    cv2.setRNGSeed(12345)
+    first = align_frames(c.images, c.intrinsics, c.seeds)
+    cv2.randu(np.zeros((64, 64), np.float32), 0, 1)  # move the global RNG
+    cv2.setRNGSeed(999)
+    second = align_frames(c.images, c.intrinsics, c.seeds)
+    assert first.components == second.components
+    assert (first.pairs_kept, first.pairs_rejected) == (second.pairs_kept, second.pairs_rejected)
+    for a, b in zip(first.rotations_cv, second.rotations_cv, strict=True):
+        assert np.array_equal(a, b)
+
+
 def test_components_partition_frames(drift_capture: Capture) -> None:
     c = drift_capture
     res = align_frames(c.images, c.intrinsics, c.seeds)

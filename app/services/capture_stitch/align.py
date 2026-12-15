@@ -29,6 +29,10 @@ CONF_THRESH = 1.0
 MIN_KEYPOINTS = 20
 SIFT_FEATURES = 2000
 MATCH_CONF = 0.3
+# OpenCV's matcher draws from the global RNG, which parallel_for_ hands to its
+# worker threads; without a fixed seed the same capture can keep different
+# pairs from run to run (seen on seed panorama 00103 living room).
+RNG_SEED = 0
 
 
 @dataclass
@@ -231,6 +235,7 @@ def align_frames(
         raise ValueError("images, intrinsics and seeds_cv must have the same length")
     seeds = [np.asarray(s, dtype=np.float64) for s in seeds_cv]
     sizes = [(img.shape[1], img.shape[0]) for img in images]
+    cv2.setRNGSeed(RNG_SEED)
 
     sift = cv2.SIFT_create(nfeatures=SIFT_FEATURES)
     features = []
