@@ -196,6 +196,7 @@
     "blog_service/generator.py",
     "booking.py",
     "capture/sessions.py",
+    "capture_stitch/log_format.py",
     "cloudinary/service.py",
     "content/dedupe.py",
     "content/digest.py",

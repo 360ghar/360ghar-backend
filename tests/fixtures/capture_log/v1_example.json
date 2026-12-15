@@ -1,0 +1,93 @@
+{
+  "schema": "tours360.capture-log/1",
+  "session_id": "3f1c2a9e-5b7d-4e21-9c0a-6d8e2f4b1a77",
+  "created_at": "2026-12-15T10:30:00Z",
+  "mode": "arkit_main",
+  "device": {
+    "platform": "ios",
+    "model": "iPhone16,1",
+    "os_version": "26.5",
+    "app_version": "1.0.0+1"
+  },
+  "frames": [
+    {
+      "index": 0,
+      "file": "frames/0000.jpg",
+      "target": {
+        "index": 0,
+        "yaw_deg": 0.0,
+        "pitch_deg": 0.0
+      },
+      "timestamp_s": 0.0,
+      "resolution": [
+        4032,
+        3024
+      ],
+      "intrinsics": {
+        "fx": 2843.5,
+        "fy": 2843.5,
+        "cx": 2016.25,
+        "cy": 1511.75
+      },
+      "distortion": null,
+      "pose": {
+        "orientation_quat": {
+          "w": 1.0,
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "position_m": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "tracking_quality": "good",
+        "tracking_backend": "arkit"
+      },
+      "exposure": {
+        "duration_s": 0.0166667,
+        "iso": 320.0,
+        "locked": true
+      },
+      "white_balance": {
+        "gains_rgb": [
+          1.85,
+          1.0,
+          1.62
+        ],
+        "locked": true
+      }
+    },
+    {
+      "index": 1,
+      "file": "frames/0001.jpg",
+      "target": null,
+      "timestamp_s": 3.25,
+      "resolution": [
+        4032,
+        3024
+      ],
+      "intrinsics": {
+        "fx": 2843.5,
+        "fy": 2843.5,
+        "cx": 2016.25,
+        "cy": 1511.75
+      },
+      "distortion": null,
+      "pose": {
+        "orientation_quat": {
+          "w": 0.9238795,
+          "x": 0.0,
+          "y": -0.3826834,
+          "z": 0.0
+        },
+        "position_m": null,
+        "tracking_quality": "limited",
+        "tracking_backend": "arkit"
+      },
+      "exposure": null,
+      "white_balance": null
+    }
+  ]
+}
