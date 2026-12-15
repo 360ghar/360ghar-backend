@@ -6,7 +6,7 @@ Usage:
 
 For each of the first --limit panoramas (sorted paths), make a synthetic capture
 with the default noise model, replay it at 2048 px wide, and collect the truth
-error, isolated frames, coverage and seam residual. Writes <out>/summary.json
+error, components, coverage, overlap difference and seam residual. Writes <out>/summary.json
 (per-panorama rows, medians, worst 3) and keeps each pano.jpg + report.json
 under <out>/panos/. The seed panoramas are git-ignored; when --seed-dir does
 not exist the script prints a message and exits 0.
@@ -58,6 +58,8 @@ def _row(name: str, report: dict[str, Any]) -> dict[str, Any]:
         "components": report["components"],
         "isolated": report["isolated"],
         "coverage": report["coverage"],
+        "main_component_fraction": report["main_component_fraction"],
+        "overlap_diff_gray": report["overlap_diff_gray"],
         "seam_residual_mean_px": seam.get("mean"),
         "seam_residual_p95_px": seam.get("p95"),
         "pairs": report["pairs"],
@@ -85,6 +87,8 @@ def _summarise(camera: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
             "main_component_frames": _median([float(r["components"][0]) for r in ok]),
             "isolated_frames": _median([float(len(r["isolated"])) for r in ok]),
             "coverage": _median(column("coverage")),
+            "main_component_fraction": _median(column("main_component_fraction")),
+            "overlap_diff_gray": _median(column("overlap_diff_gray")),
             "seam_residual_mean_px": _median(column("seam_residual_mean_px")),
             "seconds": _median(column("seconds")),
         },

@@ -152,14 +152,19 @@ the database or the API.
   it has no homography; `BundleAdjusterReproj` with fixed intrinsics per
   connected component; each component is rotated to best fit its seed poses.
   Frames with no accepted pair keep their seed pose and are listed in
-  `isolated`.
+  `isolated`. The alignment seeds OpenCV's RNG, so one capture always gives
+  one result.
+- Composition: block gains and graph-cut seams are estimated on a 1024 px wide
+  copy and applied at full resolution; a 5-band multiband blend joins the
+  frames. 25 frames of 12 MP at 8192 px take about 15 s and 4.5 GB.
 
 Commands:
 
 ```sh
 # Synthetic capture with known truth from any equirect image
 uv run python scripts/make_synthetic_capture.py <equirect> --out <dir> \
-    [--camera main|ultrawide] [--jitter-deg 1] [--drift-deg 2] [--outliers 3,12] [--seed 7]
+    [--camera main|ultrawide] [--jitter-deg 1] [--drift-deg 2] [--outliers 3,12] [--seed 7] \
+    [--landscape --roll-deg 90]   # ARKit mode A shape: landscape sensor grid held in portrait
 
 # Replay a capture log (directory or .zip): writes <out>/pano.jpg and <out>/report.json
 uv run python scripts/replay_capture.py <session_dir_or_zip> --out <dir> [--width 8192]
@@ -175,14 +180,17 @@ Report fields (`tours360.replay-report/1`):
 | Field | Meaning |
 |---|---|
 | `components` | Sizes of the connected components of accepted pairs, largest first |
+| `main_component_fraction` | Frames in the largest component / all frames |
 | `isolated` | Frames with no accepted pair; they keep the seed pose |
 | `pairs.kept` / `pairs.rejected` | Pairs that passed or failed the pose-prior gate |
 | `pose_correction_deg` | Mean and max change from seed to refined pose (non-isolated frames) |
-| `seam_residual_px_at_8192` | Mean and p95 angle between matched rays, in pixels of an 8192 px wide equirect |
+| `seam_residual_px_at_8192` | Mean and p95 angle between matched rays, in pixels of an 8192 px wide equirect. It only sees matched points |
+| `overlap_diff_gray` | Mean grey difference (0–255) where two frames overlap, after gain compensation, at 2048 px wide. It needs no matches; compare it only between captures of the same room |
 | `coverage` | Fraction of the output equirect covered by at least one frame |
 | `tracking_good_fraction`, `capture_duration_s` | From the log |
 | `truth_error_deg` | Only with `truth.json`: mean over all frames and max over the largest component, with the global rotation fitted on the largest component |
 | `timings_s` | Load, align and compose time |
+| `warnings` | For example, distortion in the log (the replay treats frames as pinhole) |
 
 Tests: `uv run python -m pytest -q tests/unit/services/capture_stitch/` (pure
 compute; a procedural panorama replaces the git-ignored seed set). Results of

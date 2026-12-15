@@ -300,3 +300,13 @@ def test_cli_bad_log_exit_code(tmp_path):  # subprocess on a dir with schema v2 
 - [x] **Step 4: Commit both repos**
   - backend: `git commit -m "feat(capture-stitch): add seed-set evaluation script and docs"`
   - `360-tours`: `git commit -m "docs: record capture replay evaluation"`
+
+## Execution notes (2026-12-16)
+
+Changes made after review, beyond the tasks above. Evidence is in `360-tours/docs/VERIFICATION_LOG.md` and the mobile ExecPlan.
+
+- `align_frames` calls `cv2.setRNGSeed(RNG_SEED)` first: the matcher drew from OpenCV's global RNG, so one capture gave different pairs from run to run. Test: `test_alignment_is_repeatable`.
+- `compose_equirect` estimates block gains on the 1024 px seam copy and applies them at full resolution; full-resolution estimation was killed at 8192 px for 12 MP frames.
+- `ComposeResult.overlap_diff` and report fields `overlap_diff_gray` and `main_component_fraction`: seam residual cannot see frames outside the match graph. Test: `test_overlap_diff_sees_misplaced_frames`.
+- `replay_capture` warns when a log carries distortion.
+- `CameraModel(cx, cy)` and `make_synthetic_capture(roll_deg=...)` produce the ARKit mode-A shape (landscape grid, portrait hold, off-centre principal point). Tests: `test_replay_mode_a_shape`, and ARKit convention pins in `test_geometry.py`.
