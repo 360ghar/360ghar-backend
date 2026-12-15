@@ -579,14 +579,18 @@
   - `POST /api/v1/tours/{tour_id}/uploads/complete`. Body `TourUploadComplete {key, multipart_upload_id|None, parts|None}`. Returns `TourUploadResult {key, kind, size_bytes, content_type}`. The key must sit under this tour's prefix, otherwise 404 `UPLOAD_NOT_FOUND`. A missing object gives 409 `UPLOAD_NOT_IN_STORAGE`. An object over the kind limit is deleted and gives 422.
   - `POST /api/v1/tours/{tour_id}/uploads/abort` gives 204.
 - **`purge.py`.** `async purge_tour_media(ctx) -> dict`. Payload `{tour_id, storage_prefix|None}`.
-  - **Guard.** When a live tour (`deleted_at IS NULL`, `id ≠ tour_id`) has a scene whose `image_url`, `thumbnail_url`, `vr_url` or `assets::text` contains `t/{prefix}/` or `/tours/{tour_id}/`, skip that store and set `skipped_reason`.
+  - **Still deleted.** When the tour row has `deleted_at IS NULL` (no restore path exists today, but one may come), skip with `skipped_reason="tour_not_deleted"`.
+  - **Guard.** When a live tour (`deleted_at IS NULL`, `id ≠ tour_id`) has a scene whose `image_url`, `thumbnail_url`, `vr_url` or `assets::text` contains `t/{prefix}/` or `/tours/{tour_id}/`, skip that store and set `skipped_reason="referenced_by_live_tour"`.
   - Then delete the R2 prefix in both buckets and run Cloudinary `delete_by_prefix("360ghar/tours/{tour_id}/")`.
+  - **Cascade re-check.** Before it deletes, the handler reads this tour's scene URLs and collects the other tour ids and prefixes that they point at (`/tours/{other_id}/`, `t/{other_prefix}/`). After it deletes, it enqueues `tour_media_purge` for each of those tours that is soft-deleted. This closes the gap where the original tour is deleted first (its purge is skipped because a duplicate uses its media) and the duplicate is deleted later.
   - Returns `TourMediaPurgeResult {tour_id, r2_private_deleted, r2_public_deleted, cloudinary_deleted, skipped_reason|None}`.
   - When R2 is not configured and the prefix is set, raise a retryable error.
   - Files outside the tour folder (wizard uploads in `uploads/{user_id}`, media library rows) are not purged. This is an open item.
 - **Bucket CORS** goes into `docs/tours-v2.md` in Task 10. Private bucket: PUT, GET, HEAD from `https://tours.360ghar.com` and the dev origins; expose `ETag`. Public bucket: GET, HEAD from `*`.
 
 - [ ] **Step 1: Write the failing tests.**
+  - `test_purge_cascades_to_deleted_source_tour`: delete the original, then the duplicate. Both media sets are gone at the end.
+  - `test_purge_skips_live_tour`.
   - `test_prefix_is_24_hex_and_set_once`.
   - `test_upload_single_vs_multipart_threshold`.
   - `test_upload_rejects_kind_type_and_size`.
@@ -849,8 +853,8 @@
     - when an app has no store URL, the page has no "Get the App" button, and the script must not fail when `storeLink` is absent;
   - `tests/unit/test_deeplinks.py`: update the counts (`len(details) == 5`, assetlinks per package);
   - `docs/deep-linking.md`;
-  - `.wiki/api/index.md` (line 55): mark the `/lab` row "Removed 2026-10-21 (commit `2730399`); routes no longer exist". Keep the row text readable as history;
-  - `.wiki/reference/dependencies.md` (line 40): the `daytona` entry no longer says "splat lab"; add "(Splat Lab removed 2026-10-21)".
+  - `.wiki/api/index.md` (line 55): mark the `/lab` row "Removed 2026-08-08 (commit `d7f16cf`); routes no longer exist". Keep the row text readable as history;
+  - `.wiki/reference/dependencies.md` (line 40): the `daytona` entry no longer says "splat lab"; add "(Splat Lab removed 2026-08-08)".
   - Do not change the iOS or Android identifiers of any app.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -917,7 +921,7 @@
 3. **Real Cloudflare R2:** presigned PUT and multipart against R2, the bucket CORS rules (`wrangler r2 bucket cors put`), and the custom domain `media.360ghar.com`. There are no R2 buckets or keys. Moto covers the S3 API only.
 4. **Live Cloudinary upload and delete** (derive variants, `delete_by_prefix`). Tests mock the SDK.
 5. **Railway:**
-   - creating the worker service, its deploy, and its Config File path setting;
+   - creating the worker service, its deploy, and its Config File path setting. Until it runs, queued tour AI jobs stay `pending` (see the deploy order in the open items);
    - the pooler budget under production load;
    - the migration of both services from deprecated Config-as-Code to Infrastructure-as-Code (`railway config migrate`). It needs project access, and deploys are prohibited.
 6. **Hosted Supabase migrations** (`scripts/run_supabase_migrations.py` against dev or prod). The brief prohibits them. The migrations run only on the local `drift_db_lane` and `test_db_lane`.
@@ -926,6 +930,8 @@
 9. **Browser rendering of the generated tiles** with PSV `EquirectangularTilesAdapter`. That is web lane (WS3) work.
 
 ## Open items for the user
+
+- **Deploy order.** After Task 3, the API only enqueues tour AI jobs. No job runs until the worker service exists. Create and deploy the Railway worker service (`railway.worker.toml`, `python -m app.worker`) before or together with the API deploy that contains Task 3. Creating that service is NOT-RUN here.
 
 - The credit numbers and tier grants are provisional and need your decision before launch.
 - Account deletion (`delete_user_account`) does not purge the user's tour media yet. Neither do wizard uploads in `uploads/{user_id}`.
