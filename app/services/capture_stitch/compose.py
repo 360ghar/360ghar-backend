@@ -3,9 +3,11 @@
 Each frame is warped into its lon/lat footprint on an extended canvas
 (``W + 2 * pad`` wide). A footprint that crosses lon +-180 degrees is placed a
 second time, shifted by one panorama width, so that frames which overlap
-across the dateline also overlap on the canvas. Gain compensation, graph-cut
-seams (at a 1024 px wide working scale) and a 5-band multiband blend run on
-the canvas; the output is the crop ``[:, pad : pad + W]``.
+across the dateline also overlap on the canvas. Block gains and graph-cut
+seams are estimated on a 1024 px wide working copy (as OpenCV's stitching
+pipeline does; full-resolution gain estimation took 50 s and 3 GB for 12 MP
+frames at 4096 px), then applied to the full-resolution placements, which a
+5-band multiband blend joins. The output is the crop ``[:, pad : pad + W]``.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ POLE_GROW_PX = 2.0
 FULL_WIDTH_LON_DEG = 300.0
 PAD_MULTIPLE = 64
 SEAM_WORK_WIDTH = 1024
+OVERLAP_WORK_WIDTH = 2048
 BLEND_BANDS = 5
 REMAP_ROW_CHUNK = 512
 
@@ -36,6 +39,10 @@ class ComposeResult:
     mask: ImageArray
     coverage: float
     placements: int
+    # Mean absolute grey difference (0-255) where two different frames overlap,
+    # after gain compensation, at a 2048 px wide working scale. It needs no
+    # feature matches, so it also sees frames outside the match graph.
+    overlap_diff: float | None
 
 
 @dataclass(frozen=True)
@@ -166,17 +173,29 @@ def _placements(
     return out, pad
 
 
-def _seam_masks(placements: list[_Placement], canvas_w: int) -> list[ImageArray]:
-    scale = min(1.0, SEAM_WORK_WIDTH / canvas_w)
-    small_images, small_masks, small_corners = [], [], []
+@dataclass
+class _Small:
+    images: list[ImageArray]
+    masks: list[ImageArray]
+    corners: list[tuple[int, int]]
+
+
+def _downscale(placements: list[_Placement], scale: float) -> _Small:
+    small = _Small([], [], [])
     for p in placements:
         h, w = p.mask.shape
         sw, sh = max(1, round(w * scale)), max(1, round(h * scale))
-        small_images.append(cv2.resize(p.image, (sw, sh), interpolation=cv2.INTER_AREA).astype(np.float32))
-        small_masks.append(cv2.UMat(cv2.resize(p.mask, (sw, sh), interpolation=cv2.INTER_NEAREST)))
-        small_corners.append((round(p.corner[0] * scale), round(p.corner[1] * scale)))
+        small.images.append(np.asarray(cv2.resize(p.image, (sw, sh), interpolation=cv2.INTER_AREA), dtype=np.uint8))
+        small.masks.append(np.asarray(cv2.resize(p.mask, (sw, sh), interpolation=cv2.INTER_NEAREST), dtype=np.uint8))
+        small.corners.append((round(p.corner[0] * scale), round(p.corner[1] * scale)))
+    return small
+
+
+def _seam_masks(placements: list[_Placement], small: _Small) -> list[ImageArray]:
     seam_finder = cv2.detail_GraphCutSeamFinder("COST_COLOR")
-    found = seam_finder.find(small_images, small_corners, small_masks)
+    found = seam_finder.find(
+        [img.astype(np.float32) for img in small.images], small.corners, [cv2.UMat(m) for m in small.masks]
+    )
     out = []
     for p, seam in zip(placements, found, strict=True):
         seam_np = seam.get() if isinstance(seam, cv2.UMat) else np.asarray(seam)
@@ -185,6 +204,31 @@ def _seam_masks(placements: list[_Placement], canvas_w: int) -> list[ImageArray]
         full = cv2.resize(dilated, (w, h), interpolation=cv2.INTER_LINEAR_EXACT)
         out.append(np.asarray(cv2.bitwise_and(full, p.mask), dtype=np.uint8))
     return out
+
+
+def _overlap_diff(placements: list[_Placement], canvas_w: int) -> float | None:
+    small = _downscale(placements, min(1.0, OVERLAP_WORK_WIDTH / canvas_w))
+    grays = [cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.int16) for img in small.images]
+    masks = [cv2.erode(m, np.ones((3, 3), np.uint8)) > 0 for m in small.masks]
+    total, count = 0.0, 0
+    for a in range(len(placements)):
+        for b in range(a + 1, len(placements)):
+            if placements[a].frame == placements[b].frame:
+                continue
+            (xa, ya), (xb, yb) = small.corners[a], small.corners[b]
+            x0, y0 = max(xa, xb), max(ya, yb)
+            x1 = min(xa + grays[a].shape[1], xb + grays[b].shape[1])
+            y1 = min(ya + grays[a].shape[0], yb + grays[b].shape[0])
+            if x1 <= x0 or y1 <= y0:
+                continue
+            sa = (slice(y0 - ya, y1 - ya), slice(x0 - xa, x1 - xa))
+            sb = (slice(y0 - yb, y1 - yb), slice(x0 - xb, x1 - xb))
+            both = masks[a][sa] & masks[b][sb]
+            n = int(both.sum())
+            if n:
+                total += float(np.abs(grays[a][sa][both] - grays[b][sb][both]).sum())
+                count += n
+    return total / count if count else None
 
 
 def compose_equirect(
@@ -201,15 +245,16 @@ def compose_equirect(
     if not placements:
         raise ValueError("no frame projects into the panorama")
     canvas_w = width + 2 * pad
-    corners = [p.corner for p in placements]
+    small = _downscale(placements, min(1.0, SEAM_WORK_WIDTH / canvas_w))
 
     compensator = cv2.detail_BlocksGainCompensator()
-    compensator.feed(corners=corners, images=[p.image for p in placements], masks=[p.mask for p in placements])
+    compensator.feed(corners=small.corners, images=small.images, masks=small.masks)
+    seams = _seam_masks(placements, small)
     for idx, p in enumerate(placements):
+        # Blocks gains are per block; apply() resizes the gain map to the full-resolution placement.
         compensated = compensator.apply(idx, p.corner, p.image, p.mask)
         p.image = np.asarray(compensated.get() if isinstance(compensated, cv2.UMat) else compensated, dtype=np.uint8)
-
-    seams = _seam_masks(placements, canvas_w)
+    overlap_diff = _overlap_diff(placements, canvas_w)
 
     blender = cv2.detail_MultiBandBlender(0, BLEND_BANDS)
     blender.prepare((0, 0, canvas_w, height))
@@ -222,4 +267,6 @@ def compose_equirect(
     pano = np.clip(result_np[:, pad : pad + width], 0, 255).astype(np.uint8)
     mask = (mask_np[:, pad : pad + width] > 0).astype(np.uint8) * 255
     coverage = float(np.mean(mask > 0))
-    return ComposeResult(pano=pano, mask=mask, coverage=coverage, placements=len(placements))
+    return ComposeResult(
+        pano=pano, mask=mask, coverage=coverage, placements=len(placements), overlap_diff=overlap_diff
+    )

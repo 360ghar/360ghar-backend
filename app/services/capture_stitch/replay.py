@@ -50,6 +50,7 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
             )
         images.append(image)
     intrinsics = [intrinsics_matrix(f.intrinsics) for f in frames]
+    distorted = sum(1 for f in frames if f.distortion is not None)
     seeds = [arkit_to_cv(quat_to_matrix(f.pose.orientation_quat)) for f in frames]
     t_load = time.perf_counter()
 
@@ -59,12 +60,15 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
     composed = compose_equirect(images, intrinsics, alignment.rotations_cv, width)
     t_compose = time.perf_counter()
 
+    main_component = max(alignment.components, key=len)
+    warnings = list(alignment.warnings)
+    if distorted:
+        warnings.append(f"distortion ignored for {distorted} frame(s): frames are treated as pinhole")
     truth_error = None
     truth_file = loaded.root / TRUTH_FILE
     if truth_file.is_file():
         rows = json.loads(truth_file.read_text(encoding="utf-8"))["frames"]
         truth = [arkit_to_cv(quat_to_matrix(Quat(**row["orientation_quat"]))) for row in rows]
-        main_component = max(alignment.components, key=len)
         truth_error = _pair(truth_error_deg(alignment.rotations_cv, truth, main_component), "mean", "max_main")
 
     timestamps = [f.timestamp_s for f in frames]
@@ -76,14 +80,16 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
         "frames": len(frames),
         "components": sorted((len(c) for c in alignment.components), reverse=True),
         "isolated": alignment.isolated,
+        "main_component_fraction": round(len(main_component) / len(frames), 4),
         "pairs": {"kept": alignment.pairs_kept, "rejected": alignment.pairs_rejected},
         "pose_correction_deg": _pair(pose_correction_deg(alignment), "mean", "max"),
         "seam_residual_px_at_8192": _pair(seam_residual_px(alignment, intrinsics), "mean", "p95"),
+        "overlap_diff_gray": None if composed.overlap_diff is None else round(composed.overlap_diff, 3),
         "coverage": round(composed.coverage, 4),
         "tracking_good_fraction": round(good / len(frames), 4) if frames else 0.0,
         "capture_duration_s": round(max(timestamps) - min(timestamps), 3) if timestamps else 0.0,
         "truth_error_deg": truth_error,
-        "warnings": alignment.warnings,
+        "warnings": warnings,
         "output": {"file": PANO_FILE, "width": width},
         "timings_s": {
             "load": round(t_load - t0, 3),

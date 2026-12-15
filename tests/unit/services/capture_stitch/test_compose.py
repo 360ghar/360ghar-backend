@@ -31,6 +31,7 @@ class Composed:
     images: list[np.ndarray]
     intrinsics: list[FloatArray]
     truth: list[FloatArray]
+    seeds: list[FloatArray]
 
 
 @pytest.fixture(scope="module")
@@ -43,7 +44,9 @@ def composed(tmp_path_factory: pytest.TempPathFactory) -> Composed:
     intrinsics = [intrinsics_matrix(f.intrinsics) for f in loaded.log.frames]
     truth_rows = json.loads((out / "truth.json").read_text())["frames"]
     truth = [arkit_to_cv(quat_to_matrix(Quat(**t["orientation_quat"]))) for t in truth_rows]
-    return Composed(source, compose_equirect(images, intrinsics, truth, WIDTH), images, intrinsics, truth)
+    seeds = [arkit_to_cv(quat_to_matrix(f.pose.orientation_quat)) for f in loaded.log.frames]
+    result = compose_equirect(images, intrinsics, truth, WIDTH)
+    return Composed(source, result, images, intrinsics, truth, seeds)
 
 
 def test_compose_reproduces_source(composed: Composed) -> None:
@@ -79,6 +82,14 @@ def test_pole_frames_cover_poles(composed: Composed) -> None:
 def test_dateline_frames_are_placed_twice(composed: Composed) -> None:
     # 25 frames; yaw-180 frames spill past the dateline and get a second placement.
     assert composed.result.placements > len(composed.images)
+
+
+def test_overlap_diff_sees_misplaced_frames(composed: Composed) -> None:
+    # Seed poses (about 0.8 deg off) must look clearly worse than the truth, with no feature matches involved.
+    at_truth = composed.result.overlap_diff
+    at_seeds = compose_equirect(composed.images, composed.intrinsics, composed.seeds, WIDTH).overlap_diff
+    assert at_truth is not None and at_seeds is not None
+    assert at_seeds > 2.0 * at_truth, (at_truth, at_seeds)
 
 
 def test_output_shape(composed: Composed) -> None:
