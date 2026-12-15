@@ -52,6 +52,7 @@
 - **New job types.** Each new `AIJobType` value needs a result model in `AI_RESULT_MODELS` and in `AIJobResultUnion` (`app/schemas/tour.py`). Otherwise `validate_ai_result` raises.
 - **Tests.**
   - Use `uv run python -m pytest`, never `uv run pytest`.
+  - Every new test folder (for example `tests/unit/worker/`, `tests/integration/tour_queue/`, `tests/integration/r2/`, `tests/unit/services/r2/`, `tests/unit/services/tour_media/`, `tests/unit/services/compute/`, `tests/unit/services/storage/`) gets an empty `__init__.py`. Pytest uses the default import mode, so test files with the same base name clash without it.
   - `db_session` is one connection with savepoints, and the schema comes from `Base.metadata.create_all`, not from the migrations. Tests that need two real transactions (SKIP LOCKED, row locks) use the `committed_session_factory` fixture from Task 2. It uses real commits on `test_engine` and deletes its rows by id at teardown.
 - **Writing style.** Docs, comments and commit bodies use ASD-STE100 Simplified Technical English.
 
