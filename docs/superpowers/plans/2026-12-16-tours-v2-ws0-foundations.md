@@ -576,8 +576,8 @@
       | `roomplan` | 200 MiB | json, usdz |
 
       Out of limits gives 422 `UPLOAD_LIMIT_EXCEEDED` or `UPLOAD_TYPE_NOT_ALLOWED`.
-  - `POST /api/v1/tours/{tour_id}/uploads/complete`. Body `TourUploadComplete {key, multipart_upload_id|None, parts|None}`. Returns `TourUploadResult {key, kind, size_bytes, content_type}`. The key must sit under this tour's prefix, otherwise 404 `UPLOAD_NOT_FOUND`. A missing object gives 409 `UPLOAD_NOT_IN_STORAGE`. An object over the kind limit is deleted and gives 422.
-  - `POST /api/v1/tours/{tour_id}/uploads/abort` gives 204.
+  - `POST /api/v1/tours/{tour_id}/uploads/complete`. Body `TourUploadComplete {key, multipart_upload_id|None, parts: [{part_number, etag}]|None}`. The client reads the `ETag` header of each part PUT (the private bucket CORS exposes it). Returns `TourUploadResult {key, kind, size_bytes, content_type}`. The key must sit under this tour's prefix, otherwise 404 `UPLOAD_NOT_FOUND`. A missing object gives 409 `UPLOAD_NOT_IN_STORAGE`. An object over the kind limit is deleted and gives 422.
+  - `POST /api/v1/tours/{tour_id}/uploads/abort`. Body `TourUploadAbort {key, multipart_upload_id}`. Aborts the multipart upload and deletes the object if it exists. Returns 204.
 - **`purge.py`.** `async purge_tour_media(ctx) -> dict`. Payload `{tour_id, storage_prefix|None}`.
   - **Still deleted.** When the tour row has `deleted_at IS NULL` (no restore path exists today, but one may come), skip with `skipped_reason="tour_not_deleted"`.
   - **Guard.** When a live tour (`deleted_at IS NULL`, `id ≠ tour_id`) has a scene whose `image_url`, `thumbnail_url`, `vr_url` or `assets::text` contains `t/{prefix}/` or `/tours/{tour_id}/`, skip that store and set `skipped_reason="referenced_by_live_tour"`.
