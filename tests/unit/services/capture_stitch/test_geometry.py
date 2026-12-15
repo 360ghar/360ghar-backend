@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -21,6 +23,9 @@ from app.services.capture_stitch.geometry import (
     rotation_from_yaw_pitch,
     yaw_pitch_from_rotation,
 )
+from app.services.capture_stitch.log_format import Quat
+
+GOLDEN = Path(__file__).resolve().parents[3] / "fixtures" / "capture_log" / "v1_example.json"
 
 RNG = np.random.default_rng(3)
 
@@ -57,6 +62,31 @@ def test_arkit_turn_right_is_cv_yaw_90() -> None:
     yaw, pitch = yaw_pitch_from_rotation(arkit_to_cv(r_arkit))
     assert math.isclose(yaw, 90.0, abs_tol=1e-9)
     assert math.isclose(pitch, 0.0, abs_tol=1e-9)
+
+
+def test_golden_frame_quaternion_is_yaw_45() -> None:
+    # Golden contract frame 1: w = cos(22.5 deg), y = -sin(22.5 deg) -> turned 45 deg right, level.
+    golden = json.loads(GOLDEN.read_text())
+    q = golden["frames"][1]["pose"]["orientation_quat"]
+    yaw, pitch = yaw_pitch_from_rotation(arkit_to_cv(quat_to_matrix(Quat(**q))))
+    assert math.isclose(yaw, 45.0, abs_tol=1e-4)
+    assert math.isclose(pitch, 0.0, abs_tol=1e-4)
+
+
+def test_arkit_tilt_up_is_cv_pitch_30() -> None:
+    # ARKit: looking up 30 deg is a +30 deg rotation about the camera +x axis (x right, y up, looks along -z).
+    yaw, pitch = yaw_pitch_from_rotation(arkit_to_cv(axis_angle(np.array([1.0, 0.0, 0.0]), 30.0)))
+    assert math.isclose(yaw, 0.0, abs_tol=1e-9)
+    assert math.isclose(pitch, 30.0, abs_tol=1e-9)
+
+
+def test_arkit_portrait_hold_keeps_axis_and_turns_image_x_vertical() -> None:
+    # A phone held in portrait: the landscape sensor is rolled 90 deg about the optical axis.
+    r_cv = arkit_to_cv(axis_angle(np.array([0.0, 0.0, 1.0]), 90.0))
+    yaw, pitch = yaw_pitch_from_rotation(r_cv)
+    assert math.isclose(yaw, 0.0, abs_tol=1e-9)
+    assert math.isclose(pitch, 0.0, abs_tol=1e-9)
+    assert math.isclose(abs(r_cv[1, 0]), 1.0, abs_tol=1e-9)  # image x is world vertical
 
 
 def test_yaw_90_looks_at_plus_x() -> None:

@@ -44,11 +44,20 @@ ImageArray = npt.NDArray[np.uint8]
 
 @dataclass(frozen=True)
 class CameraModel:
-    """Pinhole camera with square pixels and the principal point at the image centre."""
+    """Pinhole camera with square pixels; the principal point defaults to the image centre."""
 
     width: int
     height: int
     fx: float
+    cx: float | None = None
+    cy: float | None = None
+
+    @property
+    def principal_point(self) -> tuple[float, float]:
+        return (
+            self.width / 2 if self.cx is None else self.cx,
+            self.height / 2 if self.cy is None else self.cy,
+        )
 
     @property
     def hfov_deg(self) -> float:
@@ -59,7 +68,8 @@ class CameraModel:
         return math.degrees(2 * math.atan(self.height / 2 / self.fx))
 
     def matrix(self) -> FloatArray:
-        return np.array([[self.fx, 0.0, self.width / 2], [0.0, self.fx, self.height / 2], [0.0, 0.0, 1.0]])
+        cx, cy = self.principal_point
+        return np.array([[self.fx, 0.0, cx], [0.0, self.fx, cy], [0.0, 0.0, 1.0]])
 
 
 PHONE_MAIN = CameraModel(width=480, height=640, fx=470.0)
@@ -138,12 +148,22 @@ def make_synthetic_capture(
     camera: CameraModel = PHONE_MAIN,
     noise: NoiseModel = NoiseModel(),
     source_name: str = "synthetic",
+    roll_deg: float = 0.0,
 ) -> Path:
-    """Write a capture log v1 (frames, ``session.json``) plus ``truth.json``; return ``out_dir``."""
+    """Write a capture log v1 (frames, ``session.json``) plus ``truth.json``; return ``out_dir``.
+
+    ``roll_deg`` rolls every frame about its optical axis. A landscape sensor
+    grid with ``roll_deg=90`` is a phone held in portrait (ARKit mode A); the
+    target plan then uses the held (swapped) frame size.
+    """
     frames_dir = out_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
-    targets = plan_targets(camera)
-    truth = [rotation_from_yaw_pitch(yaw, pitch) for yaw, pitch in targets]
+    held = camera
+    if math.isclose(abs(roll_deg) % 180.0, 90.0):
+        held = CameraModel(width=camera.height, height=camera.width, fx=camera.fx)
+    targets = plan_targets(held)
+    roll = axis_angle(np.array([0.0, 0.0, 1.0]), roll_deg)
+    truth = [rotation_from_yaw_pitch(yaw, pitch) @ roll for yaw, pitch in targets]
     seeds = _seed_rotations(truth, noise)
 
     frames: list[CaptureFrame] = []
@@ -157,7 +177,9 @@ def make_synthetic_capture(
                 target=FrameTarget(index=k, yaw_deg=yaw, pitch_deg=pitch),
                 timestamp_s=SECONDS_PER_FRAME * k,
                 resolution=(camera.width, camera.height),
-                intrinsics=Intrinsics(fx=camera.fx, fy=camera.fx, cx=camera.width / 2, cy=camera.height / 2),
+                intrinsics=Intrinsics(
+                    fx=camera.fx, fy=camera.fx, cx=camera.principal_point[0], cy=camera.principal_point[1]
+                ),
                 distortion=None,
                 pose=FramePose(
                     orientation_quat=matrix_to_quat(cv_to_arkit(r_seed)),
