@@ -66,10 +66,14 @@ def pose_correction_deg(result: AlignmentResult) -> tuple[float, float] | None:
 
 
 def truth_error_deg(
-    rotations_cv: list[FloatArray], truth_cv: list[FloatArray], connected: list[int]
+    rotations_cv: list[FloatArray], truth_cv: list[FloatArray], main_component: list[int]
 ) -> tuple[float, float]:
-    """(mean over all frames, max over ``connected`` frames) after the best-fit global rotation."""
-    gauge = best_fit_rotation(truth_cv, rotations_cv)
+    """(mean over all frames, max over ``main_component``), in the gauge of ``main_component``.
+
+    The global rotation is unobservable, so it is fitted on the largest
+    component: that is the frame the composer places every other frame in.
+    Fitting it on all frames lets isolated seed poses skew the main component.
+    """
+    gauge = best_fit_rotation([truth_cv[i] for i in main_component], [rotations_cv[i] for i in main_component])
     errors = [rotation_angle_deg(gauge @ r, t) for r, t in zip(rotations_cv, truth_cv, strict=True)]
-    connected_errors = [errors[i] for i in connected]
-    return float(np.mean(errors)), float(max(connected_errors)) if connected_errors else 0.0
+    return float(np.mean(errors)), float(max(errors[i] for i in main_component))

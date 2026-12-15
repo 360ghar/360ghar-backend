@@ -41,7 +41,8 @@ def test_replay_synthetic_end_to_end(capture_dir: Path, tmp_path: Path) -> None:
     assert (out / "pano.jpg").is_file()
     assert cv2.imread(str(out / "pano.jpg")).shape == (512, 1024, 3)
     assert report["frames"] == 25
-    assert report["truth_error_deg"]["max_connected"] < 0.5
+    assert report["truth_error_deg"]["max_main"] < 0.5
+    assert sum(report["components"]) == 25
     assert report["coverage"] >= 0.98
     assert report["seam_residual_px_at_8192"]["mean"] < 2.5
     assert report["tracking_good_fraction"] == 1.0
@@ -54,6 +55,7 @@ def test_replay_accepts_zip(capture_dir: Path, tmp_path: Path) -> None:
     report = replay_capture(Path(archive), tmp_path / "out", width=512)
     assert report["frames"] == 25
     assert report["truth_error_deg"] is not None
+    assert report["components"][0] >= 20
 
 
 def test_seam_residual_small_for_truth(capture_dir: Path) -> None:

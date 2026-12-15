@@ -64,9 +64,8 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
     if truth_file.is_file():
         rows = json.loads(truth_file.read_text(encoding="utf-8"))["frames"]
         truth = [arkit_to_cv(quat_to_matrix(Quat(**row["orientation_quat"]))) for row in rows]
-        isolated = set(alignment.isolated)
-        connected = [i for i in range(len(frames)) if i not in isolated]
-        truth_error = _pair(truth_error_deg(alignment.rotations_cv, truth, connected), "mean", "max_connected")
+        main_component = max(alignment.components, key=len)
+        truth_error = _pair(truth_error_deg(alignment.rotations_cv, truth, main_component), "mean", "max_main")
 
     timestamps = [f.timestamp_s for f in frames]
     good = sum(1 for f in frames if f.pose.tracking_quality == "good")
@@ -75,6 +74,7 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
         "session_id": loaded.log.session_id,
         "mode": loaded.log.mode,
         "frames": len(frames),
+        "components": sorted((len(c) for c in alignment.components), reverse=True),
         "isolated": alignment.isolated,
         "pairs": {"kept": alignment.pairs_kept, "rejected": alignment.pairs_rejected},
         "pose_correction_deg": _pair(pose_correction_deg(alignment), "mean", "max"),
