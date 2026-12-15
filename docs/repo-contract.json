@@ -197,6 +197,7 @@
     "booking.py",
     "capture/sessions.py",
     "capture_stitch/align.py",
+    "capture_stitch/compose.py",
     "capture_stitch/geometry.py",
     "capture_stitch/log_format.py",
     "capture_stitch/synthetic.py",
