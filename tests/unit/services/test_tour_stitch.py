@@ -116,8 +116,13 @@ class TestRunSceneStitch:
                 "app.services.cloudinary.get_cloudinary_service",
                 return_value=fake_cloudinary,
             ),
-            patch("app.services.tour.schedule_scene_processing") as mock_schedule,
+            patch(
+                "app.services.tour.process_scene_image_background", new_callable=AsyncMock
+            ) as mock_process,
         ):
+            order = MagicMock()
+            order.attach_mock(mock_process, "process")
+            order.attach_mock(mock_update, "update")
             await stitch._run_scene_stitch(
                 "job-1",
                 "tour-1",
@@ -127,7 +132,15 @@ class TestRunSceneStitch:
             )
 
         assert scene.image_url == "https://cdn.example.com/stitched.jpg"
-        mock_schedule.assert_called_once()
+        # The worker awaits the thumbnail pipeline before the final status (no detached task).
+        mock_process.assert_awaited_once_with(
+            scene_id="scene-1",
+            tour_id="tour-1",
+            image_url="https://cdn.example.com/stitched.jpg",
+            user_id=1,
+        )
+        names = [call[0] for call in order.mock_calls]
+        assert names[-2:] == ["process", "update"]
         final_call = mock_update.await_args_list[-1]
         assert final_call.args[2] == "completed"
         assert final_call.args[3] == 100
@@ -136,6 +149,53 @@ class TestRunSceneStitch:
             "width": 800,
             "height": 400,
         }
+
+    @pytest.mark.asyncio
+    async def test_slow_scene_refresh_does_not_time_out_the_stitch(self):
+        """The scene already has the new panorama, so the refresh runs after the stitch limit."""
+        import asyncio
+
+        scene = Scene(id="scene-1", tour_id="tour-1", image_url="https://old.example.com/p.jpg")
+        db, factory = _bg_db(scene)
+        fake_cloudinary = MagicMock()
+        fake_cloudinary.upload_file.return_value = {
+            "secure_url": "https://cdn.example.com/stitched.jpg"
+        }
+
+        async def slow_refresh(**_kwargs):
+            await asyncio.sleep(0.2)
+
+        with (
+            patch.object(stitch, "STITCH_TIMEOUT_SECONDS", 0.05),
+            patch("app.services.tour_ai.stitch.get_bg_session_factory", return_value=factory),
+            patch(
+                "app.services.tour_ai.stitch._download_image_bytes",
+                new_callable=AsyncMock,
+                return_value=b"frame-bytes",
+            ),
+            patch(
+                "app.services.tour_ai.stitch._stitch_frames",
+                return_value=(b"jpeg-bytes", 800, 400),
+            ),
+            patch(
+                "app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock
+            ) as mock_update,
+            patch(
+                "app.services.cloudinary.get_cloudinary_service",
+                return_value=fake_cloudinary,
+            ),
+            patch(
+                "app.services.tour.process_scene_image_background",
+                new=AsyncMock(side_effect=slow_refresh),
+            ),
+        ):
+            await stitch._run_scene_stitch(
+                "job-1", "tour-1", "scene-1", 1, ["https://cdn.example.com/f1.jpg"]
+            )
+
+        statuses = [call.args[2] for call in mock_update.await_args_list]
+        assert statuses[-1] == "completed"
+        assert "failed" not in statuses
 
     @pytest.mark.asyncio
     async def test_stitch_failure_marks_job_failed(self):
@@ -296,13 +356,15 @@ class TestMetadataBlendPath:
             patch("app.services.tour_ai.stitch._decode_and_downscale", return_value=np.zeros((400, 400, 3), dtype=np.uint8)),
             blend_patch, sharp_patch, metrics_patch,
             patch("app.services.cloudinary.get_cloudinary_service", return_value=fake_cloudinary),
-            patch("app.services.tour.schedule_scene_processing") as mock_schedule,
+            patch(
+                "app.services.tour.process_scene_image_background", new_callable=AsyncMock
+            ) as mock_process,
             patch("app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock) as mock_update,
         ):
             await self._run(db, factory)
 
         assert scene.image_url == "https://cdn.example.com/refined.jpg"
-        mock_schedule.assert_called_once()
+        mock_process.assert_awaited_once()
         final_call = mock_update.await_args_list[-1]
         assert final_call.args[2] == "completed"
         result = final_call.kwargs["result"]

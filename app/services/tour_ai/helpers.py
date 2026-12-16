@@ -1,13 +1,14 @@
 """
 Shared helpers for tour AI operations.
 
-Contains retry configuration, concurrency semaphore, AI provider wrappers,
-prompt templates, image download utilities, and navigation hotspot helpers.
+Contains retry configuration, AI provider wrappers, prompt templates, image
+download utilities, and navigation hotspot helpers. The worker process runs
+the tour AI jobs (``app/services/tour_ai/handlers.py``); its
+``WORKER_CONCURRENCY`` limits how many run at the same time.
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from typing import Any
 
@@ -34,7 +35,6 @@ from app.services.ai import (
     VisionInput,
     get_ai_provider,
 )
-from app.services.tour_ai.jobs import AIJobCancelledError
 
 logger = get_logger(__name__)
 
@@ -42,30 +42,6 @@ logger = get_logger(__name__)
 MAX_RETRIES = 3
 MIN_WAIT_SECONDS = 2
 MAX_WAIT_SECONDS = 20
-
-# Limit concurrent background AI tasks to avoid starving PgBouncer connections.
-_AI_TASK_SEMAPHORE = asyncio.Semaphore(5)
-_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
-
-
-def _track_background_task(coro) -> asyncio.Task[Any]:
-    """Retain a background task reference until it completes."""
-    task = asyncio.create_task(coro)
-    _BACKGROUND_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_TASKS.discard)
-    return task
-
-
-async def _run_with_semaphore(coro):
-    """Run a background AI coroutine under the concurrency semaphore."""
-    async with _AI_TASK_SEMAPHORE:
-        try:
-            await coro
-        except AIJobCancelledError:
-            logger.info("Background AI task stopped: its job was cancelled")
-        except Exception:
-            logger.warning("Unhandled exception in background AI task", exc_info=True)
-
 
 def _is_retryable_ai_provider_error(exc: BaseException) -> bool:
     """Retry only failures without an HTTP status (e.g. unparseable JSON).

@@ -23,10 +23,8 @@ from .helpers import (
     _complete_json_with_retry,
     _download_image_as_base64,
     _get_ai_provider_safe,
-    _run_with_semaphore,
-    _track_background_task,
 )
-from .jobs import create_ai_job, update_job_status
+from .jobs import enqueue_job, update_job_status
 
 logger = get_logger(__name__)
 
@@ -45,15 +43,14 @@ async def analyze_scene(db: AsyncSession, scene_id: str, user_id: int) -> AIJob:
     if scene.tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    # Create job
-    job = await create_ai_job(db, user_id, AIJobType.analyze_scene, scene_id=scene_id)
-
-    # Run analysis in background - pass only IDs, not ORM objects
-    _track_background_task(
-        _run_with_semaphore(_run_scene_analysis(job.id, scene_id, scene.image_url))
+    # The worker runs _run_scene_analysis(job.id, **payload). The payload holds IDs, not ORM objects.
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.analyze_scene,
+        scene_id=scene_id,
+        payload={"scene_id": scene_id, "image_url": scene.image_url},
     )
-
-    return job
 
 
 async def analyze_tour_scenes(db: AsyncSession, tour_id: str, user_id: int) -> AIJob:
@@ -68,19 +65,20 @@ async def analyze_tour_scenes(db: AsyncSession, tour_id: str, user_id: int) -> A
     if not tour.scenes:
         raise BadRequestException(detail="Tour has no scenes to analyze")
 
-    # Create job
-    job = await create_ai_job(db, user_id, AIJobType.analyze_scenes, tour_id=tour_id)
-
-    # Run analysis in background - pass only tour_id
-    _track_background_task(_run_with_semaphore(_run_tour_analysis(job.id, tour_id)))
-
-    return job
+    # The worker runs _run_tour_analysis(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.analyze_scenes,
+        tour_id=tour_id,
+        payload={"tour_id": tour_id},
+    )
 
 
 async def _run_scene_analysis(job_id: str, scene_id: str, image_url: str):
     """Run AI analysis on a single scene.
 
-    Creates its own database session for the background task.
+    The worker calls it (queue handler). Creates its own database session.
     """
 
     session_factory = get_bg_session_factory()
@@ -132,7 +130,7 @@ async def _run_scene_analysis(job_id: str, scene_id: str, image_url: str):
 async def _run_tour_analysis(job_id: str, tour_id: str):
     """Run AI analysis on all scenes in a tour.
 
-    Creates its own database session for the background task.
+    The worker calls it (queue handler). Creates its own database session.
     """
     from app.models.tours import Scene, Tour
 
@@ -213,17 +211,14 @@ async def generate_scene_description(
     if scene.tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    # Create job
-    job = await create_ai_job(db, user_id, AIJobType.generate_description, scene_id=scene_id)
-
-    # Run generation in background - pass only IDs and options
-    _track_background_task(
-        _run_with_semaphore(
-            _run_description_generation(job.id, scene_id, scene.image_url, options or {})
-        )
+    # The worker runs _run_description_generation(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.generate_description,
+        scene_id=scene_id,
+        payload={"scene_id": scene_id, "image_url": scene.image_url, "options": options or {}},
     )
-
-    return job
 
 
 async def generate_tour_descriptions(
@@ -240,15 +235,14 @@ async def generate_tour_descriptions(
     if not tour.scenes:
         raise BadRequestException(detail="Tour has no scenes")
 
-    # Create job
-    job = await create_ai_job(db, user_id, AIJobType.generate_descriptions, tour_id=tour_id)
-
-    # Run generation in background - pass only tour_id
-    _track_background_task(
-        _run_with_semaphore(_run_tour_description_generation(job.id, tour_id, options or {}))
+    # The worker runs _run_tour_description_generation(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.generate_descriptions,
+        tour_id=tour_id,
+        payload={"tour_id": tour_id, "options": options or {}},
     )
-
-    return job
 
 
 async def _run_description_generation(
@@ -256,7 +250,7 @@ async def _run_description_generation(
 ):
     """Generate description for a scene.
 
-    Creates its own database session for the background task.
+    The worker calls it (queue handler). Creates its own database session.
     """
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
@@ -326,7 +320,7 @@ Respond in JSON format:
 async def _run_tour_description_generation(job_id: str, tour_id: str, options: dict[str, Any]):
     """Generate descriptions for all scenes in a tour.
 
-    Creates its own database session for the background task.
+    The worker calls it (queue handler). Creates its own database session.
     """
     from app.models.tours import Scene
 

@@ -26,10 +26,8 @@ from .helpers import (
     _complete_json_with_retry,
     _download_image_as_base64,
     _get_ai_provider_safe,
-    _run_with_semaphore,
-    _track_background_task,
 )
-from .jobs import create_ai_job, update_job_status
+from .jobs import enqueue_job, update_job_status
 
 logger = get_logger(__name__)
 
@@ -77,15 +75,14 @@ async def suggest_scene_hotspots(db: AsyncSession, scene_id: str, user_id: int) 
     # Get all scenes in the tour for navigation suggestions
     await get_scenes(db, scene.tour_id, user_id)
 
-    # Create job
-    job = await create_ai_job(db, user_id, AIJobType.suggest_hotspots, scene_id=scene_id)
-
-    # Run suggestion in background - pass only IDs and required data
-    _track_background_task(
-        _run_with_semaphore(_run_hotspot_suggestions(job.id, scene_id, scene.tour_id))
+    # The worker runs _run_hotspot_suggestions(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.suggest_hotspots,
+        scene_id=scene_id,
+        payload={"scene_id": scene_id, "tour_id": scene.tour_id},
     )
-
-    return job
 
 
 async def suggest_tour_hotspots(db: AsyncSession, tour_id: str, user_id: int) -> AIJob:
@@ -100,19 +97,20 @@ async def suggest_tour_hotspots(db: AsyncSession, tour_id: str, user_id: int) ->
     if not tour.scenes or len(tour.scenes) < 2:
         raise BadRequestException(detail="Tour needs at least 2 scenes for hotspot suggestions")
 
-    # Create job
-    job = await create_ai_job(db, user_id, AIJobType.suggest_tour_hotspots, tour_id=tour_id)
-
-    # Run suggestion in background - pass only tour_id
-    _track_background_task(_run_with_semaphore(_run_tour_hotspot_suggestions(job.id, tour_id)))
-
-    return job
+    # The worker runs _run_tour_hotspot_suggestions(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.suggest_tour_hotspots,
+        tour_id=tour_id,
+        payload={"tour_id": tour_id},
+    )
 
 
 async def _run_hotspot_suggestions(job_id: str, scene_id: str, tour_id: str):
     """Generate hotspot suggestions for a scene.
 
-    Creates its own database session for the background task.
+    The worker calls it (queue handler). Creates its own database session.
     """
     from app.models.tours import Scene
 
@@ -189,7 +187,7 @@ async def _run_hotspot_suggestions(job_id: str, scene_id: str, tour_id: str):
 async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
     """Generate hotspot suggestions for all scenes in a tour.
 
-    Creates its own database session for the background task.
+    The worker calls it (queue handler). Creates its own database session.
     """
     from app.models.tours import Scene
 

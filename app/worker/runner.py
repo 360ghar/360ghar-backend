@@ -48,6 +48,7 @@ from app.services.tour_ai.job_registry import (
 )
 from app.services.tour_ai.jobs import (
     AIJobCancelledError,
+    AIJobLeaseLostError,
     claim_next_job,
     complete_job,
     fail_job,
@@ -55,6 +56,7 @@ from app.services.tour_ai.jobs import (
     mark_awaiting_external,
     recover_expired_leases,
     release_job,
+    run_as_worker,
 )
 
 logger = get_logger(__name__)
@@ -251,6 +253,9 @@ class Worker:
                 logger.info("AI job %s: handler stopped; this worker no longer holds it", job_id)
                 return
             raise
+        except AIJobLeaseLostError:
+            logger.info("AI job %s: this worker no longer holds it; its handler stopped", job_id)
+            return
         except AIJobCancelledError:
             logger.info("AI job %s was cancelled; its handler stopped", job_id)
             return
@@ -271,8 +276,11 @@ class Worker:
     async def _run_handler(spec: JobSpec, ctx: JobContext) -> Any:
         scope = asyncio.timeout(spec.timeout_s)
         try:
-            async with scope:
-                return await spec.handler(ctx)
+            # run_as_worker: a status write from the handler checks that this
+            # worker still holds the row (see update_job_status).
+            with run_as_worker(ctx.job_id, ctx.worker_id):
+                async with scope:
+                    return await spec.handler(ctx)
         except TimeoutError as exc:
             # Only the deadline of this scope is a handler timeout. A TimeoutError
             # that the handler raises itself is an ordinary error.

@@ -1,8 +1,10 @@
 """
 AI Job management for tour AI operations.
 
-Provides CRUD operations for AI processing jobs, including creation,
-status updates with WebSocket broadcasting, retrieval, and cancellation.
+Provides CRUD operations for AI processing jobs: creation, status updates,
+retrieval, and cancellation. Status updates write the row only. The WebSocket
+routes (``/ws/jobs/{job_id}`` and ``/ws/user``) read the rows on a timer, so
+they also see writes from the worker process.
 
 The table ``ai_jobs`` is also a durable queue. The API enqueues a row with
 ``enqueue_job``. The worker (``python -m app.worker``) claims it with
@@ -17,7 +19,9 @@ Give them a session that has no pending changes.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -28,8 +32,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.logging import get_logger
-from app.core.utils import utc_now
-from app.core.websocket import manager as ws_manager
 from app.models.enums import AIJobQueue, AIJobStatus, AIJobType
 from app.models.tours import AIJob
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
@@ -59,6 +61,38 @@ class AIJobCancelledError(Exception):
     """Raised inside a worker when its job was cancelled. The worker stops and writes nothing more."""
 
 
+class AIJobLeaseLostError(AIJobCancelledError):
+    """Raised inside a handler when its worker no longer holds the job.
+
+    Recovery gave the row to a new attempt (it is ``pending`` again, or another
+    worker claimed it). The handler stops and writes nothing more, the same as
+    for a cancel, so the new attempt keeps the row.
+    """
+
+
+# (job id, worker id) of the job that the current handler runs. The worker sets
+# it around each handler (``run_as_worker``); asyncio tasks copy it, so the
+# runner and the tasks that it starts see it too. ``None`` outside the worker.
+_running_job: ContextVar[tuple[str, str] | None] = ContextVar("tour_running_job", default=None)
+
+
+@contextmanager
+def run_as_worker(job_id: str, worker_id: str) -> Iterator[None]:
+    """Mark the code in this block as the handler of ``job_id`` under ``worker_id``.
+
+    In the block, ``update_job_status`` writes ``job_id`` only while the row is
+    ``processing`` and locked by ``worker_id``. Otherwise it raises
+    ``AIJobLeaseLostError``. A runner that lost its lease therefore cannot set
+    a recovered row back to ``processing`` (with no lease, so claim and
+    recovery would skip it for ever) or write over the next attempt.
+    """
+    token = _running_job.set((job_id, worker_id))
+    try:
+        yield
+    finally:
+        _running_job.reset(token)
+
+
 def _validate_job_update(status: str, progress: int) -> AIJobStatus:
     try:
         status_value = AIJobStatus(status)
@@ -76,7 +110,12 @@ async def create_ai_job(
     tour_id: str | None = None,
     scene_id: str | None = None,
 ) -> AIJob:
-    """Create a new AI processing job."""
+    """Create a job row without a payload (the pre-queue form). Use ``enqueue_job`` instead.
+
+    The worker never claims a row without a payload, and recovery fails it
+    after ``JOB_STALE_PROCESSING_S``. Only tests use this function, to make
+    such legacy rows.
+    """
     job = AIJob(
         id=str(uuid4()),
         user_id=user_id,
@@ -102,10 +141,17 @@ async def update_job_status(
     error_message: str | None = None,
     increment_retry: bool = False,
 ) -> AIJob:
-    """Update an AI job's status and broadcast via WebSocket.
+    """Update an AI job's status and progress, and commit. Sends no WebSocket frame.
 
     A cancelled job raises ``AIJobCancelledError`` so the worker stops. Any other
     terminal job ignores the write, so a late worker cannot move it out of that state.
+    Inside ``run_as_worker`` for this job, a row that the worker no longer holds
+    raises ``AIJobLeaseLostError`` and is not changed.
+
+    ``started_at`` and ``completed_at`` use the database clock at this statement
+    (``statement_timestamp()``), not the start of the caller's transaction:
+    a runner can hold one transaction for minutes, and ``/ws/user`` compares
+    ``completed_at`` with the database time.
     """
     status_value = _validate_job_update(status, progress)
 
@@ -113,16 +159,17 @@ async def update_job_status(
     # cancel from another session must be seen on the next write. FOR UPDATE makes the
     # status check and the write atomic with cancel_ai_job, which locks the same row.
     query = (
-        select(AIJob)
+        select(AIJob, func.statement_timestamp())
         .where(AIJob.id == job_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    db_result = await db.execute(query)
-    job = db_result.scalar_one_or_none()
+    row = (await db.execute(query)).one_or_none()
 
-    if not job:
+    if row is None:
         raise NotFoundException(detail="AI job not found")
+    job: AIJob = row[0]
+    db_now: datetime = row[1]
 
     if job.status in TERMINAL_JOB_STATUSES:
         # Nothing changes. Commit to release the row lock, so a late worker does not hold it.
@@ -131,6 +178,25 @@ async def update_job_status(
             raise AIJobCancelledError(job_id)
         logger.info("AI job %s is %s; ignoring %s update", job_id, job.status, status)
         return job
+
+    owner = _running_job.get()
+    if owner is not None and owner[0] == job_id:
+        worker_id = owner[1]
+        row_status, row_owner = job.status, job.locked_by
+        if row_status != _PROCESSING or row_owner != worker_id:
+            # Write nothing, not even the runner's own pending changes: this
+            # attempt no longer owns the job. The rollback also releases the row
+            # lock for the attempt that holds the row now. (It expires ``job``,
+            # so the values were read before it.)
+            await db.rollback()
+            logger.warning(
+                "AI job %s: worker %s lost its lease (row is %s, locked by %s); handler stops",
+                job_id,
+                worker_id,
+                row_status,
+                row_owner,
+            )
+            raise AIJobLeaseLostError(job_id)
 
     if result and status_value == AIJobStatus.completed:
         # Completed results must match the schema for the job type (see schemas.tour).
@@ -144,10 +210,10 @@ async def update_job_status(
         job.retry_count = (job.retry_count or 0) + 1
 
     if status_value == AIJobStatus.processing and not job.started_at:
-        job.started_at = utc_now()
+        job.started_at = db_now
 
     if status_value in (AIJobStatus.completed, AIJobStatus.failed, AIJobStatus.cancelled):
-        job.completed_at = utc_now()
+        job.completed_at = db_now
         # A final row holds no lease, so recovery never touches it.
         job.lease_until = None
         job.locked_by = None
@@ -163,26 +229,6 @@ async def update_job_status(
 
     await db.commit()
     await db.refresh(job)
-
-    # Broadcast update via WebSocket
-    try:
-        ws_update = {
-            "status": status_value.value,
-            "progress": progress,
-            "result": result,
-            "error_message": error_message,
-        }
-        await ws_manager.send_job_update(job_id, ws_update)
-
-        # Send completion/error notifications to user
-        if status_value == AIJobStatus.completed and result:
-            await ws_manager.broadcast_job_completion(job_id, job.user_id, result)
-        elif status_value == AIJobStatus.failed and error_message:
-            await ws_manager.broadcast_job_error(job_id, job.user_id, error_message)
-    except Exception as e:
-        # Don't fail the job update if WebSocket broadcast fails
-        logger.warning("Failed to broadcast job update via WebSocket: %s", e)
-
     return job
 
 
@@ -255,23 +301,24 @@ async def cancel_ai_job(db: AsyncSession, job_id: str, user_id: int) -> bool:
     has an ``external_id`` (for example a GPU job). The hook is best effort: an
     error in it is logged and does not change the return value.
     """
-    job = (
+    row = (
         await db.execute(
-            select(AIJob)
+            select(AIJob, func.statement_timestamp())
             .where(AIJob.id == job_id, AIJob.user_id == user_id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-    ).scalar_one_or_none()
-    if job is None:
+    ).one_or_none()
+    if row is None:
         raise NotFoundException(detail="AI job not found")
+    job: AIJob = row[0]
 
     if job.status in TERMINAL_JOB_STATUSES:
         await db.rollback()  # release the row lock
         return False
 
     job.status = _CANCELLED
-    job.completed_at = utc_now()
+    job.completed_at = row[1]
     job.lease_until = None
     job.locked_by = None
     await _on_job_terminal(db, job)

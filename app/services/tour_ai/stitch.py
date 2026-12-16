@@ -1,7 +1,8 @@
 """
 Cloud panorama stitching for tour scenes.
 
-Two paths, both tracked through an AIJob:
+The API enqueues a ``panorama_stitch`` AIJob row (``request_scene_stitch``).
+The worker process runs ``_run_scene_stitch`` with the row payload. Two paths:
 
 - **Metadata path** (frames carry yaw/pitch/roll + camera_profile): a
   metadata-driven equirect blend (see panorama.py) produces a true 2:1
@@ -15,6 +16,7 @@ Two paths, both tracked through an AIJob:
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -27,8 +29,8 @@ from app.models.enums import AIJobType
 from app.models.tours import AIJob, Scene
 
 from . import panorama
-from .helpers import _download_image_bytes, _run_with_semaphore, _track_background_task
-from .jobs import create_ai_job, update_job_status
+from .helpers import _download_image_bytes
+from .jobs import enqueue_job, update_job_status
 
 if TYPE_CHECKING:
     import numpy as np
@@ -48,6 +50,14 @@ JPEG_QUALITY = 92
 MAX_DECODED_PIXELS = 40_000_000
 
 
+@dataclass(frozen=True)
+class _StoredPanorama:
+    """A panorama that is uploaded and set on the scene; the job is not completed yet."""
+
+    image_url: str
+    result: dict[str, Any]
+
+
 async def request_scene_stitch(
     db: AsyncSession,
     user_id: int,
@@ -57,32 +67,45 @@ async def request_scene_stitch(
     frames: list[dict[str, Any]] | None = None,
     camera_profile: dict[str, Any] | None = None,
 ) -> AIJob:
-    """Create a panorama-stitch job for a scene and schedule the stitch.
+    """Enqueue a panorama-stitch job for a scene. The worker runs the stitch.
 
     [frames]/[camera_profile] are optional capture metadata; when present the
     metadata-driven blend path is used, otherwise the legacy OpenCV path.
     """
-    job = await create_ai_job(
+    # The worker runs _run_scene_stitch(job.id, **payload).
+    return await enqueue_job(
         db,
-        user_id,
-        AIJobType.panorama_stitch,
+        user_id=user_id,
+        job_type=AIJobType.panorama_stitch,
         tour_id=tour_id,
         scene_id=scene_id,
+        payload={
+            "tour_id": tour_id,
+            "scene_id": scene_id,
+            "user_id": user_id,
+            "frame_urls": list(frame_urls),
+            "frames": frames,
+            "camera_profile": camera_profile,
+        },
     )
-    _track_background_task(
-        _run_with_semaphore(
-            _run_scene_stitch(
-                job.id,
-                tour_id,
-                scene_id,
-                user_id,
-                list(frame_urls),
-                frames=frames,
-                camera_profile=camera_profile,
-            )
-        )
+
+
+async def _refresh_scene_derivatives(
+    scene_id: str, tour_id: str, image_url: str, user_id: int
+) -> None:
+    """Make the thumbnail and image metadata of the new panorama, and wait for them.
+
+    The stitch runs in the worker process. A detached task there would be lost
+    at worker shutdown, so the runner awaits the scene pipeline before it
+    writes the final job status. It runs after the stitch time limit, because
+    the scene already has the new panorama. The pipeline catches its own
+    errors (it marks the scene), so it never fails the stitch.
+    """
+    from app.services.tour import process_scene_image_background
+
+    await process_scene_image_background(
+        scene_id=scene_id, tour_id=tour_id, image_url=image_url, user_id=user_id
     )
-    return job
 
 
 def _decode_and_downscale(frame_bytes: bytes) -> np.ndarray:
@@ -161,13 +184,16 @@ async def _stitch_and_store(
     frame_urls: list[str],
     frames: list[dict[str, Any]] | None = None,
     camera_profile: dict[str, Any] | None = None,
-) -> None:
-    """Download, stitch, upload, and persist the panorama for a scene."""
+) -> _StoredPanorama | None:
+    """Download, stitch, upload, and persist the panorama for a scene.
+
+    Returns the stored panorama, or ``None`` when the job already failed
+    (quality gate). The caller completes the job.
+    """
     if frames:
-        await _blend_and_store(
+        return await _blend_and_store(
             db, job_id, tour_id, scene_id, user_id, frames, camera_profile
         )
-        return
 
     # Legacy path: OpenCV stitch (kept for backward compatibility; its 2:1
     # letterbox is reported with an informational coverage metric).
@@ -197,25 +223,13 @@ async def _stitch_and_store(
     if scene is None:
         raise ValueError("Scene was deleted while stitching")
     scene.image_url = image_url
-    scene.is_processed = False  # thumbnail regeneration below flips it back
+    scene.is_processed = False  # the scene pipeline (_refresh_scene_derivatives) flips it back
     await db.commit()
 
-    # Regenerate the thumbnail/metadata through the standard scene pipeline.
-    from app.services.tour import schedule_scene_processing
-
-    schedule_scene_processing(
-        scene_id=scene_id, tour_id=tour_id, image_url=image_url, user_id=user_id
-    )
-
-    await update_job_status(
-        db,
-        job_id,
-        "completed",
-        100,
-        result={"image_url": image_url, "width": width, "height": height},
-    )
-    await db.commit()
     logger.info("Panorama stitched for scene %s (%dx%d)", scene_id, width, height)
+    return _StoredPanorama(
+        image_url, {"image_url": image_url, "width": width, "height": height}
+    )
 
 
 async def _blend_and_store(
@@ -226,7 +240,7 @@ async def _blend_and_store(
     user_id: int,
     frames: list[dict[str, Any]],
     camera_profile: dict[str, Any] | None,
-) -> None:
+) -> _StoredPanorama | None:
     """Metadata-driven equirect blend with a hard quality gate.
 
     The scene image is replaced ONLY when the stitched panorama passes
@@ -294,7 +308,7 @@ async def _blend_and_store(
             result={"quality": quality},
         )
         await db.commit()
-        return  # scene NOT replaced — the published naive panorama stays
+        return None  # scene NOT replaced — the published naive panorama stays
 
     await update_job_status(db, job_id, "processing", 80)
     ok, encoded = await asyncio.to_thread(
@@ -323,35 +337,24 @@ async def _blend_and_store(
     if scene is None:
         raise ValueError("Scene was deleted while stitching")
     scene.image_url = image_url
-    scene.is_processed = False  # thumbnail regeneration below flips it back
+    scene.is_processed = False  # the scene pipeline (_refresh_scene_derivatives) flips it back
     await db.commit()
 
-    # Regenerate the thumbnail/metadata through the standard scene pipeline.
-    from app.services.tour import schedule_scene_processing
-
-    schedule_scene_processing(
-        scene_id=scene_id, tour_id=tour_id, image_url=image_url, user_id=user_id
-    )
-
-    await update_job_status(
-        db,
-        job_id,
-        "completed",
-        100,
-        result={
-            "image_url": image_url,
-            "width": quality["width"],
-            "height": quality["height"],
-            "quality": quality,
-        },
-    )
-    await db.commit()
     logger.info(
         "Metadata blend for scene %s (%sx%s, coverage %s%%)",
         scene_id,
         quality["width"],
         quality["height"],
         quality["coverage_percent"],
+    )
+    return _StoredPanorama(
+        image_url,
+        {
+            "image_url": image_url,
+            "width": quality["width"],
+            "height": quality["height"],
+            "quality": quality,
+        },
     )
 
 
@@ -364,12 +367,12 @@ async def _run_scene_stitch(
     frames: list[dict[str, Any]] | None = None,
     camera_profile: dict[str, Any] | None = None,
 ) -> None:
-    """Background runner for a panorama-stitch job (owns its DB session)."""
+    """Queue runner for a panorama-stitch job (owns its DB session). The worker calls it."""
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
         try:
             async with _STITCH_SEMAPHORE:
-                await asyncio.wait_for(
+                stored = await asyncio.wait_for(
                     _stitch_and_store(
                         db,
                         job_id,
@@ -382,6 +385,12 @@ async def _run_scene_stitch(
                     ),
                     timeout=STITCH_TIMEOUT_SECONDS,
                 )
+            if stored is not None:
+                # After the time limit and the semaphore: the scene already has the
+                # new panorama, so a slow thumbnail step must not fail the stitch.
+                await _refresh_scene_derivatives(scene_id, tour_id, stored.image_url, user_id)
+                await update_job_status(db, job_id, "completed", 100, result=stored.result)
+                await db.commit()
         except TimeoutError:
             logger.error("Panorama stitch timed out for scene %s", scene_id)
             await db.rollback()

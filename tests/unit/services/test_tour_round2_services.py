@@ -6,12 +6,13 @@ Rows are written in db_session, which rolls back at the end of each test.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import select
 
-from app.models.enums import HotspotType, TourStatus, TourVisibility
-from app.models.tours import Tour
+from app.models.enums import AIJobType, HotspotType, TourStatus, TourVisibility
+from app.models.tours import AIJob, Tour
 from app.schemas.tour import TourGenerationRequest
 from app.services.tour.tours import _apply_publish_state
 from app.services.tour_ai.background import generate_tour
@@ -79,16 +80,14 @@ async def test_generate_tour_is_public_follows_visibility(
         scenes=[{"image_url": _IMG}],
     )
 
-    def _close(coro):
-        coro.close()
-
-    # The worker never runs here: its coroutine is replaced and the task is closed.
-    with (
-        patch("app.services.tour_ai.background._run_tour_generation", MagicMock()),
-        patch("app.services.tour_ai.background._track_background_task", side_effect=_close),
-    ):
-        _job, tour, _scene_ids = await generate_tour(db_session, test_user.id, data)
+    # generate_tour only enqueues the AI work; the worker process runs it.
+    job, tour, _scene_ids = await generate_tour(db_session, test_user.id, data)
 
     assert tour.visibility == visibility
     assert tour.is_public is expected
     assert tour.status == TourStatus.draft
+    stored = (await db_session.execute(select(AIJob).where(AIJob.id == job.id))).scalar_one()
+    assert stored.job_type == AIJobType.generate_tour.value
+    assert stored.status == "pending"
+    assert stored.payload["tour_id"] == tour.id
+    assert stored.payload["user_id"] == test_user.id

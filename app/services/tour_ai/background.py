@@ -1,8 +1,11 @@
 """
-Background task runners and apply-suggestion functions for tour AI operations.
+Queued tour AI jobs and apply-suggestion functions for tour AI operations.
 
-Contains tour generation, tour optimization background runners,
-and functions to apply AI-generated suggestions to scenes/hotspots.
+The public functions (``generate_tour``, ``optimize_tour``,
+``spatial_connect_existing_tour``, ``analyze_floor_plan_ai``) enqueue an
+``ai_jobs`` row. The worker process runs the matching ``_run_x`` runner
+(``app/services/tour_ai/handlers.py``) with the row payload. The file also has
+the functions that apply AI suggestions to scenes and hotspots.
 """
 
 from __future__ import annotations
@@ -34,10 +37,8 @@ from .helpers import (
     _download_image_as_base64,
     _ensure_navigation_hotspots,
     _get_ai_provider_safe,
-    _run_with_semaphore,
-    _track_background_task,
 )
-from .jobs import create_ai_job, get_ai_job, update_job_status
+from .jobs import enqueue_job, get_ai_job, update_job_status
 from .spatial import analyze_and_build_scenes, graph_summary
 
 logger = get_logger(__name__)
@@ -221,23 +222,24 @@ async def generate_tour(
     await db.commit()
     await db.refresh(tour)
 
-    job = await create_ai_job(db, user_id, AIJobType.generate_tour, tour_id=tour.id)
-    _track_background_task(
-        _run_with_semaphore(
-            _run_tour_generation(
-                job.id,
-                tour.id,
-                user_id,
-                {
-                    "generate_titles": data.generate_titles,
-                    "generate_descriptions": data.generate_descriptions,
-                    "suggest_hotspots": data.suggest_hotspots,
-                    "apply_to_scenes": data.apply_to_scenes,
-                    "language": data.language,
-                    "spatial": data.spatial,
-                },
-            )
-        )
+    # The worker runs _run_tour_generation(job.id, **payload).
+    job = await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.generate_tour,
+        tour_id=tour.id,
+        payload={
+            "tour_id": tour.id,
+            "user_id": user_id,
+            "options": {
+                "generate_titles": data.generate_titles,
+                "generate_descriptions": data.generate_descriptions,
+                "suggest_hotspots": data.suggest_hotspots,
+                "apply_to_scenes": data.apply_to_scenes,
+                "language": data.language,
+                "spatial": data.spatial,
+            },
+        },
     )
 
     return job, tour, scene_ids
@@ -249,9 +251,9 @@ async def _run_tour_generation(
     user_id: int,
     options: dict[str, Any],
 ) -> None:
-    """Run AI-driven enhancements for a generated tour.
+    """Run AI-driven enhancements for a generated tour. The worker calls it (queue handler).
 
-    Creates its own database session for the background task.
+    Creates its own database session.
     """
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
@@ -781,19 +783,14 @@ async def optimize_tour(
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    job = await create_ai_job(db, user_id, AIJobType.optimize_tour, tour_id=tour_id)
-
-    _track_background_task(
-        _run_with_semaphore(
-            _run_tour_optimization(
-                job.id,
-                tour.id,
-                user_id,
-                options or {},
-            )
-        )
+    # The worker runs _run_tour_optimization(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.optimize_tour,
+        tour_id=tour_id,
+        payload={"tour_id": tour.id, "user_id": user_id, "options": options or {}},
     )
-    return job
 
 
 async def _run_tour_optimization(
@@ -802,9 +799,9 @@ async def _run_tour_optimization(
     user_id: int,
     options: dict[str, Any],
 ) -> None:
-    """Run AI optimization for a tour.
+    """Run AI optimization for a tour. The worker calls it (queue handler).
 
-    Creates its own database session for the background task.
+    Creates its own database session.
     """
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
@@ -966,9 +963,14 @@ async def spatial_connect_existing_tour(
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    job = await create_ai_job(db, user_id, AIJobType.spatial_connect, tour_id=tour_id)
-    _track_background_task(_run_with_semaphore(_run_spatial_connect(job.id, tour_id, user_id)))
-    return job
+    # The worker runs _run_spatial_connect(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.spatial_connect,
+        tour_id=tour_id,
+        payload={"tour_id": tour_id, "user_id": user_id},
+    )
 
 
 async def _run_spatial_connect(
@@ -976,7 +978,7 @@ async def _run_spatial_connect(
     tour_id: str,
     user_id: int,
 ) -> None:
-    """Background runner: delete spatial hotspots then rebuild via spatial pipeline."""
+    """Queue runner: delete spatial hotspots then rebuild via spatial pipeline."""
     from sqlalchemy import delete
 
     session_factory = get_bg_session_factory()
@@ -1069,13 +1071,19 @@ async def analyze_floor_plan_ai(
     if not floor_plan.image_url:
         raise BadRequestException(detail="Floor plan has no image")
 
-    job = await create_ai_job(db, user_id, AIJobType.analyze_floor_plan, tour_id=tour_id)
-    _track_background_task(
-        _run_with_semaphore(
-            _run_floor_plan_analysis(job.id, tour_id, floor_plan_id, floor_plan.image_url, user_id)
-        )
+    # The worker runs _run_floor_plan_analysis(job.id, **payload).
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        job_type=AIJobType.analyze_floor_plan,
+        tour_id=tour_id,
+        payload={
+            "tour_id": tour_id,
+            "floor_plan_id": floor_plan_id,
+            "image_url": floor_plan.image_url,
+            "user_id": user_id,
+        },
     )
-    return job
 
 
 async def _run_floor_plan_analysis(
@@ -1085,7 +1093,7 @@ async def _run_floor_plan_analysis(
     image_url: str,
     user_id: int,
 ) -> None:
-    """Background runner: vision AI on floor plan image → room detection → marker placement."""
+    """Queue runner: vision AI on floor plan image → room detection → marker placement."""
     from app.services.tour import get_tour, update_floor_plan_markers
     from app.services.tour_ai.floor_plan_ai import analyze_floor_plan as _analyze_fp
     from app.services.tour_ai.floor_plan_ai import match_rooms_to_scenes

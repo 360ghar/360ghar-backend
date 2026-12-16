@@ -323,6 +323,7 @@
     "tour_ai/background.py",
     "tour_ai/daytona_service.py",
     "tour_ai/floor_plan_ai.py",
+    "tour_ai/handlers.py",
     "tour_ai/helpers.py",
     "tour_ai/hotspot_suggestions.py",
     "tour_ai/job_registry.py",
