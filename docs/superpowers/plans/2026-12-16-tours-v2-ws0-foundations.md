@@ -471,7 +471,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - **`__main__.py`.** It calls `apply_worker_env()` before any `app.core.config` import. It then initialises logging and Sentry, calls `load_default_handlers()`, and runs the worker.
 - **Railway.** Railway does not read Config as Code for a new service (docs.railway.com/infrastructure-as-code: "New services cannot opt into Config as Code"). The worker therefore gets its pools and scheduler flags from `apply_worker_env` in code, not from a file. Task 10 documents the service setup (start command `python -m app.worker`, restart policy `ALWAYS`, no health check, no pre-deploy command, env) for the dashboard and as a `.railway/railway.ts` snippet. Creating the service is NOT-RUN.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_claim_marks_processing_and_sets_lease`.
   - `test_concurrent_claims_never_share_a_job`: two sessions, 5 jobs, ten parallel claims. Every job is claimed once.
   - `test_claim_respects_run_after_and_queue`.
@@ -500,10 +500,10 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
     - `test_api_reserves_worker_slots`: `railway.toml` `DB_RESERVED_CLIENT_SLOTS == str(worker_client_total(2))`, and `WORKER_DEFAULT_ENV["DB_RESERVED_CLIENT_SLOTS"]` equals the API total in `railway.toml`;
     - `test_no_worker_config_as_code_file`: `railway.worker.toml` does not exist.
   - `test_reserved_slots_count_toward_budget`.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/integration/tour_queue tests/unit/worker tests/unit/core/test_database_pooler_config.py tests/unit/services/test_tour_ai_job_cancel.py`, then `lint`, `types`.
-- [ ] **Step 5: Commit.** `feat(tour-jobs): add durable job queue, handler registry and worker process`.
+- [x] **Step 2: Run.** Expect FAIL. (See S6: the queue code came before most tests; mutation checks replace this step.)
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/integration/tour_queue tests/unit/worker tests/unit/core/test_database_pooler_config.py tests/unit/services/test_tour_ai_job_cancel.py`, then `lint`, `types`.
+- [x] **Step 5: Commit.** `feat(tour-jobs): add durable job queue, handler registry and worker process`.
 
 ### Task 3: Move every background caller onto the queue; poll job rows for `/ws/jobs` and `/ws/user`
 
@@ -1094,7 +1094,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 ## Progress
 
 - [x] Task 1: schema v2 migration, models, enums and optional response fields (2026-12-17).
-- [ ] Task 2: durable job queue core, handler registry and worker process.
+- [x] Task 2: durable job queue core, handler registry and worker process (2026-12-17).
 - [ ] Task 3: move every background caller onto the queue; poll job rows for `/ws/jobs` and `/ws/user`.
 - [ ] Task 4: credits, entitlements, burst limits and the balance endpoint.
 - [ ] Task 5: R2 storage module, presigned uploads and tour purge (DPDP).
@@ -1109,6 +1109,9 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - **S1 (Task 1, interrupted run).** An earlier Task 1 run stopped at a usage limit after it wrote every Task 1 file and ran the task tests, but before the commit. The resumed run checked each file against Task 1 and the pinned shapes, kept them, and ran all gates again. Step 2 ("expect FAIL") was not seen in the resumed run, because the tests and the code were already present.
 - **S2 (Task 1, `types` gate).** `mypy app/` exits 1 before and after Task 1. In the repo it gives 13 errors in 7 files (`core/cache/backends/redis.py`, `core/jwt_verification.py`, `infrastructure/openapi.py`, `mcp/apps_sdk.py`, `mcp/auth_provider.py`, `tour_ai/panorama.py`, `tour_ai/stitch.py`). A copy of `app/` outside the repo gives 14 other errors, all in `services/capture_stitch/`. The like-for-like run (a copy of HEAD and a copy of the working tree, same command) gives the same 14 errors for both. Task 1 adds no mypy error. Later tasks compare against these lists, not against 0.
 - **S3 (Task 1, `drift`).** `verify_schema_drift.py` reports "allowlisted differences: 1" before Task 1 too. Task 1 adds no allowlist line.
+- **S4 (Task 2, `types` gate).** The in-repo `mypy app/` run gave one more error than S2: `app/utils/validators.py:5 Unused "type: ignore"`. Task 2 does not touch that file. The same run with a new cache (`--cache-dir` under `tours-v2/lanes/backend/`) gives the 13 errors in 7 files of S2, and copies of HEAD and of the working tree give the same 13 errors. The extra line comes from the stale `.mypy_cache` in the repo. Later tasks: compare with a run that uses a new `--cache-dir`.
+- **S5 (Task 2, JSON null).** `AIJob.payload` was `JSONB` with the SQLAlchemy default `none_as_null=False`. An explicit `payload=None` on an ORM object was stored as JSON `null`, so `payload IS NULL` was false and the claim would run that row with empty arguments (Review Focus 10). Checked with a probe against the test database. Fix: `JSONB(none_as_null=True)` on `payload` (D31). Legacy rows from `create_ai_job` were never affected, because that function leaves `payload` out.
+- **S6 (Task 2, test order).** The queue functions were written before most Task 2 tests, so Step 2 ("expect FAIL") was not seen for them. Instead, two mutation checks ran: without `skip_locked=True`, `test_claim_skips_a_locked_row_without_waiting` fails (timeout); without the `payload IS NOT NULL` filter, both payload tests fail. The code was restored and compared byte for byte.
 
 ## Decision Log
 
@@ -1139,3 +1142,12 @@ Revision of 2026-12-16 after the plan review. Each entry gives the review findin
 - **D20 (Task 1, plan JSON key).** `PlanModelData` keeps the wire key `schema`. The Python field is `schema_id` with alias `schema`, because a field named `schema` shadows `BaseModel.schema`. Input accepts only `schema`, and output writes only `schema` (`serialize_by_alias=True`).
 - **D21 (Task 1, write rules).** `SceneCreate` and `SceneUpdate` do not accept `assets`: the server writes it (Task 6), so a body with `assets` gives 422. `heading_deg` is `0 ≤ x < 360`. `room_key` is 1 to 64 characters. `capture_meta` gives 422 for NaN or Infinity and for more than 16 KB of compact UTF-8 JSON. The server never fills `capture_meta.capture_mode`: the capture mode stays a client parameter. A `SceneUpdate` field sent as `null` clears the stored value.
 - **D22 (Task 1, `auto_source` on PATCH).** `update_hotspot` sets `manual` when `position` or `target_scene_id` is in the sent fields, also when the value did not change. Clients must send only the fields that changed. Otherwise a title edit that also sends the old position confirms an estimated hotspot.
+- **D23 (Task 2, one clock).** Every queue time uses the database clock. `claim_next_job`, `fail_job`, `release_job` and the other writes read `now()` in the same statement that locks the row; `heartbeat_job` writes `now() + lease`; `recover_expired_leases(now=None)` reads `now()`. Reason: `run_after` defaults to the database `now()`, so a worker clock would add skew between hosts.
+- **D24 (Task 2, transactions).** The queue functions own the transaction. A path that writes nothing (no due row, owner guard does not match) rolls back to release the row lock. Callers give a session with no pending changes. The owner guard logs a warning and returns `None`.
+- **D25 (Task 2, timeouts).** The worker runs the handler in an `asyncio.timeout(spec.timeout_s)` scope. Only the expiry of that scope gives the retryable message `timed out after <n> s`. A `TimeoutError` that the handler raises itself is an ordinary retryable error (`TimeoutError: …`). `JobSpec.timeout_s` is a float, so tests can use 0.05 s.
+- **D26 (Task 2, results).** `complete_job` validates the result before any change and raises `ValueError` when it does not match. The worker then fails the job without retry (`invalid result: …`), because the same handler gives the same result again. A result that is not a dict, `None`, or `AwaitingExternal` also fails without retry. A retry sets `progress` to 0. Every final status (through `complete_job`, `fail_job`, recovery, `cancel_ai_job` or `update_job_status`) clears `lease_until` and `locked_by`; `complete_job` keeps `heartbeat_at` and `external_id` as history. `_on_job_terminal` runs before the commit in every final `failed` or `cancelled` path, so the Task 4 refund commits with the status.
+- **D27 (Task 2, Sentry).** `app/main.py` sets up Sentry inline and calls `create_app()`, so the worker cannot import it. `app/worker/runner.py` has its own `_init_sentry` with the same options (no PII, `LoggingIntegration(event_level=None)`) and the tag `service=worker`. The worker sends unexpected handler exceptions with `capture_exception`; it does not send `NonRetryableJobError` or timeouts.
+- **D28 (Task 2, registry).** `load_default_handlers` uses `importlib.util.find_spec`, so a missing `handlers` module is skipped, but an import error inside it stops the worker at start. `registry_override(*specs)` holds only the given specs. A module registers its specs only on its first import, so Task 3 tests import `handlers` before they enter an override.
+- **D29 (Task 2, worker settings).** `WORKER_HEARTBEAT_S`, `WORKER_RECOVERY_INTERVAL_S`, `WORKER_SHUTDOWN_GRACE_S` and `WORKER_SCHEMA_WAIT_MAX_S` are floats (defaults as in the table), and `Worker` takes optional `shutdown_grace_s` and `schema_wait_max_s`, so tests use short times. `WORKER_QUEUES` is parsed at start; an unknown queue name stops the worker. `apply_worker_env` reads `WORKER_CONCURRENCY` from the process environment only (the settings are not loaded yet). If an env file sets a larger `WORKER_CONCURRENCY`, the `Worker` pool check stops the worker at start. One recovery pass changes at most 100 rows of each kind.
+- **D30 (Task 2, deploy files).** `railway.toml` keeps configuring the API only and gets `DB_RESERVED_CLIENT_SLOTS = "5"`; its budget comment now says that up to 9 API replicas fit (9 × 12 + 5 = 113 ≤ 120). The `Procfile` gets `worker: python -m app.worker`. `.dockerignore` gets `workers/`, because the GPU worker has its own image (Task 7).
+- **D31 (Task 2, payload NULL).** `AIJob.payload` uses `JSONB(none_as_null=True)` (see S5). The column type in the database does not change, and `drift` stays green with the same allowlist.

@@ -372,7 +372,9 @@ class AIJob(Base):
         nullable=False,
     )
     # Handler arguments. NULL marks a legacy row written before the queue; it never runs.
-    payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # none_as_null: Python None is stored as SQL NULL, never as JSON null, so
+    # ``payload IS NULL`` finds every row without arguments.
+    payload: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     input_ref: Mapped[str | None] = mapped_column(String(500), nullable=True)
     attempts: Mapped[int] = mapped_column(
         Integer, default=0, server_default=text("0"), nullable=False

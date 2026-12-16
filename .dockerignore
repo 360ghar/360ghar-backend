@@ -43,6 +43,8 @@ scripts
 scripts/*
 !scripts/run_supabase_migrations.py
 tools
+# GPU worker package: its own image (workers/gpu/Dockerfile), not part of the API image
+workers/
 populate_data
 seed_data
 supabase

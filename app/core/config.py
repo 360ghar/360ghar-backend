@@ -221,6 +221,10 @@ class Settings(BaseSettings):
     # Expected number of application replicas. Set explicitly because the
     # process cannot discover Railway's replica count.
     DB_REPLICA_COUNT: int = 1
+    # Client slots that other services of this project hold on the same pooler
+    # (for example the tour job worker). Startup adds them to the total that it
+    # compares with DB_POOLER_CLIENT_BUDGET.
+    DB_RESERVED_CLIENT_SLOTS: int = Field(default=0, ge=0)
     # Hard bound (seconds) for opening a request session. Covers NullPool
     # connect + Supavisor checkout wait. Must stay below typical mobile
     # receive timeouts so clients get a 503 instead of hanging.
@@ -311,6 +315,27 @@ class Settings(BaseSettings):
     DAYTONA_AGENT_GEMINI_MODEL: str = "gemini-2.5-flash"
     # Gemini key injected into the Daytona sandbox agent only. Not an app LLM provider.
     GEMINI_API_KEY: str | None = None
+
+    # ── Tour job queue and worker (python -m app.worker) ───────────────────────
+    # Comma-separated ai_jobs queues that this worker claims (cpu, gpu).
+    WORKER_QUEUES: str = "cpu,gpu"
+    # Jobs that one worker process runs at the same time. The worker sets
+    # DB_BG_POOL_SIZE to this value + 1 (app/worker/env.py).
+    WORKER_CONCURRENCY: int = Field(default=2, ge=1)
+    WORKER_POLL_INTERVAL_S: float = Field(default=2.0, gt=0)
+    # A claim holds the row for this time. Heartbeats extend it.
+    WORKER_LEASE_S: int = Field(default=120, ge=1)
+    WORKER_HEARTBEAT_S: float = Field(default=30, gt=0)
+    WORKER_RECOVERY_INTERVAL_S: float = Field(default=60, gt=0)
+    # After SIGTERM, running jobs get this time to end before the worker releases them.
+    WORKER_SHUTDOWN_GRACE_S: float = Field(default=25, ge=0)
+    # Longest wait between two checks for the ai_jobs queue columns at start.
+    WORKER_SCHEMA_WAIT_MAX_S: float = Field(default=60, gt=0)
+    # Retry backoff: min(JOB_RETRY_BASE_S × 2^(attempts − 1), JOB_RETRY_MAX_S).
+    JOB_RETRY_BASE_S: int = Field(default=30, ge=0)
+    JOB_RETRY_MAX_S: int = Field(default=900, ge=0)
+    # Recovery fails a legacy row (payload NULL) that did not change for this time.
+    JOB_STALE_PROCESSING_S: int = Field(default=900, ge=0)
 
     # ── AI Providers ─────────────────────────────────────────────────────────────
     # Agnes AI (OpenAI-compatible) — chat, vision, agent and image generation
