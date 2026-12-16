@@ -150,6 +150,12 @@ async def create_scene(db: AsyncSession, tour_id: str, user_id: int, data: Scene
         if data.scene_metadata
         else None,
         is_processed=False,  # Will be set to True after background processing
+        position_m=data.position_m.model_dump() if data.position_m else None,
+        heading_deg=data.heading_deg,
+        floor_index=data.floor_index,
+        room_key=data.room_key,
+        provenance=data.provenance,
+        capture_meta=data.capture_meta,
     )
 
     db.add(scene)

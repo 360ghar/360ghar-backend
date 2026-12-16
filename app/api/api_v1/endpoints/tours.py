@@ -254,6 +254,9 @@ async def list_scenes(
 ):
     """
     List the scenes of a tour, in order_index order.
+
+    A caller who does not own the (published) tour gets no capture_meta and no
+    assets.original.
     """
     items, next_payload, total = await tour_service.get_scenes_page(
         db=db,
@@ -263,7 +266,12 @@ async def list_scenes(
         limit=page.limit,
         include_total=page.include_total,
     )
-    return build_cursor_page(items, limit=page.limit, next_payload=next_payload, total=total)
+    scenes = [Scene.model_validate(item) for item in items]
+    if scenes:
+        tour = await tour_service.get_tour(db, tour_id, current_user.id, include_scenes=False)
+        if tour.user_id != current_user.id:
+            scenes = [tour_service.scene_for_non_owner(scene) for scene in scenes]
+    return build_cursor_page(scenes, limit=page.limit, next_payload=next_payload, total=total)
 
 
 @router.post(

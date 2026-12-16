@@ -384,7 +384,19 @@ def test_ai_job_type_enum_lists_the_written_types():
         "suggest_hotspots",
         "suggest_tour_hotspots",
         "panorama_stitch",
+        # Tours v2 (WS0): queue job types. Their handlers and result models come later.
+        "pano_derive",
+        "tour_media_purge",
+        "pano_stitch_v3",
+        "floorplan_build",
+        "floorplan_render",
+        "video_to_tour",
+        "video_to_world",
+        "depth",
+        "blur",
+        "inpaint",
     }
+    assert len(written) == 21
     assert {member.value for member in AIJobType} == written
 
 

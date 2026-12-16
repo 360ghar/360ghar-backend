@@ -23,7 +23,7 @@ from tenacity import (
 from app.core.constants import DEFAULT_VISION_PROVIDER
 from app.core.exceptions import ServiceUnavailableException
 from app.core.logging import get_logger
-from app.models.enums import HotspotType
+from app.models.enums import HotspotAutoSource, HotspotType
 from app.models.tours import Hotspot, Tour
 from app.schemas.tour import ai_hotspot_position
 from app.services.ai import (
@@ -271,6 +271,8 @@ async def _ensure_navigation_hotspots(
             custom_data={"auto_generated": True},
             order_index=next_order,
             is_active=True,
+            # Sequential fallback link at yaw 0: placed by a rule, not by a person.
+            auto_source=HotspotAutoSource.geometry,
         )
         db.add(hotspot)
         created.append(hotspot)

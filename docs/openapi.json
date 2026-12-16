@@ -21970,7 +21970,7 @@
           "tours"
         ],
         "summary": "List tour scenes",
-        "description": "List the scenes of a tour, in order_index order.",
+        "description": "List the scenes of a tour, in order_index order.\n\nA caller who does not own the (published) tour gets no capture_meta and no\nassets.original.",
         "operationId": "list_scenes_api_v1_tours__tour_id__scenes_get",
         "parameters": [
           {
@@ -30242,6 +30242,37 @@
             ],
             "title": "Updated At"
           },
+          "queue": {
+            "$ref": "#/components/schemas/AIJobQueue",
+            "default": "cpu"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "default": 0
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts",
+            "default": 3
+          },
+          "cost_credits": {
+            "type": "integer",
+            "title": "Cost Credits",
+            "default": 0
+          },
+          "run_after": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run After"
+          },
           "actual_duration": {
             "anyOf": [
               {
@@ -30267,6 +30298,15 @@
         ],
         "title": "AIJobBase",
         "description": "Base AI Job schema."
+      },
+      "AIJobQueue": {
+        "type": "string",
+        "enum": [
+          "cpu",
+          "gpu"
+        ],
+        "title": "AIJobQueue",
+        "description": "Worker queue of an ai_jobs row (ai_jobs.queue)."
       },
       "AIJobResponse": {
         "properties": {
@@ -30350,7 +30390,17 @@
           "analyze_floor_plan",
           "suggest_hotspots",
           "suggest_tour_hotspots",
-          "panorama_stitch"
+          "panorama_stitch",
+          "pano_derive",
+          "tour_media_purge",
+          "pano_stitch_v3",
+          "floorplan_build",
+          "floorplan_render",
+          "video_to_tour",
+          "video_to_world",
+          "depth",
+          "blur",
+          "inpaint"
         ],
         "title": "AIJobType",
         "description": "Job types the tour AI services write to ai_jobs.job_type."
@@ -32084,6 +32134,98 @@
         ],
         "title": "ApplicationFieldType",
         "description": "Input type of a custom question on a rental application form."
+      },
+      "AssetImage": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Url"
+          },
+          "width": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url",
+          "width",
+          "height"
+        ],
+        "title": "AssetImage",
+        "description": "A derived image (web variant or VR texture)."
+      },
+      "AssetOriginal": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Key"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "AssetOriginal",
+        "description": "The full-resolution original in the private bucket. Owner only; never public."
       },
       "AssignAgentPayload": {
         "properties": {
@@ -47796,6 +47938,17 @@
             "type": "boolean",
             "title": "Is Active"
           },
+          "auto_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HotspotAutoSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who placed the hotspot. Show geometry and llm as estimated until the owner moves or re-targets it (then manual). null on rows from before tours v2."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -47820,6 +47973,16 @@
         ],
         "title": "Hotspot",
         "description": "Hotspot response schema."
+      },
+      "HotspotAutoSource": {
+        "type": "string",
+        "enum": [
+          "geometry",
+          "llm",
+          "manual"
+        ],
+        "title": "HotspotAutoSource",
+        "description": "Who placed a hotspot. The server sets it; clients show geometry and llm as estimated."
       },
       "HotspotCreate": {
         "properties": {
@@ -60973,6 +61136,69 @@
             "type": "boolean",
             "title": "Is Processed"
           },
+          "position_m": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenePosition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heading_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Deg"
+          },
+          "floor_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Index"
+          },
+          "room_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Key"
+          },
+          "assets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicSceneAssets"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -61003,6 +61229,75 @@
         ],
         "title": "PublicScene",
         "description": "Scene as an anonymous viewer sees it. No processing_error and no EXIF."
+      },
+      "PublicSceneAssets": {
+        "properties": {
+          "web": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tiles": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneTiles"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depth_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Url"
+          },
+          "fill_mask_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Mask Url"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/SceneVariant"
+            },
+            "type": "array",
+            "title": "Variants"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PublicSceneAssets",
+        "description": "Scene assets a viewer may see. There is no original."
       },
       "PublicSceneMetadata": {
         "properties": {
@@ -61231,6 +61526,16 @@
               }
             ],
             "title": "Scene Count"
+          },
+          "source_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TourSourceMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "scenes": {
             "items": {
@@ -63522,6 +63827,81 @@
             ],
             "title": "Processing Error"
           },
+          "position_m": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenePosition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heading_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Deg"
+          },
+          "floor_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Index"
+          },
+          "room_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Key"
+          },
+          "assets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneAssets"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Meta"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -63567,6 +63947,85 @@
         "type": "object",
         "title": "SceneAnalysisJobResult",
         "description": "ai_jobs.result for analyze_scene and analyze_scenes."
+      },
+      "SceneAssets": {
+        "properties": {
+          "web": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tiles": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneTiles"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depth_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Url"
+          },
+          "fill_mask_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Mask Url"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/SceneVariant"
+            },
+            "type": "array",
+            "title": "Variants"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetOriginal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SceneAssets",
+        "description": "Scene assets for the owner: the public assets and the private original."
       },
       "SceneCameraSettings": {
         "properties": {
@@ -63670,6 +64129,77 @@
                 "type": "null"
               }
             ]
+          },
+          "position_m": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenePosition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heading_deg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 360.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Deg"
+          },
+          "floor_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Index"
+          },
+          "room_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Key"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Meta"
           }
         },
         "additionalProperties": false,
@@ -63924,6 +64454,49 @@
         "title": "SceneMetadata",
         "description": "Metadata for a scene. The image pipeline and the AI services write the server-owned keys."
       },
+      "ScenePosition": {
+        "properties": {
+          "x": {
+            "type": "number",
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y"
+          },
+          "z": {
+            "type": "number",
+            "title": "Z"
+          },
+          "estimated": {
+            "type": "boolean",
+            "title": "Estimated",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "z"
+        ],
+        "title": "ScenePosition",
+        "description": "Scene position in metres. +y is up. The origin is the first scene.\n\nestimated is true for AI or sensor estimates. A person confirms a position by\nwriting it with estimated=false."
+      },
+      "SceneProvenance": {
+        "type": "string",
+        "enum": [
+          "camera_360",
+          "phone_stitch",
+          "rendered_from_plan",
+          "video_keyframe",
+          "ai_edited",
+          "ai_generated"
+        ],
+        "title": "SceneProvenance",
+        "description": "Where the pixels of a scene come from (scenes.provenance)."
+      },
       "SceneReorder": {
         "properties": {
           "scene_ids": {
@@ -63988,6 +64561,41 @@
         "title": "SceneStitchRequest",
         "description": "Request payload for cloud panorama stitching of captured frames.\n\nBackward compatible: `frame_urls` alone (legacy) still works — the\nworker falls back to the OpenCV path. When `frames` (with orientation\nmetadata) is present, the metadata-driven equirect blend is used."
       },
+      "SceneTiles": {
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Base Url"
+          },
+          "tile_size": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Tile Size",
+            "default": 512
+          },
+          "format": {
+            "type": "string",
+            "const": "jpg",
+            "title": "Format",
+            "default": "jpg"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/TileLevel"
+            },
+            "type": "array",
+            "title": "Levels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_url"
+        ],
+        "title": "SceneTiles",
+        "description": "Multi-level equirect tiles. Tile URL: {base_url}/{level}/{col}_{row}.jpg (level 0 is smallest)."
+      },
       "SceneUpdate": {
         "properties": {
           "title": {
@@ -64049,12 +64657,115 @@
               }
             ],
             "title": "Scene Metadata"
+          },
+          "position_m": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenePosition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heading_deg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 360.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Deg"
+          },
+          "floor_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Index"
+          },
+          "room_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Key"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Meta"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "SceneUpdate",
-        "description": "Schema for updating a scene. scene_metadata is deep-merged, and null clears it."
+        "description": "Schema for updating a scene. scene_metadata is deep-merged, and null clears it.\n\nThe tours v2 fields replace the stored value; null clears it."
+      },
+      "SceneVariant": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Label"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Url"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/SceneProvenance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "url",
+          "provenance"
+        ],
+        "title": "SceneVariant",
+        "description": "An alternative look of a scene (for example a style or day and night). Carries its provenance."
       },
       "ScraperRunResponse": {
         "properties": {
@@ -65600,6 +66311,34 @@
         ],
         "title": "TextChunkFrame"
       },
+      "TileLevel": {
+        "properties": {
+          "width": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "cols": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Cols"
+          },
+          "rows": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "width",
+          "cols",
+          "rows"
+        ],
+        "title": "TileLevel",
+        "description": "One level of equirect tiles. cols = width / tile_size, rows = cols / 2."
+      },
       "ToiletInfo": {
         "properties": {
           "count": {
@@ -65846,9 +66585,34 @@
             ],
             "title": "Scene Count"
           },
+          "source_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TourSourceMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "user_id": {
             "type": "integer",
             "title": "User Id"
+          },
+          "moderation_status": {
+            "$ref": "#/components/schemas/TourModerationStatus",
+            "default": "none"
+          },
+          "moderation_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moderation Note"
           }
         },
         "type": "object",
@@ -65867,7 +66631,7 @@
           "user_id"
         ],
         "title": "Tour",
-        "description": "Tour response schema for the owner. Adds the internal user_id."
+        "description": "Tour response schema for the owner. Adds the internal user_id and the moderation state."
       },
       "TourAnalytics": {
         "properties": {
@@ -66160,6 +66924,16 @@
             ],
             "title": "Property Id",
             "description": "Listing this tour shows. The caller must own it."
+          },
+          "source_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TourSourceMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -66421,6 +67195,17 @@
         "title": "TourLikeCount",
         "description": "Like count after a like or unlike."
       },
+      "TourModerationStatus": {
+        "type": "string",
+        "enum": [
+          "none",
+          "flagged",
+          "approved",
+          "rejected"
+        ],
+        "title": "TourModerationStatus",
+        "description": "Moderation state of a tour. flagged and rejected tours are hidden on public paths."
+      },
       "TourSettings": {
         "properties": {
           "auto_rotate": {
@@ -66547,6 +67332,19 @@
         "title": "TourSettings",
         "description": "Tour configuration (tours.settings). Floor plans live in the floor_plans table only."
       },
+      "TourSourceMode": {
+        "type": "string",
+        "enum": [
+          "capture",
+          "upload",
+          "video",
+          "floor_plan",
+          "mixed",
+          "map"
+        ],
+        "title": "TourSourceMode",
+        "description": "How the tour was made (tours.source_mode)."
+      },
       "TourStatus": {
         "type": "string",
         "enum": [
@@ -66638,6 +67436,16 @@
             ],
             "title": "Property Id",
             "description": "Listing this tour shows. null unlinks it."
+          },
+          "source_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TourSourceMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -66802,9 +67610,34 @@
             ],
             "title": "Scene Count"
           },
+          "source_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TourSourceMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "user_id": {
             "type": "integer",
             "title": "User Id"
+          },
+          "moderation_status": {
+            "$ref": "#/components/schemas/TourModerationStatus",
+            "default": "none"
+          },
+          "moderation_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moderation Note"
           },
           "scenes": {
             "items": {

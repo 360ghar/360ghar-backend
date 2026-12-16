@@ -34,6 +34,7 @@ from app.schemas.tour import (
     TourSettings,
     TourUpdate,
 )
+from app.schemas.tour import Scene as SceneSchema
 from app.services.tour.helpers import (
     _ensure_tour_ownership,
     drop_keys,
@@ -89,6 +90,9 @@ def _tour_row(tour: Tour, scene_count: int) -> dict[str, Any]:
         "updated_at": tour.updated_at,
         "deleted_at": tour.deleted_at,
         "scene_count": scene_count,
+        "source_mode": tour.source_mode,
+        "moderation_status": tour.moderation_status,
+        "moderation_note": tour.moderation_note,
     }
 
 
@@ -184,6 +188,15 @@ def active_hotspots_only(scene: PublicScene) -> PublicScene:
     return scene.model_copy(update={"hotspots": [h for h in scene.hotspots if h.is_active]})
 
 
+def scene_for_non_owner(scene: SceneSchema) -> SceneSchema:
+    """An owner-shape scene without the owner-only v2 data: capture_meta and assets.original.
+
+    For routes that return the Scene shape to a signed-in user who does not own the tour.
+    """
+    assets = scene.assets.model_copy(update={"original": None}) if scene.assets else None
+    return scene.model_copy(update={"capture_meta": None, "assets": assets})
+
+
 def public_tour_view(tour: Tour) -> PublicTourWithScenes:
     """The viewer shape of a tour: no user_id, and scenes with active hotspots only."""
     view = PublicTourWithScenes.model_validate(tour)
@@ -230,6 +243,7 @@ async def create_tour(
         **_visibility_columns(visibility),
         settings=_stored_settings(data.settings),
         property_id=data.property_id,
+        source_mode=data.source_mode,
     )
 
     db.add(tour)
@@ -342,7 +356,12 @@ async def unpublish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
 
 
 async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
-    """Duplicate a tour with its scenes, hotspots and floor plans."""
+    """Duplicate a tour with its scenes, hotspots and floor plans.
+
+    The copy keeps the tours v2 scene and hotspot fields (provenance, assets, position,
+    auto_source). It does not copy storage_prefix (the copy gets its own prefix on first
+    upload) or the moderation state (the copy starts at none).
+    """
     original = await get_tour(db, tour_id, user_id, include_scenes=True)
     _ensure_tour_ownership(original, user_id, "duplicate")
 
@@ -355,6 +374,7 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
         **_visibility_columns(original.visibility),
         settings=original.settings,
         thumbnail_url=original.thumbnail_url,
+        source_mode=original.source_mode,
     )
     db.add(new_tour)
 
@@ -372,9 +392,17 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
                 description=scene.description,
                 image_url=scene.image_url,
                 thumbnail_url=scene.thumbnail_url,
+                vr_url=scene.vr_url,
                 order_index=scene.order_index,
                 scene_metadata=scene.scene_metadata,
                 is_processed=scene.is_processed,
+                position_m=scene.position_m,
+                heading_deg=scene.heading_deg,
+                floor_index=scene.floor_index,
+                room_key=scene.room_key,
+                assets=scene.assets,
+                provenance=scene.provenance,
+                capture_meta=scene.capture_meta,
             )
         )
 
@@ -399,6 +427,7 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
                     custom_data=hotspot.custom_data,
                     order_index=hotspot.order_index,
                     is_active=hotspot.is_active,
+                    auto_source=hotspot.auto_source,
                 )
             )
 
@@ -420,6 +449,7 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
 
 
 __all__: list[str] = [
+    "scene_for_non_owner",
     "create_tour",
     "delete_tour",
     "duplicate_tour",

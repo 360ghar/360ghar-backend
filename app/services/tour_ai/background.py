@@ -16,7 +16,7 @@ from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.core.exceptions import BadRequestException, ForbiddenException
 from app.core.logging import get_logger
-from app.models.enums import AIJobType, HotspotType, TourStatus, TourVisibility
+from app.models.enums import AIJobType, HotspotAutoSource, HotspotType, TourStatus, TourVisibility
 from app.models.tours import AIJob, Hotspot, Scene, Tour
 from app.schemas.tour import (
     SceneMetadata,
@@ -133,7 +133,9 @@ async def apply_hotspot_suggestions(
                 description=suggestion.get("reasoning"),
             )
 
-            hotspot = await create_hotspot(db, scene_id, user_id, hotspot_data)
+            hotspot = await create_hotspot(
+                db, scene_id, user_id, hotspot_data, auto_source=HotspotAutoSource.llm
+            )
             created_hotspots.append(hotspot)
 
         except Exception as e:
@@ -525,6 +527,7 @@ async def _apply_spatial_navigation(
                 custom_data={"auto_generated": True, "spatial": True},
                 order_index=next_order,
                 is_active=True,
+                auto_source=HotspotAutoSource.llm,
             )
             next_order += 1
             db.add(hotspot)
@@ -733,6 +736,7 @@ async def _apply_spatial_tour_plan(
                     },
                     order_index=next_order,
                     is_active=True,
+                    auto_source=HotspotAutoSource.llm,
                 )
             )
             next_order += 1

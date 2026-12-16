@@ -334,7 +334,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 **Interfaces:**
 - Produces: the tables, columns and enums in "Pinned data shapes"; the models `TourWorld`, `PlanModel`, `TourEntitlement` and `AICreditLedger`; and the schemas in `app/schemas/tour_assets.py`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_new_enum_values` checks the exact value lists.
   - `test_scene_v2_round_trip` creates a scene through `POST /api/v1/tours/{id}/scenes` with `position_m`, `heading_deg`, `floor_index`, `room_key`, `provenance` and `capture_meta`. `GET` returns them.
   - `test_public_scene_hides_original_and_capture_meta`.
@@ -350,14 +350,14 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
     - `test_ensure_navigation_hotspots_sets_geometry`;
     - `test_owner_position_update_sets_manual` (both `PATCH /hotspots/{id}` with `position` and `PUT /hotspots/{id}/position`);
     - `test_title_only_update_keeps_auto_source`.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement the migrations, models and schemas.**
-- [ ] **Step 4: Run the gates.**
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement the migrations, models and schemas.**
+- [x] **Step 4: Run the gates.**
   - `tests tests/unit/models/test_tour_v2_models.py tests/unit/schemas/test_tour_v2_schemas.py tests/api/test_tour_v2_fields.py tests/unit/services/test_hotspot_auto_source.py tests/unit/schemas/test_tour_contract.py tests/contract/test_enum_parity.py tests/api/test_tour_round1_api.py tests/api/test_tour_round2_api.py`, then `lint`, `types`, `drift`.
   - `drift` must pass with no new allowlist line.
   - After `drift` has built `drift_db_lane`, run `CONTRACT_DRIFT_DATABASE_URL=postgresql://test_user:test_password@localhost:55432/drift_db_lane uv run python -m pytest -q tests/contract/test_enum_parity.py tests/contract/test_schema_drift.py`.
   - Regenerate `docs/openapi.json`.
-- [ ] **Step 5: Commit.** `feat(tours-v2): add schema v2 tables, columns and optional fields`.
+- [x] **Step 5: Commit.** `feat(tours-v2): add schema v2 tables, columns and optional fields`.
 
 ### Task 2: Durable job queue core, handler registry and worker process
 
@@ -1091,6 +1091,25 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - Railway Config-as-Code stops being read on 2027-01-01. The API service must move to Infrastructure-as-Code before that date. The worker never used Config as Code; add it to the same IaC file when the project migrates.
 - HEIC panorama originals are not accepted. If HEIC upload is needed, decide on a decoder (for example `pillow-heif`) and check its licence first.
 
+## Progress
+
+- [x] Task 1: schema v2 migration, models, enums and optional response fields (2026-12-17).
+- [ ] Task 2: durable job queue core, handler registry and worker process.
+- [ ] Task 3: move every background caller onto the queue; poll job rows for `/ws/jobs` and `/ws/user`.
+- [ ] Task 4: credits, entitlements, burst limits and the balance endpoint.
+- [ ] Task 5: R2 storage module, presigned uploads and tour purge (DPDP).
+- [ ] Task 6: full-resolution panorama derive (`pano_derive`) and the 2048 px fix.
+- [ ] Task 7: GPU worker package, GPU adapter, signed webhook and world providers.
+- [ ] Task 8: tour worlds, plan models, publish rule, moderation and the admin API.
+- [ ] Task 9: tours-app deep link (WS7) and Splat Lab cleanup in `.wiki/` (E4).
+- [ ] Task 10: docs, OpenAPI, repo contract and full lane gates.
+
+## Surprises & Discoveries
+
+- **S1 (Task 1, interrupted run).** An earlier Task 1 run stopped at a usage limit after it wrote every Task 1 file and ran the task tests, but before the commit. The resumed run checked each file against Task 1 and the pinned shapes, kept them, and ran all gates again. Step 2 ("expect FAIL") was not seen in the resumed run, because the tests and the code were already present.
+- **S2 (Task 1, `types` gate).** `mypy app/` exits 1 before and after Task 1. In the repo it gives 13 errors in 7 files (`core/cache/backends/redis.py`, `core/jwt_verification.py`, `infrastructure/openapi.py`, `mcp/apps_sdk.py`, `mcp/auth_provider.py`, `tour_ai/panorama.py`, `tour_ai/stitch.py`). A copy of `app/` outside the repo gives 14 other errors, all in `services/capture_stitch/`. The like-for-like run (a copy of HEAD and a copy of the working tree, same command) gives the same 14 errors for both. Task 1 adds no mypy error. Later tasks compare against these lists, not against 0.
+- **S3 (Task 1, `drift`).** `verify_schema_drift.py` reports "allowlisted differences: 1" before Task 1 too. Task 1 adds no allowlist line.
+
 ## Decision Log
 
 Revision of 2026-12-16 after the plan review. Each entry gives the review finding, the decision and the reason. No finding was rejected.
@@ -1115,3 +1134,8 @@ Revision of 2026-12-16 after the plan review. Each entry gives the review findin
   - The gate script path moves from the retired scratchpad to the `tours-v2/bin/` path (brief, "Path change"). Scratch files go under `tours-v2/lanes/backend/`.
   - The full-suite step compares its counts with the baseline log.
   - Quota rules: a job without a reserve row gets no refund. Task 4 adds `test_no_refund_without_reserve`.
+- **D18 (Task 1, non-owner scene list).** `GET /api/v1/tours/{id}/scenes` returns the owner `Scene` shape. A signed-in caller who does not own the published tour now gets `capture_meta = null` and `assets.original = null` (`scene_for_non_owner` in `services/tour/tours.py`). Reason: owner-only data must not leak through the authenticated list route. `GET /tours/{id}` already gives the public shape to a non-owner. The owner check sits in the endpoint, the same as in the `get_tour` endpoint. The public routes use `PublicScene`, which has no `capture_meta` and uses `PublicSceneAssets` (no `original`).
+- **D19 (Task 1, defaults before flush).** `Tour.moderation_status` and the `AIJobBase` fields `queue`, `attempts`, `max_attempts` and `cost_credits` read `None` as the column default (`_default_when_none` in `schemas/tour.py`). An ORM object gets its Python defaults only at flush, and a response can be built from an object that was not flushed. The response therefore never shows `null` for a NOT NULL column.
+- **D20 (Task 1, plan JSON key).** `PlanModelData` keeps the wire key `schema`. The Python field is `schema_id` with alias `schema`, because a field named `schema` shadows `BaseModel.schema`. Input accepts only `schema`, and output writes only `schema` (`serialize_by_alias=True`).
+- **D21 (Task 1, write rules).** `SceneCreate` and `SceneUpdate` do not accept `assets`: the server writes it (Task 6), so a body with `assets` gives 422. `heading_deg` is `0 ≤ x < 360`. `room_key` is 1 to 64 characters. `capture_meta` gives 422 for NaN or Infinity and for more than 16 KB of compact UTF-8 JSON. The server never fills `capture_meta.capture_mode`: the capture mode stays a client parameter. A `SceneUpdate` field sent as `null` clears the stored value.
+- **D22 (Task 1, `auto_source` on PATCH).** `update_hotspot` sets `manual` when `position` or `target_scene_id` is in the sent fields, also when the value did not change. Clients must send only the fields that changed. Otherwise a title edit that also sends the old position confirms an estimated hotspot.

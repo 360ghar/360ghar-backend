@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 import bleach  # type: ignore[import-untyped,unused-ignore]  # bleach ships no type stubs
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     ValidationError,
@@ -41,13 +42,19 @@ from pydantic import (
 
 from app.core.logging import get_logger
 from app.models.enums import (
+    AIJobQueue,
     AIJobStatus,
     AIJobType,
+    HotspotAutoSource,
     HotspotType,
+    SceneProvenance,
+    TourModerationStatus,
+    TourSourceMode,
     TourStatus,
     TourVisibility,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
+from app.schemas.tour_assets import CaptureMeta, PublicSceneAssets, SceneAssets, ScenePosition
 
 logger = get_logger(__name__)
 
@@ -551,6 +558,13 @@ class Hotspot(BaseModel):
     custom_data: dict[str, Any] = Field(default_factory=dict)
     order_index: int
     is_active: bool
+    auto_source: HotspotAutoSource | None = Field(
+        default=None,
+        description=(
+            "Who placed the hotspot. Show geometry and llm as estimated until the owner "
+            "moves or re-targets it (then manual). null on rows from before tours v2."
+        ),
+    )
     created_at: UtcDateTime
     updated_at: UtcDateTime
 
@@ -692,16 +706,31 @@ class SceneCreate(WriteModel):
     image_url: str = Field(..., max_length=500)
     thumbnail_url: str | None = Field(default=None, max_length=500)
     scene_metadata: SceneMetadata | None = None
+    position_m: ScenePosition | None = None
+    heading_deg: float | None = Field(default=None, ge=0, lt=360)
+    floor_index: int | None = Field(default=None, ge=0, le=200)
+    room_key: str | None = Field(default=None, min_length=1, max_length=64)
+    provenance: SceneProvenance | None = None
+    capture_meta: CaptureMeta | None = None
 
 
 class SceneUpdate(PatchModel):
-    """Schema for updating a scene. scene_metadata is deep-merged, and null clears it."""
+    """Schema for updating a scene. scene_metadata is deep-merged, and null clears it.
+
+    The tours v2 fields replace the stored value; null clears it.
+    """
 
     title: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
     image_url: Annotated[str | None, NotNullable] = Field(default=None, max_length=500)
     thumbnail_url: str | None = Field(default=None, max_length=500)
     scene_metadata: dict[str, Any] | None = None
+    position_m: ScenePosition | None = None
+    heading_deg: float | None = Field(default=None, ge=0, lt=360)
+    floor_index: int | None = Field(default=None, ge=0, le=200)
+    room_key: str | None = Field(default=None, min_length=1, max_length=64)
+    provenance: SceneProvenance | None = None
+    capture_meta: CaptureMeta | None = None
 
 
 class SceneReorder(WriteModel):
@@ -724,6 +753,13 @@ class Scene(BaseModel):
     scene_metadata: Annotated[SceneMetadata | None, read_json(SceneMetadata)] = None
     is_processed: bool
     processing_error: str | None = None
+    position_m: Annotated[ScenePosition | None, read_json(ScenePosition)] = None
+    heading_deg: float | None = None
+    floor_index: int | None = None
+    room_key: str | None = None
+    assets: Annotated[SceneAssets | None, read_json(SceneAssets)] = None
+    provenance: SceneProvenance | None = None
+    capture_meta: dict[str, Any] | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime
     hotspots: list[Hotspot] = Field(default_factory=list)
@@ -756,6 +792,13 @@ class PublicScene(BaseModel):
     order_index: int
     scene_metadata: Annotated[PublicSceneMetadata | None, read_json(PublicSceneMetadata)] = None
     is_processed: bool
+    position_m: Annotated[ScenePosition | None, read_json(ScenePosition)] = None
+    heading_deg: float | None = None
+    floor_index: int | None = None
+    room_key: str | None = None
+    # No original (private bucket key) and no capture_meta for viewers.
+    assets: Annotated[PublicSceneAssets | None, read_json(PublicSceneAssets)] = None
+    provenance: SceneProvenance | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime
     hotspots: list[Hotspot] = Field(default_factory=list)
@@ -779,6 +822,7 @@ class TourCreate(WriteModel):
     property_id: int | None = Field(
         default=None, gt=0, description="Listing this tour shows. The caller must own it."
     )
+    source_mode: TourSourceMode | None = None
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"title": "TourCreate"})
 
@@ -795,6 +839,7 @@ class TourUpdate(PatchModel):
     property_id: int | None = Field(
         default=None, gt=0, description="Listing this tour shows. null unlinks it."
     )
+    source_mode: TourSourceMode | None = None
 
 
 class TourCore(BaseModel):
@@ -820,14 +865,24 @@ class TourCore(BaseModel):
     updated_at: UtcDateTime
     deleted_at: UtcDateTime | None = None
     scene_count: int | None = None
+    source_mode: TourSourceMode | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
+def _default_when_none(default: Any) -> BeforeValidator:
+    """Read None as the column default. An ORM object gets its default only at flush."""
+    return BeforeValidator(lambda value: default if value is None else value)
+
+
 class Tour(TourCore):
-    """Tour response schema for the owner. Adds the internal user_id."""
+    """Tour response schema for the owner. Adds the internal user_id and the moderation state."""
 
     user_id: int
+    moderation_status: Annotated[
+        TourModerationStatus, _default_when_none(TourModerationStatus.none)
+    ] = TourModerationStatus.none
+    moderation_note: str | None = None
 
 
 def _main_scene_id(scenes: Sequence[Scene | PublicScene]) -> str | None:
@@ -1023,6 +1078,11 @@ class AIJobBase(BaseModel):
     completed_at: UtcDateTime | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime | None = None
+    queue: Annotated[AIJobQueue, _default_when_none(AIJobQueue.cpu)] = AIJobQueue.cpu
+    attempts: Annotated[int, _default_when_none(0)] = 0
+    max_attempts: Annotated[int, _default_when_none(3)] = 3
+    cost_credits: Annotated[int, _default_when_none(0)] = 0
+    run_after: UtcDateTime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
