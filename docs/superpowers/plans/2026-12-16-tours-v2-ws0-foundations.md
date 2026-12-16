@@ -20,7 +20,8 @@
 - **Queue.** `ai_jobs` becomes the queue. The API enqueues a row, which reserves credits in the same transaction. The worker (`python -m app.worker`, a second Railway service from the same image) claims rows with `SELECT … FOR UPDATE SKIP LOCKED`, holds a lease, sends heartbeats and retries with backoff. Handlers come from a registry keyed by job type.
 - **GPU jobs.** The worker sends `queue=gpu` rows to a GPU backend through `app/services/compute/gpu.py`. The GPU worker in `workers/gpu/` calls back with an HMAC-signed webhook.
 - **Storage.** R2 holds originals and viewer files under a random per-tour prefix. Cloudinary keeps the 4096 px web variant and the thumbnail.
-- **Job progress.** `/ws/jobs/{id}` reads the job row every 1 s. This works with more than one process.
+- **Job progress.** `/ws/jobs/{id}` reads the job row every 1 s. `/ws/user` reads the caller's newly finished jobs every 5 s. Both work with more than one process.
+- **Worker config.** Railway does not read Config as Code for a new service, so the worker sets its DB pools and scheduler flags in code (`apply_worker_env`). The Railway service itself is set up by hand (NOT-RUN).
 
 **Tech Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x async, Pydantic v2, PostgreSQL 15 (PostGIS, pgvector), boto3 (S3 API for R2), Pillow, httpx. GPU worker: Python 3.13, Pydantic v2, httpx, and Modal (live NOT-RUN).
 
@@ -165,9 +166,32 @@
   - `|coordinate| ≤ 1000`;
   - every `opening.wall_id` names a wall.
 
+### Hotspot `auto_source` rules
+
+`auto_source` tells clients who placed a hotspot. Clients show `geometry` and `llm` hotspots as "estimated" until a person confirms them (brief rule: a person confirms AI geometry). The server sets it; no request body accepts it.
+
+| Write path | `auto_source` |
+|---|---|
+| `POST /api/v1/scenes/{scene_id}/hotspots` (REST create by the owner) | `manual` |
+| `apply_hotspot_suggestions` (owner applies AI suggestions) | `llm` |
+| `_apply_spatial_navigation` and `_apply_spatial_tour_plan` in `tour_ai/background.py` (AI tour plan and spatial connect) | `llm` |
+| `helpers._ensure_navigation_hotspots` (sequential fallback links at yaw 0) | `geometry` |
+| `duplicate_tour` | copied from the source hotspot |
+| `update_hotspot` with `position` or `target_scene_id` in the sent fields, or `update_hotspot_position` (owner moves or re-targets, which is the confirm action) | `manual` |
+| `update_hotspot` that changes only other fields (title, icon, content) | unchanged |
+| Rows written before this migration | `NULL` (unknown; clients treat it like `manual`) |
+
+### Scene readiness
+
+A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pano_derive` ends. "Ready" means `image_url != ""`. From Task 6 on:
+
+- public views (`public_tour_view`, the non-owner page and `total` of `get_scenes_page`, the property tour cover subquery) skip scenes that are not ready;
+- tour-wide AI runners skip them;
+- single-scene AI jobs (`analyze_scene`, `generate_description`, `suggest_hotspots`) on a scene that is not ready raise 409 `SCENE_NOT_READY` before the enqueue, so no credits are reserved. `panorama_stitch` writes the scene image, so it does not check readiness.
+
 ### R2 key layout (`app/services/r2/keys.py`)
 
-- The prefix is `secrets.token_hex(12)`: 24 lowercase hex characters. The service stores it on `tours.storage_prefix` on first use and never changes it.
+- The prefix is `secrets.token_hex(12)`: 24 lowercase hex characters. `ensure_tour_storage_prefix` stores it on `tours.storage_prefix` on first use (the first upload ticket or the first GPU job of the tour) and never changes it. `create_tour` does not set it. A tour without a prefix has no R2 objects. `duplicate_tour` does not copy it.
 - Private bucket:
   - `t/{prefix}/originals/{upload_id}.{ext}`;
   - `t/{prefix}/video/{upload_id}.{ext}`;
@@ -263,9 +287,12 @@
 2. **A worker dies mid-job.** After the lease expires, recovery puts the job back to `pending` with backoff. On the last attempt, the job becomes `failed` and its credits are refunded once. → Task 2 `test_expired_lease_is_retried_then_failed`, Task 4 `test_final_failure_refunds_once`.
 3. **Two parallel enqueues with credits for only one.** Exactly one succeeds. The other gets 402 `QUOTA_EXCEEDED`, and no orphan job row is left. → Task 4 `test_parallel_reserves_respect_balance`.
 4. **A replayed or stale GPU webhook.** It is refused with 401. A duplicate `completed` event changes nothing. An event for a cancelled job does not revive it. → Task 7.
-5. **Tour delete.** The purge removes R2 objects under the tour prefix in both buckets, and the Cloudinary folder `360ghar/tours/{tour_id}`. It skips when a live tour (for example a duplicate) still points at those URLs. → Task 5.
-6. **The WebSocket sees a change written by another process.** The test commits from another session; the socket gets the frame within about 1 s. → Task 3.
+5. **Tour delete.** The purge removes R2 objects under the tour prefix in both buckets, and the Cloudinary folder `360ghar/tours/{tour_id}`. It skips a store when a live tour (for example a duplicate) still points at it through a scene URL, `tours.thumbnail_url`, `floor_plans.image_url` or `tour_worlds.url`. The Cloudinary purge runs when R2 is not configured. → Task 5.
+6. **The WebSocket sees a change written by another session.** `test_ws_sees_commits_from_another_session` commits progress changes through `committed_session_factory` (real commits), and the poll loop reads them through its own session. The frame arrives within about 1 s. → Task 3.
 7. **The worker process never starts the API schedulers or the FastAPI lifespan.** → Task 2 `test_worker_env_turns_schedulers_off`.
+8. **The worker DB pools are big enough, and they are set in code.** Railway does not read Config as Code for a new service, so `apply_worker_env` sets the pools. The background pool is at least `WORKER_CONCURRENCY`. Queue bookkeeping uses the main pool. → Task 2 `test_worker_pool_budget`.
+9. **A flagged or rejected tour is hidden on every public path:** the public tour, the public scenes page, the authenticated non-owner `GET /tours/{id}`, share pages and the property tour link. → Task 8.
+10. **Legacy rows that have no payload** never run with empty arguments. → Task 2 `test_legacy_rows_without_payload_fail_without_retry`.
 
 ---
 
@@ -289,9 +316,19 @@
   - `Hotspot`: `auto_source`;
   - `AIJobBase`: `queue`, `attempts`, `max_attempts`, `cost_credits`, `run_after`.
   - Every new field is optional with a default.
-- Modify: `app/services/tour/scenes.py`, `app/services/tour/tours.py` so that they persist the new writable fields. In `app/services/tour/hotspots.py`, a REST-created hotspot gets `auto_source=manual`.
+- Modify: `app/services/tour/scenes.py`, `app/services/tour/tours.py` so that they persist the new writable fields.
+- Modify `app/services/tour/tours.py` `duplicate_tour`:
+  - each new `Scene` also copies `vr_url`, `assets`, `provenance`, `position_m`, `heading_deg`, `floor_index`, `room_key` and `capture_meta`;
+  - each new `Hotspot` also copies `auto_source`;
+  - the new `Tour` copies `source_mode`;
+  - it does not copy `storage_prefix` or the moderation fields (`moderation_status` stays `none`; `moderation_note`, `moderated_by` and `moderated_at` stay NULL).
+- Modify, for the "Hotspot `auto_source` rules" table:
+  - `app/services/tour/hotspots.py`: `create_hotspot(db, scene_id, user_id, data, *, auto_source: HotspotAutoSource = HotspotAutoSource.manual)`; `update_hotspot` sets `manual` when `position` or `target_scene_id` is in the sent fields; `update_hotspot_position` sets `manual`;
+  - `app/services/tour_ai/background.py`: `apply_hotspot_suggestions` passes `auto_source=llm`; the `Hotspot(...)` rows in `_apply_spatial_navigation` and `_apply_spatial_tour_plan` get `auto_source=llm`;
+  - `app/services/tour_ai/helpers.py`: `_ensure_navigation_hotspots` sets `auto_source=geometry`.
+- Modify: `tests/unit/schemas/test_tour_contract.py`: `test_ai_job_type_enum_lists_the_written_types` lists all 21 `AIJobType` values (the 11 current values and the 10 new ones).
 - Modify: `app/infrastructure/lifespan.py` only if `_verify_schema_columns` needs it. It must not, because the columns exist after migration.
-- Test: `tests/unit/models/test_tour_v2_models.py`, `tests/unit/schemas/test_tour_v2_schemas.py`, `tests/api/test_tour_v2_fields.py`
+- Test: `tests/unit/models/test_tour_v2_models.py`, `tests/unit/schemas/test_tour_v2_schemas.py`, `tests/api/test_tour_v2_fields.py`, `tests/unit/services/test_hotspot_auto_source.py`
 
 **Interfaces:**
 - Produces: the tables, columns and enums in "Pinned data shapes"; the models `TourWorld`, `PlanModel`, `TourEntitlement` and `AICreditLedger`; and the schemas in `app/schemas/tour_assets.py`.
@@ -305,10 +342,17 @@
   - `test_plan_model_data_rejects_unknown_wall_ref`.
   - `test_hotspot_rest_create_sets_manual`.
   - `test_ai_job_defaults`: a new `AIJob` has `queue=cpu`, `attempts=0`, `max_attempts=3`, `cost_credits=0`.
+  - `test_duplicate_tour_copies_v2_fields`: the source scene has `vr_url`, `assets`, `provenance`, `position_m`, `heading_deg`, `floor_index`, `room_key` and `capture_meta`, and its hotspot has `auto_source=llm`. The copy has the same values. The source tour has `storage_prefix` and `moderation_status=approved`. The copy has `storage_prefix=NULL` and `moderation_status=none`.
+  - In `tests/unit/services/test_hotspot_auto_source.py`:
+    - `test_apply_suggestions_sets_llm`;
+    - `test_spatial_navigation_sets_llm` (provider mocked);
+    - `test_ensure_navigation_hotspots_sets_geometry`;
+    - `test_owner_position_update_sets_manual` (both `PATCH /hotspots/{id}` with `position` and `PUT /hotspots/{id}/position`);
+    - `test_title_only_update_keeps_auto_source`.
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement the migrations, models and schemas.**
 - [ ] **Step 4: Run the gates.**
-  - `tests tests/unit/models/test_tour_v2_models.py tests/unit/schemas/test_tour_v2_schemas.py tests/api/test_tour_v2_fields.py tests/unit/schemas/test_tour_contract.py tests/contract/test_enum_parity.py`, then `lint`, `types`, `drift`.
+  - `tests tests/unit/models/test_tour_v2_models.py tests/unit/schemas/test_tour_v2_schemas.py tests/api/test_tour_v2_fields.py tests/unit/services/test_hotspot_auto_source.py tests/unit/schemas/test_tour_contract.py tests/contract/test_enum_parity.py tests/api/test_tour_round1_api.py tests/api/test_tour_round2_api.py`, then `lint`, `types`, `drift`.
   - `drift` must pass with no new allowlist line.
   - After `drift` has built `drift_db_lane`, run `CONTRACT_DRIFT_DATABASE_URL=postgresql://test_user:test_password@localhost:55432/drift_db_lane uv run python -m pytest -q tests/contract/test_enum_parity.py tests/contract/test_schema_drift.py`.
   - Regenerate `docs/openapi.json`.
@@ -320,17 +364,17 @@
 - Modify:
   - `app/services/tour_ai/jobs.py`: queue functions;
   - `app/core/config.py`: worker settings and `DB_RESERVED_CLIENT_SLOTS: int = 0`;
-  - `app/core/database.py`: add `DB_RESERVED_CLIENT_SLOTS` to the total in `_validate_database_pooler_config`.
+  - `app/core/database.py`: add `DB_RESERVED_CLIENT_SLOTS` to the total in `_validate_database_pooler_config`;
+  - `railway.toml` (API service only): add `DB_RESERVED_CLIENT_SLOTS = "5"` (the worker total from `apply_worker_env` at 1 worker replica) and a comment that the worker service is set up as in `docs/tours-v2.md`.
 - Create:
   - `app/services/tour_ai/job_registry.py`;
-  - `app/worker/__init__.py` (empty, no settings import), `app/worker/env.py`, `app/worker/runner.py`, `app/worker/__main__.py`;
-  - `railway.worker.toml`.
+  - `app/worker/__init__.py` (empty, no settings import), `app/worker/env.py`, `app/worker/runner.py`, `app/worker/__main__.py`.
+- Do not create `railway.worker.toml` or `.railway/railway.ts` (see Decision Log D2).
 - Modify: `Procfile` (add `worker: python -m app.worker`), `.dockerignore` (add `workers/`), `docs/repo-contract.json` (`tour_ai/job_registry.py`; add `app/worker` to `top_level_paths`).
 - Test:
-  - `tests/integration/tour_queue/conftest.py`: `committed_session_factory`, `committed_user`;
+  - `tests/integration/tour_queue/__init__.py` (empty), `tests/integration/tour_queue/conftest.py`: `committed_session_factory`, `committed_user`;
   - `tests/integration/tour_queue/test_queue_claim.py`;
-  - `tests/unit/worker/test_worker_runner.py`, `tests/unit/worker/test_worker_env.py`;
-  - `tests/unit/app/test_railway_worker_config.py`;
+  - `tests/unit/worker/__init__.py` (empty), `tests/unit/worker/test_worker_runner.py`, `tests/unit/worker/test_worker_env.py`, `tests/unit/worker/test_worker_pool_budget.py`;
   - `tests/unit/core/test_database_pooler_config.py`, extended.
 
 **Interfaces:**
@@ -345,6 +389,7 @@
   | `WORKER_HEARTBEAT_S` | 30 |
   | `WORKER_RECOVERY_INTERVAL_S` | 60 |
   | `WORKER_SHUTDOWN_GRACE_S` | 25 |
+  | `WORKER_SCHEMA_WAIT_MAX_S` | 60 |
   | `JOB_RETRY_BASE_S` | 30 |
   | `JOB_RETRY_MAX_S` | 900 |
   | `JOB_STALE_PROCESSING_S` | 900 |
@@ -353,7 +398,8 @@
   - `AwaitingExternal(external_id: str, deadline: datetime)`.
   - `HandlerResult = dict[str, Any] | AwaitingExternal | None`. `None` means the handler wrote a final status itself.
   - `JobHandler = Callable[[JobContext], Awaitable[HandlerResult]]`.
-  - `JobSpec(job_type, queue: AIJobQueue, handler, max_attempts: int = 3, timeout_s: int = 900)`.
+  - `CancelHook = Callable[[AIJob], Awaitable[None]]`.
+  - `JobSpec(job_type, queue: AIJobQueue, handler, max_attempts: int = 3, timeout_s: int = 900, on_cancel: CancelHook | None = None)`. `on_cancel` lets a job type stop external work on cancel (Task 7 uses it for GPU jobs). `job_registry.py` imports no module that imports `jobs.py`, so there is no import cycle.
   - `class NonRetryableJobError(Exception)`.
   - `register_job(spec)`: raises on a duplicate.
   - `get_job_spec(job_type: str | AIJobType) -> JobSpec | None`.
@@ -362,74 +408,103 @@
   - `registry_override() -> contextmanager`: for tests.
 - **`jobs.py`.** No function commits unless stated.
   - `retry_delay_s(attempts: int) -> float = min(JOB_RETRY_BASE_S · 2^(attempts−1), JOB_RETRY_MAX_S)`.
-  - `async enqueue_job(db, *, user_id, job_type: AIJobType, tour_id=None, scene_id=None, payload=None, input_ref=None, charge: bool = True, run_after=None) -> AIJob`. Queue and `max_attempts` come from `get_job_spec`. Default: `cpu`, 3. The function commits and refreshes. Task 4 adds the credit reserve here, before the commit.
+  - `async enqueue_job(db, *, user_id, job_type: AIJobType, tour_id=None, scene_id=None, payload=None, input_ref=None, charge: bool = True, run_after=None) -> AIJob`.
+    - It stores `payload or {}`. A new row never has a NULL payload, so `payload IS NULL` marks a legacy row (written by `create_ai_job` before Task 3).
+    - Queue and `max_attempts` come from `get_job_spec`. Default: `cpu`, 3.
+    - The function commits and refreshes. Task 4 adds the credit reserve here, before the commit.
   - `async claim_next_job(db, *, queues: Sequence[AIJobQueue], worker_id: str, lease_s: int) -> AIJob | None`:
-    - selects `status='pending' AND queue = ANY(:queues) AND run_after <= now()`, `ORDER BY run_after, created_at`, `LIMIT 1 FOR UPDATE SKIP LOCKED`;
+    - selects `status='pending' AND payload IS NOT NULL AND queue = ANY(:queues) AND run_after <= now()`, `ORDER BY run_after, created_at`, `LIMIT 1 FOR UPDATE SKIP LOCKED`;
     - sets `status=processing`, `attempts += 1`, `locked_by`, `lease_until = now()+lease`, `heartbeat_at`, and `started_at` when it is null;
     - commits.
   - `async heartbeat_job(db, job_id, worker_id, *, lease_s, progress: int|None = None) -> bool`. Returns False when the row is not `processing` with `locked_by == worker_id`. Commits.
-  - `async complete_job(db, job_id, worker_id, result: dict|None) -> AIJob`. Validates with `validate_ai_result` and commits.
-  - `async fail_job(db, job_id, worker_id, error_message, *, retryable: bool) -> AIJob`:
-    - when retryable and `attempts < max_attempts`: `status=pending`, `run_after = now()+retry_delay_s(attempts)`, clear the lease;
+  - **Owner guard** for `complete_job` and `fail_job`. The row must be `processing`, and:
+    - when `worker_id` is set: `locked_by == worker_id`;
+    - when `worker_id` is `None` (an external job after `mark_awaiting_external`; Task 7 webhook and sweep): `external_id` is set and equals the row's `external_id`.
+    - When the guard does not match, the function writes nothing, logs a warning and returns `None`.
+  - `async complete_job(db, job_id, worker_id: str | None, result: dict|None, *, external_id: str | None = None) -> AIJob | None`. Validates with `validate_ai_result`, sets `completed`, `progress=100`, `completed_at`, clears the lease, and commits.
+  - `async fail_job(db, job_id, worker_id: str | None, error_message, *, retryable: bool, external_id: str | None = None) -> AIJob | None`:
+    - when retryable and `attempts < max_attempts`: `status=pending`, `run_after = now()+retry_delay_s(attempts)`, and clear `lease_until`, `locked_by`, `heartbeat_at` and `external_id` (so a late GPU event for the old attempt cannot complete the new one);
     - otherwise: `failed`, `completed_at`, then `_on_job_terminal`;
     - commits.
   - `async release_job(db, job_id, worker_id) -> None`. For shutdown: `pending`, `attempts −= 1`, `run_after = now()`.
   - `async mark_awaiting_external(db, job_id, worker_id, *, external_id, deadline) -> None`. Status stays `processing`. Sets `external_id`, `lease_until = deadline`, `locked_by = NULL`.
-  - `async recover_expired_leases(db, *, now=None) -> int`. It covers two kinds of row:
-    - `processing` rows with `lease_until < now` and `external_id IS NULL`;
-    - legacy `processing` rows with `lease_until IS NULL` and `updated_at < now − JOB_STALE_PROCESSING_S`.
-    - Each row goes through the `fail_job(retryable=True)` path with the message `"lease expired"`. A row whose payload is NULL and whose type has no spec fails with no retry.
+  - `async recover_expired_leases(db, *, now=None) -> int`. It locks rows with `FOR UPDATE SKIP LOCKED` and covers two kinds of row:
+    - `processing` rows with `payload IS NOT NULL`, `lease_until < now` and `external_id IS NULL`: they go through the internal fail path with `retryable=True` and the message `"lease expired"`;
+    - legacy rows: `payload IS NULL`, status `pending` or `processing`, and `updated_at < now − JOB_STALE_PROCESSING_S`. They become `failed` with the message `"legacy job without payload"`, with no retry and no attempt change, then `_on_job_terminal`. The stale window keeps recovery from failing a row that an old API process (rolling deploy) still runs in memory.
+    - Recovery uses an internal `_fail_row(db, job, message, *, retryable)` that skips the owner guard, because the owner is gone.
+  - `async cancel_ai_job(db, job_id, user_id) -> bool`: after it commits `cancelled` and calls `_on_job_terminal`, it calls `get_job_spec(job.job_type).on_cancel(job)` when the spec has a hook and `job.external_id` is set. The call runs after the commit, so it holds no row lock. It is best effort: it logs an exception and does not raise.
   - `async _on_job_terminal(db, job) -> None`. A no-op hook. Task 4 adds the refund. `update_job_status` (final `failed`/`cancelled`), `fail_job`, `cancel_ai_job` and recovery all call it.
 - **`app/worker/env.py`.**
-  - `WORKER_FORCED_ENV = {"SERVERLESS_ENABLED": "true", "AUTO_BLOG_ENABLED": "false", "ENABLE_NOTIF_SCHEDULER": "false", "VECTOR_SYNC_ENABLED": "false", "DATA_HUB_ENABLED": "false"}`.
-  - Read `_register_scheduler_jobs` in `app/infrastructure/lifespan.py` and add any other scheduler flag that it uses.
-  - `apply_worker_env(environ=os.environ) -> None` sets these values. It overrides; it does not use `setdefault`.
+  - `WORKER_FORCED_ENV: Mapping[str, str]`:
+    - scheduler flags: `SERVERLESS_ENABLED=true`, `AUTO_BLOG_ENABLED=false`, `ENABLE_NOTIF_SCHEDULER=false`, `VECTOR_SYNC_ENABLED=false`, `DATA_HUB_ENABLED=false`. Read `_register_scheduler_jobs` in `app/infrastructure/lifespan.py` and add any other scheduler flag that it uses;
+    - pools: `DB_USE_NULL_POOL=false`, `DB_POOL_SIZE=2`, `DB_MAX_OVERFLOW=0`, `DB_BG_MAX_OVERFLOW=0`.
+  - `WORKER_DEFAULT_ENV = {"DB_REPLICA_COUNT": "1", "DB_RESERVED_CLIENT_SLOTS": "12"}`. These describe the deployment, not the process, so the service env can set them. `12` is the API total (8+2+2+0) at 1 API replica.
+  - `worker_bg_pool_size(concurrency: int) -> int` returns `concurrency + 1`. Each runner holds one background session for its whole run, and no runner opens a second one (checked: `background.py`, `scene_analysis.py`, `hotspot_suggestions.py`, `stitch.py`). The extra connection is spare.
+  - `worker_client_total(concurrency: int) -> int` returns `2 + 0 + worker_bg_pool_size(concurrency) + 0` (5 at concurrency 2).
+  - `apply_worker_env(environ=os.environ) -> None`:
+    - writes every `WORKER_FORCED_ENV` value (override, not `setdefault`; Railway shared variables can copy the API pool values to the worker);
+    - writes `DB_BG_POOL_SIZE = str(worker_bg_pool_size(int(environ.get("WORKER_CONCURRENCY", "2"))))`;
+    - writes `WORKER_DEFAULT_ENV` with `setdefault`.
 - **`app/worker/runner.py`.**
   - `Worker(*, worker_id, queues, concurrency, poll_interval_s, lease_s, heartbeat_s, recovery_interval_s, session_factory=None)`.
+    - `session_factory` is for queue bookkeeping (claim, heartbeat, complete, fail, release, recovery, and the Task 7 sweep). `None` means `AsyncSessionLocal` (the main pool, 2 connections). Each bookkeeping call opens a short session and closes it.
+    - Handlers keep `get_bg_session_factory()` (the background pool, `concurrency + 1` connections). New handlers in Tasks 5–7 do the same.
+    - At construction, raise `RuntimeError` when `settings.DB_BG_POOL_SIZE + settings.DB_BG_MAX_OVERFLOW < concurrency`.
   - `async run_once() -> bool`: claims and runs at most one job. For tests.
   - `async run_forever(stop: asyncio.Event)`.
   - `async recover() -> int`.
+  - `async wait_for_queue_schema(stop) -> None`: reads `information_schema.columns` for `ai_jobs.queue`, `ai_jobs.payload` and `ai_jobs.lease_until`. While any is missing, it logs a warning and waits 5 s, doubling up to `WORKER_SCHEMA_WAIT_MAX_S`. It does not exit, so the service does not restart-loop before the API pre-deploy migration has run.
   - `make_worker_id() -> str`: `host:pid:hex6`, at most 64 characters.
 - **Run rules.**
+  - `run_forever` calls `wait_for_queue_schema` first.
   - Run the handler under `asyncio.wait_for(spec.timeout_s)`. Start a heartbeat task every `heartbeat_s`. When `heartbeat_job` returns False, cancel the handler task.
   - On `AIJobCancelledError`: stop quietly.
   - On `NonRetryableJobError`: `fail_job(retryable=False)`.
   - On a timeout or another exception: `fail_job(retryable=True)`.
   - On a dict result: `complete_job`. On `AwaitingExternal`: `mark_awaiting_external`.
   - On `None` while the row is still `processing`: `fail_job(retryable=False, "handler ended without a final status")`.
+  - A claimed row whose type has no spec: `fail_job(retryable=False, "no handler for job type")`.
   - On SIGTERM: stop claiming, wait `WORKER_SHUTDOWN_GRACE_S`, then `release_job` the jobs that still run.
   - Run `recover()` at start and every `recovery_interval_s`.
   - The worker never builds `create_app()` or the lifespan.
-- **`__main__.py`.** It calls `apply_worker_env()` before any `app.core.config` import. It then initialises logging and Sentry, calls `load_default_handlers()`, and runs the worker. `session_factory=None` means `get_bg_session_factory()`.
-- **`railway.worker.toml`.**
-  - `startCommand = "python -m app.worker"`, `restartPolicyType = "ALWAYS"`, no `healthcheckPath`, no `preDeployCommand`.
-  - env: the forced flags, `DB_POOL_SIZE=2`, `DB_MAX_OVERFLOW=1`, `DB_BG_POOL_SIZE=1`, `DB_BG_MAX_OVERFLOW=0`, `DB_REPLICA_COUNT=1`, `DB_RESERVED_CLIENT_SLOTS=12`.
-  - In `railway.toml`, the API gets `DB_RESERVED_CLIENT_SLOTS = "4"`.
+- **`__main__.py`.** It calls `apply_worker_env()` before any `app.core.config` import. It then initialises logging and Sentry, calls `load_default_handlers()`, and runs the worker.
+- **Railway.** Railway does not read Config as Code for a new service (docs.railway.com/infrastructure-as-code: "New services cannot opt into Config as Code"). The worker therefore gets its pools and scheduler flags from `apply_worker_env` in code, not from a file. Task 10 documents the service setup (start command `python -m app.worker`, restart policy `ALWAYS`, no health check, no pre-deploy command, env) for the dashboard and as a `.railway/railway.ts` snippet. Creating the service is NOT-RUN.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_claim_marks_processing_and_sets_lease`.
   - `test_concurrent_claims_never_share_a_job`: two sessions, 5 jobs, ten parallel claims. Every job is claimed once.
   - `test_claim_respects_run_after_and_queue`.
+  - `test_claim_skips_rows_without_payload`.
+  - `test_enqueue_stores_empty_payload_not_null`.
   - `test_heartbeat_extends_lease_and_detects_cancel`.
   - `test_expired_lease_is_retried_then_failed`: `max_attempts=2`. The first expiry gives `pending` and a later `run_after`. The second gives `failed`.
-  - `test_legacy_processing_row_without_lease_is_recovered`.
+  - `test_legacy_rows_without_payload_fail_without_retry`: one `pending` and one `processing` row with `payload=NULL` and `updated_at` older than `JOB_STALE_PROCESSING_S`. After `recover_expired_leases`, both are `failed` with `"legacy job without payload"`, `attempts` is unchanged, and no handler ran. A fresh legacy `pending` row (inside the window) is neither claimed nor failed.
   - `test_release_job_restores_attempt`.
+  - `test_external_job_complete_and_fail_need_matching_external_id`: after `mark_awaiting_external`, `complete_job(worker_id=None, external_id=<stored>)` completes; a wrong `external_id` returns `None` and writes nothing; `fail_job(worker_id=None, retryable=True, external_id=<stored>)` gives `pending` with `external_id=NULL`.
+  - `test_cancel_calls_on_cancel_hook_after_commit`: a spec with an `on_cancel` mock and a row with `external_id`. The hook gets the cancelled row. A hook that raises does not change the return value.
   - Worker tests use `registry_override`:
     - `test_worker_completes_dict_result`;
     - `test_worker_retries_on_exception`;
     - `test_worker_non_retryable`;
     - `test_worker_timeout_fails_retryable`;
     - `test_worker_stops_quietly_on_cancel`;
-    - `test_worker_awaiting_external`.
+    - `test_worker_awaiting_external`;
+    - `test_worker_bookkeeping_uses_given_factory`: the bookkeeping calls use the `session_factory` argument, not `get_bg_session_factory()`;
+    - `test_worker_waits_for_queue_schema`: with the column check patched to return "missing" twice, `run_forever` sleeps with backoff and then claims; it does not raise.
   - `test_worker_env_turns_schedulers_off`: after `apply_worker_env`, a fresh `Settings()` has the flags off. Importing `app.worker.runner` does not import `app.factory`. The scheduler from `get_scheduler()` is not running.
-  - `test_railway_worker_config`: parse with `tomllib`. Check the start command, that there is no health check and no pre-deploy command, and that `12×DB_REPLICA_COUNT + 4 ≤ DB_POOLER_CLIENT_BUDGET`. Check that each file's `DB_RESERVED_CLIENT_SLOTS` equals the other service's client total.
+  - `test_worker_env_overrides_pools_and_keeps_deploy_values`: an environ with `DB_POOL_SIZE=8` and `DB_RESERVED_CLIENT_SLOTS=20` gives `DB_POOL_SIZE=2` and keeps `20`.
+  - In `test_worker_pool_budget.py` (it reads `WORKER_FORCED_ENV` and `railway.toml`, not a worker file):
+    - `test_bg_pool_covers_concurrency`: for concurrency 1, 2, 4 and 8, `worker_bg_pool_size(c) >= c`, and `Worker(...)` raises when the bg pool is smaller than the concurrency;
+    - `test_worker_and_api_fit_the_budget`: `worker_client_total(2) + 12 × API DB_REPLICA_COUNT ≤ DB_POOLER_CLIENT_BUDGET` from `railway.toml`;
+    - `test_api_reserves_worker_slots`: `railway.toml` `DB_RESERVED_CLIENT_SLOTS == str(worker_client_total(2))`, and `WORKER_DEFAULT_ENV["DB_RESERVED_CLIENT_SLOTS"]` equals the API total in `railway.toml`;
+    - `test_no_worker_config_as_code_file`: `railway.worker.toml` does not exist.
   - `test_reserved_slots_count_toward_budget`.
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/integration/tour_queue tests/unit/worker tests/unit/app/test_railway_worker_config.py tests/unit/core/test_database_pooler_config.py tests/unit/services/test_tour_ai_job_cancel.py`, then `lint`, `types`.
+- [ ] **Step 4: Run the gates.** `tests tests/integration/tour_queue tests/unit/worker tests/unit/core/test_database_pooler_config.py tests/unit/services/test_tour_ai_job_cancel.py`, then `lint`, `types`.
 - [ ] **Step 5: Commit.** `feat(tour-jobs): add durable job queue, handler registry and worker process`.
 
-### Task 3: Move every background caller onto the queue; poll the job row for `/ws/jobs`
+### Task 3: Move every background caller onto the queue; poll job rows for `/ws/jobs` and `/ws/user`
 
 **Files:**
 - Create: `app/services/tour_ai/handlers.py`. It registers a `JobSpec` (queue `cpu`) for each of the 11 existing job types: `analyze_scene`, `analyze_scenes`, `generate_description`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `analyze_floor_plan`, `suggest_hotspots`, `suggest_tour_hotspots` and `panorama_stitch`. Register it in `docs/repo-contract.json`.
@@ -437,35 +512,51 @@
   - `app/services/tour_ai/background.py`, `stitch.py`, `scene_analysis.py`, `hotspot_suggestions.py`: replace every `create_ai_job(...)` + `_track_background_task(_run_with_semaphore(_run_x(job.id, …)))` pair with `enqueue_job(db, user_id=…, job_type=…, tour_id=…, scene_id=…, payload={…})`.
   - `app/services/tour_ai/helpers.py`: delete `_track_background_task`. Delete `_run_with_semaphore`, `_AI_TASK_SEMAPHORE` and `_BACKGROUND_TASKS` when nothing uses them.
   - `app/services/tour_ai/__init__.py`: the exports.
-  - `app/services/tour_ai/jobs.py`: `update_job_status` no longer calls `ws_manager.send_job_update`. It keeps `broadcast_job_completion` and `broadcast_job_error` for `/ws/user`. These reach only sockets in the same process (documented limitation).
-  - `app/api/api_v1/endpoints/websocket.py`: polling.
+  - `app/services/tour_ai/jobs.py`: `update_job_status` no longer calls `ws_manager.send_job_update`, `broadcast_job_completion` or `broadcast_job_error`. After this task every job ends in the worker process, which has no sockets. `/ws/user` gets job notices from its own poll (below).
+  - `app/core/websocket.py`: extract pure builders `job_completed_notification(job_id, completed_at) -> dict` and `job_failed_notification(job_id, error_message, completed_at) -> dict`. They return the same `notification` data as `broadcast_job_completion` and `broadcast_job_error` today (`type` `job_completed` or `job_failed`, the same titles and messages). The two broadcast methods use the builders.
+  - `app/api/api_v1/endpoints/websocket.py`: polling for `/ws/jobs/{job_id}` and `/ws/user`.
 - Test (rewrite):
   - `tests/api/test_scene_stitch_endpoint.py`, `tests/api/test_ai_spatial_connect_api.py`, `tests/unit/services/test_tour_round2_services.py`: assert an enqueued row with the payload, not a patched `_track_background_task`;
   - `tests/unit/services/test_tour_ai_job_cancel.py`: replace `test_background_runner_stops_quietly…` with a worker-level test;
   - `tests/unit/core/test_websocket_channels.py`.
-- Test (new): `tests/unit/services/tour_ai/test_job_handlers.py`, `tests/unit/core/test_websocket_job_polling.py`.
+- Test (new):
+  - `tests/unit/services/tour_ai/test_job_handlers.py`;
+  - `tests/unit/core/test_websocket_job_polling.py`;
+  - `tests/integration/tour_queue/test_queue_handlers.py` and `tests/integration/tour_queue/test_ws_job_polling_db.py`. They are in `tests/integration/tour_queue/` because `committed_session_factory` lives in that folder's `conftest.py`.
 
 **Interfaces:**
 - **Payload rule.** `payload` is the keyword arguments of the existing `_run_x` function except `job_id`, as JSON. The handler is `lambda ctx: _run_x(ctx.job_id, **ctx.payload)` and returns `None`.
-- **WebSocket.** In `websocket.py`: `JOB_POLL_INTERVAL_S = 1.0`. `websocket_job_updates` sends the snapshot and then runs `_serve_job(websocket, job_id, user_id)`:
+- **Poll session.** `websocket.py` has a module attribute `_poll_session_factory = AsyncSessionLocal`. Both poll loops open a new short session from it for each read. Tests that need real commits set it to `committed_session_factory` (same event loop, same `test_engine`).
+- **`/ws/jobs/{job_id}`.** `JOB_POLL_INTERVAL_S = 1.0`. `websocket_job_updates` sends the snapshot and then runs `_serve_job(websocket, job_id, user_id)`:
   - wait on `receive()` with timeout `JOB_POLL_INTERVAL_S`; answer `ping` with `pong`;
-  - on each timeout, read the row with `tour_ai.get_ai_job` in a new `AsyncSessionLocal()`;
+  - on each timeout, read the row with `tour_ai.get_ai_job` in a new `_poll_session_factory()` session;
   - send `job_frame` only when `(status, progress, error_message, result)` changed;
   - send a heartbeat after 30 s of no frames;
   - stop polling after a terminal frame, but keep answering pings until the client closes;
   - close with 4004 if the job disappears.
   - Remove `manager.connect_job` and `job_snapshot_section` use from this route.
+- **`/ws/user`.** `USER_JOB_POLL_INTERVAL_S = 5.0`. After `connected`, `_serve_user(websocket, user_id)`:
+  - sets `since = now()` at connect (no backlog);
+  - waits on `receive()` with timeout `USER_JOB_POLL_INTERVAL_S`; answers `ping` with `pong`;
+  - on each timeout, reads `ai_jobs` rows with `user_id = :user_id AND status IN ('completed', 'failed') AND completed_at > :since`, ordered by `completed_at, id`, at most 20, in a new `_poll_session_factory()` session (index `idx_ai_jobs_user_id`);
+  - sends one `notification` frame per row, built with `job_completed_notification` or `job_failed_notification`, and moves `since` to the last `completed_at`;
+  - keeps `manager.connect_user`, so other in-process user notifications still arrive.
+  - This works with more than one API replica. A `cancelled` job sends no notice (the user cancelled it).
 - [ ] **Step 1: Write the failing tests.**
   - `test_every_job_type_has_a_handler`: `registered_job_types()` ⊇ the 11 types.
   - `test_no_in_process_background_tasks`: AST-scan `app/services/tour_ai/*.py`. There is no `_track_background_task` and no `asyncio.create_task`.
   - `test_generate_tour_enqueues_payload`.
   - `test_stitch_endpoint_enqueues_payload` (202, row `pending`, payload has `frame_urls`).
-  - `test_handler_calls_runner_with_payload`: patch `_run_tour_generation` and run `Worker.run_once` on a committed job.
-  - `test_ws_pushes_changes_from_another_session`: `get_ai_job` returns processing/10, then processing/10, then processing/60, then completed. Patch the interval to 0.01. Expect exactly 3 frames in order.
-  - `test_ws_stops_polling_after_terminal`.
+  - `test_update_job_status_sends_no_socket_frames`: `ws_manager` mocked; no call.
+  - In `tests/integration/tour_queue/test_queue_handlers.py`: `test_handler_calls_runner_with_payload`: patch `_run_tour_generation` and run `Worker.run_once` on a committed job.
+  - In `tests/unit/core/test_websocket_job_polling.py`:
+    - `test_ws_pushes_only_changes`: `get_ai_job` returns processing/10, then processing/10, then processing/60, then completed. Patch the interval to 0.01. Expect exactly 3 frames in order;
+    - `test_ws_stops_polling_after_terminal`;
+    - `test_ws_user_sends_job_notices_from_poll`: the poll query is patched to return one completed and one failed row. Expect two `notification` frames with the same `data` keys and `type` values as the old broadcasts, and no repeat on the next poll.
+  - In `tests/integration/tour_queue/test_ws_job_polling_db.py`: `test_ws_sees_commits_from_another_session`. Set `_poll_session_factory` to `committed_session_factory`. Commit a job (`processing`, 10). Run `_serve_job` with a fake socket (its `receive()` waits on an event) in the same event loop. From another `committed_session_factory()` session, commit progress 60 and then `completed`. Expect frames for 60 and `completed`, then the poll stops. Also `test_ws_user_sees_job_finished_in_another_session` for `_serve_user`.
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/services/tour_ai tests/unit/services/test_tour_stitch.py tests/unit/services/test_tour_ai_completion.py tests/unit/services/test_tour_round2_services.py tests/unit/services/test_tour_ai_job_cancel.py tests/api/test_scene_stitch_endpoint.py tests/api/test_ai_spatial_connect_api.py tests/api/test_ai_tour_upload.py tests/unit/core/test_websocket_channels.py tests/unit/core/test_websocket_job_polling.py tests/unit/core/test_pr47_review_fixes.py`, then `lint`, `types`.
+- [ ] **Step 4: Run the gates.** `tests tests/unit/services/tour_ai tests/integration/tour_queue tests/unit/services/test_tour_stitch.py tests/unit/services/test_tour_ai_completion.py tests/unit/services/test_tour_round2_services.py tests/unit/services/test_tour_ai_job_cancel.py tests/api/test_scene_stitch_endpoint.py tests/api/test_ai_spatial_connect_api.py tests/api/test_ai_tour_upload.py tests/unit/core/test_websocket_channels.py tests/unit/core/test_websocket_job_polling.py tests/unit/core/test_websocket.py tests/unit/core/test_websocket_auth_frames.py tests/unit/core/test_pr47_review_fixes.py`, then `lint`, `types`.
 - [ ] **Step 5: Commit.** `refactor(tour-ai): run tour AI jobs on the queue; poll job rows for websocket progress`.
 
 ### Task 4: Credits, entitlements, burst limits and the balance endpoint
@@ -528,10 +619,10 @@
 - Create: `app/services/r2/__init__.py`, `service.py`, `memory.py`, `keys.py`; `app/services/tour_media/__init__.py`, `purge.py`; `app/schemas/tour_uploads.py`; `app/api/api_v1/endpoints/tour_uploads.py` (router mounted at `/tours` in `api.py`).
 - Modify:
   - `app/services/cloudinary/service.py`: `delete_by_prefix(prefix: str) -> int`, over resource types image, video and raw and delivery types upload and authenticated, through `api.delete_resources_by_prefix`, then `api.delete_folder`. A missing folder is not an error.
-  - `app/services/tour/tours.py`: `create_tour` sets `storage_prefix`. `delete_tour` enqueues `tour_media_purge` (`charge=False`).
+  - `app/services/tour/tours.py`: `delete_tour` enqueues `tour_media_purge` (`charge=False`). `create_tour` does not set `storage_prefix`; the upload route sets it lazily with `ensure_tour_storage_prefix`.
   - `app/services/tour_ai/handlers.py`: register `tour_media_purge`.
-  - `app/schemas/tour.py`: `TourMediaPurgeResult` in `AI_RESULT_MODELS`.
-- Test: `tests/unit/services/r2/test_keys.py`, `tests/unit/services/r2/test_memory_store.py`, `tests/integration/r2/test_s3_object_store.py` (moto), `tests/api/test_tour_uploads.py`, `tests/unit/services/tour_media/test_purge.py`
+  - `app/schemas/tour.py`: `TourMediaPurgeResult` in `AI_RESULT_MODELS` and in `AIJobResultUnion`.
+- Test: `tests/unit/services/r2/__init__.py`, `tests/integration/r2/__init__.py`, `tests/unit/services/tour_media/__init__.py` (empty), `tests/unit/services/r2/test_keys.py`, `tests/unit/services/r2/test_memory_store.py`, `tests/integration/r2/test_s3_object_store.py` (moto), `tests/api/test_tour_uploads.py`, `tests/unit/services/tour_media/test_purge.py`
 
 **Interfaces:**
 - **Settings.** `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PRIVATE_BUCKET`, `R2_PUBLIC_BUCKET`, `R2_PUBLIC_BASE_URL`, `R2_ENDPOINT`. All default to `""`. The endpoint is `R2_ENDPOINT` or `https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com`, region `auto`, SigV4, path-style addressing.
@@ -556,21 +647,21 @@
   - `get_object_store()` raises `R2NotConfiguredError`. `set_object_store(store|None)` is for tests. `InMemoryObjectStore` lives in `memory.py`.
 - **`keys.py`.** The layout above:
   - `new_storage_prefix()`;
-  - `async ensure_tour_storage_prefix(db, tour) -> str`: `UPDATE … WHERE storage_prefix IS NULL`, then re-read; no commit;
+  - `async ensure_tour_storage_prefix(db, tour) -> str`: `UPDATE … WHERE storage_prefix IS NULL`, then re-read; no commit. Callers: the upload ticket route (this task) and `build_gpu_request` (Task 7);
   - `upload_key(prefix, kind, upload_id, ext)`;
   - `job_key(prefix, job_id, name)`;
   - `scene_public_base(prefix, scene_id, rev)`;
   - `world_key(prefix, world_id, name)`;
   - `parse_tour_key(key) -> (prefix, folder)`.
 - **Routes** (owner of the tour; a foreign tour gives 404):
-  - `POST /api/v1/tours/{tour_id}/uploads`. Body `TourUploadCreate {kind: TourUploadKind, filename (1..255), content_type, size_bytes > 0}`. Returns 201 `TourUploadTicket {key, kind, multipart: bool, method: "PUT", url|None, headers, multipart_upload_id|None, part_size|None, parts: [{part_number, url}], expires_at}`.
+  - `POST /api/v1/tours/{tour_id}/uploads`. It calls `get_object_store()` first (503 `R2_NOT_CONFIGURED`), then `ensure_tour_storage_prefix`, then commits. Body `TourUploadCreate {kind: TourUploadKind, filename (1..255), content_type, size_bytes > 0}`. Returns 201 `TourUploadTicket {key, kind, multipart: bool, method: "PUT", url|None, headers, multipart_upload_id|None, part_size|None, parts: [{part_number, url}], expires_at}`.
     - A file of at most 100 MiB gets a single PUT, signed with Content-Type and Content-Length.
     - A larger file gets multipart with 64 MiB parts; all part URLs are issued now.
     - Size and type limits per kind:
 
       | Kind | Max size | Content types |
       |---|---|---|
-      | `pano_original` | 200 MiB | jpeg, png, webp, heic |
+      | `pano_original` | 200 MiB | `image/jpeg`, `image/png`, `image/webp` (no HEIC: Pillow cannot decode it without `pillow-heif`; clients convert HEIC to JPEG) |
       | `video` | 4 GiB | mp4, quicktime |
       | `capture_log` | 500 MiB | zip |
       | `floor_plan` | 50 MiB | image/*, pdf |
@@ -579,20 +670,31 @@
       Out of limits gives 422 `UPLOAD_LIMIT_EXCEEDED` or `UPLOAD_TYPE_NOT_ALLOWED`.
   - `POST /api/v1/tours/{tour_id}/uploads/complete`. Body `TourUploadComplete {key, multipart_upload_id|None, parts: [{part_number, etag}]|None}`. The client reads the `ETag` header of each part PUT (the private bucket CORS exposes it). Returns `TourUploadResult {key, kind, size_bytes, content_type}`. The key must sit under this tour's prefix, otherwise 404 `UPLOAD_NOT_FOUND`. A missing object gives 409 `UPLOAD_NOT_IN_STORAGE`. An object over the kind limit is deleted and gives 422.
   - `POST /api/v1/tours/{tour_id}/uploads/abort`. Body `TourUploadAbort {key, multipart_upload_id}`. Aborts the multipart upload and deletes the object if it exists. Returns 204.
-- **`purge.py`.** `async purge_tour_media(ctx) -> dict`. Payload `{tour_id, storage_prefix|None}`.
-  - **Still deleted.** When the tour row has `deleted_at IS NULL` (no restore path exists today, but one may come), skip with `skipped_reason="tour_not_deleted"`.
-  - **Guard.** When a live tour (`deleted_at IS NULL`, `id ≠ tour_id`) has a scene whose `image_url`, `thumbnail_url`, `vr_url` or `assets::text` contains `t/{prefix}/` or `/tours/{tour_id}/`, skip that store and set `skipped_reason="referenced_by_live_tour"`.
-  - Then delete the R2 prefix in both buckets and run Cloudinary `delete_by_prefix("360ghar/tours/{tour_id}/")`.
-  - **Cascade re-check.** Before it deletes, the handler reads this tour's scene URLs and collects the other tour ids and prefixes that they point at (`/tours/{other_id}/`, `t/{other_prefix}/`). After it deletes, it enqueues `tour_media_purge` for each of those tours that is soft-deleted. This closes the gap where the original tour is deleted first (its purge is skipped because a duplicate uses its media) and the duplicate is deleted later.
-  - Returns `TourMediaPurgeResult {tour_id, r2_private_deleted, r2_public_deleted, cloudinary_deleted, skipped_reason|None}`.
-  - When R2 is not configured and the prefix is set, raise a retryable error.
+- **`purge.py`.** `async purge_tour_media(ctx) -> dict`. Payload `{tour_id, storage_prefix|None}`. The R2 part and the Cloudinary part run separately; one part never blocks the other.
+  - **Still deleted.** When the tour row has `deleted_at IS NULL` (no restore path exists today, but one may come), skip both parts with `skipped_reason="tour_not_deleted"`.
+  - **Media references of a tour** (`_tour_media_refs(db, tour_ids)`): every scene `image_url`, `thumbnail_url`, `vr_url` and `assets::text`; `tours.thumbnail_url`; every `floor_plans.image_url`; every `tour_worlds.url`. `duplicate_tour` copies `tours.thumbnail_url` (Cloudinary `tours/{id}/thumbnail`) and `floor_plans.image_url`, so the scene URLs alone are not enough.
+  - **Guard.** Read the media references of every live tour (`deleted_at IS NULL`, `id ≠ tour_id`) that contain `t/{prefix}/` or `/tours/{tour_id}/`:
+    - a reference that contains `t/{prefix}/` skips the R2 part (`r2_skipped_reason="referenced_by_live_tour"`);
+    - a reference that contains `/tours/{tour_id}/` skips the Cloudinary part (`cloudinary_skipped_reason="referenced_by_live_tour"`).
+  - **R2 part.**
+    - When `storage_prefix` is NULL, skip it with `r2_skipped_reason="no_storage_prefix"`. The prefix is set lazily on the first upload, so such a tour has no R2 objects.
+    - When the prefix is set and R2 is not configured, run the Cloudinary part first, then raise a retryable error `"R2 not configured; objects under t/{prefix}/ remain"`. The job retries and then ends `failed`, so an admin sees that R2 objects remain. A retry runs the Cloudinary part again; that is idempotent.
+    - Otherwise, delete the prefix `t/{prefix}/` in both buckets.
+  - **Cloudinary part.** `delete_by_prefix("360ghar/tours/{tour_id}/")`. It does not need R2.
+  - **Cascade re-check.** Before it deletes, the handler reads this tour's own media references and collects the other tour ids and prefixes that they point at (`/tours/{other_id}/`, `t/{other_prefix}/`). After it deletes, it enqueues `tour_media_purge` (`charge=False`) for each of those tours that is soft-deleted. This closes the gap where the original tour is deleted first (its purge is skipped because a duplicate uses its media) and the duplicate is deleted later.
+  - Returns `TourMediaPurgeResult {tour_id, r2_private_deleted, r2_public_deleted, cloudinary_deleted, r2_skipped_reason|None, cloudinary_skipped_reason|None, skipped_reason|None}`.
   - Files outside the tour folder (wizard uploads in `uploads/{user_id}`, media library rows) are not purged. This is an open item.
 - **Bucket CORS** goes into `docs/tours-v2.md` in Task 10. Private bucket: PUT, GET, HEAD from `https://tours.360ghar.com` and the dev origins; expose `ETag`. Public bucket: GET, HEAD from `*`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_purge_cascades_to_deleted_source_tour`: delete the original, then the duplicate. Both media sets are gone at the end.
   - `test_purge_skips_live_tour`.
+  - `test_purge_guard_sees_tour_thumbnail_floor_plan_and_world`: three cases. A live duplicate refers to the original only through `tours.thumbnail_url`, only through a `floor_plans.image_url`, or only through a `tour_worlds.url` under `t/{prefix}/`. The matching part is skipped each time.
+  - `test_purge_runs_cloudinary_without_r2`: `get_object_store` raises `R2NotConfiguredError` and the tour has no prefix. The job completes, Cloudinary `delete_by_prefix` is called, and `r2_skipped_reason="no_storage_prefix"`.
+  - `test_purge_with_prefix_and_no_r2_retries_after_cloudinary`: the prefix is set and R2 is not configured. Cloudinary is called, then the handler raises a retryable error.
+  - `test_create_tour_has_no_prefix_until_first_upload`.
   - `test_prefix_is_24_hex_and_set_once`.
+  - `test_upload_rejects_heic_original` (422 `UPLOAD_TYPE_NOT_ALLOWED`).
   - `test_upload_single_vs_multipart_threshold`.
   - `test_upload_rejects_kind_type_and_size`.
   - `test_complete_rejects_foreign_prefix`.
@@ -605,7 +707,7 @@
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the gates.**
-  - `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 … tests tests/unit/services/r2 tests/integration/r2 tests/api/test_tour_uploads.py tests/unit/services/tour_media tests/unit/services/test_tour_round2_services.py`, then `lint`, `types`.
+  - `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 … tests -rs tests/unit/services/r2 tests/integration/r2 tests/api/test_tour_uploads.py tests/unit/services/tour_media tests/unit/services/test_tour_round2_services.py tests/api/test_tour_round2_api.py tests/unit/app/test_app_composition.py`, then `lint`, `types`.
   - Check that the moto tests passed and did not skip (`-rs`).
   - Update the baseline; regenerate OpenAPI.
 - [ ] **Step 5: Commit.** `feat(r2): add R2 storage, presigned tour uploads and tour media purge`.
@@ -619,12 +721,20 @@
   - `app/services/storage/service.py`:
     - `PANORAMA_MAX_DIMENSION = 4096`;
     - `OPTIMIZE_SETTINGS` gets `SCENE_ORIGINAL`, `SCENE_WEB` and `TOUR_ORIGINAL` at `(4096, 85)`;
-    - `upload_with_path`: an image with `|w/h − 2| ≤ 0.02` uses `max(folder bound, 4096)`. This covers `GENERIC_UPLOAD` from the AI wizard.
+    - `PANORAMA_FOLDERS = frozenset({TOUR_ORIGINAL, SCENE_ORIGINAL, SCENE_WEB, GENERIC_UPLOAD})`;
+    - `upload_with_path`: an image in a `PANORAMA_FOLDERS` folder with `|w/h − 2| ≤ 0.02` uses `max(folder bound, PANORAMA_MAX_DIMENSION)`. This covers `GENERIC_UPLOAD` from the AI wizard. Other folders (`AVATAR`, `AGENT_AVATAR`, `PROPERTY_IMAGE`, `BLOG_COVER` and the rest) keep their bound for every aspect ratio.
   - `app/api/api_v1/endpoints/tours.py`: `POST /{tour_id}/scenes/from-upload`.
-  - `app/services/tour/tours.py`: `public_tour_view` drops scenes whose `image_url` is `""`.
-  - `app/schemas/tour.py`: `SceneFromUpload`, `SceneDeriveResponse {scene: Scene, job: AIJobBase}`, `PanoDeriveResult` in `AI_RESULT_MODELS`.
-  - `handlers.py`: register `pano_derive` (cpu, `max_attempts` 3, `timeout_s` 1800).
-- Test: `tests/unit/services/tour_media/test_tiles.py`, `tests/unit/services/tour_media/test_pano_derive.py`, `tests/unit/services/storage/test_panorama_bound.py`, `tests/api/test_scene_from_upload.py`
+  - `app/core/exceptions.py`: `SceneNotReadyError(ConflictException)`, 409, `error_code="SCENE_NOT_READY"`.
+  - For "Scene readiness" (pinned section):
+    - `app/services/tour/tours.py`: `public_tour_view` drops scenes whose `image_url` is `""`;
+    - `app/services/tour/scenes.py` `get_scenes_page`: when the caller is not the owner (`user_id is None` or `tour.user_id != user_id`), the page query and the `total` count both add `Scene.image_url != ""`;
+    - `app/services/property/crud.py` `attach_tour_links`: the cover subquery adds `Scene.image_url != ""`;
+    - `app/services/tour_ai/helpers.py`: `scene_is_ready(scene) -> bool` (`bool(scene.image_url)`) and `ready_scenes(scenes) -> list`;
+    - the tour-wide runners use `ready_scenes(tour.scenes)`: `_run_tour_analysis` and `_run_tour_description_generation` (`scene_analysis.py`), `_run_tour_hotspot_suggestions` (`hotspot_suggestions.py`), and the generate, optimize and spatial runners in `background.py` (`_run_tour_generation` and every other runner that reads `tour.scenes`);
+    - `analyze_scene`, `generate_scene_description` (`scene_analysis.py`) and `suggest_scene_hotspots` (`hotspot_suggestions.py`) raise `SceneNotReadyError` before `enqueue_job` when the scene is not ready.
+  - `app/schemas/tour.py`: `SceneFromUpload`, `SceneDeriveResponse {scene: Scene, job: AIJobBase}`, `PanoDeriveResult` in `AI_RESULT_MODELS` and in `AIJobResultUnion`.
+  - `handlers.py`: register `pano_derive` (cpu, `max_attempts` 3, `timeout_s` 1800). The handler uses `get_bg_session_factory()`.
+- Test: `tests/unit/services/storage/__init__.py` (empty), `tests/unit/services/tour_media/test_tiles.py`, `tests/unit/services/tour_media/test_pano_derive.py`, `tests/unit/services/storage/test_panorama_bound.py`, `tests/api/test_scene_from_upload.py`, `tests/unit/services/tour_ai/test_unready_scenes.py`
 
 **Interfaces:**
 - **`tiles.py`.**
@@ -645,9 +755,9 @@
      - `assets.tiles {base_url = public_url(scene_public_base(...)) + "/tiles", tile_size, format, levels}`;
      - `is_processed = true`.
   7. Return `PanoDeriveResult {scene_id, width, height, web_url, thumbnail_url, vr_url, tile_levels, tile_count}`.
-- **Route.** `POST /api/v1/tours/{tour_id}/scenes/from-upload` (owner, `ai_limit("tours-media:derive", per_minute=30)`). Body `SceneFromUpload {original_key, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
-  - The key must be under this tour's `originals/` and exist (HEAD). Otherwise 404 or 409.
-  - The route creates the scene with `image_url=""`, `is_processed=false`, last `order_index`, and `provenance` from the body (default `camera_360`).
+- **Route.** `POST /api/v1/tours/{tour_id}/scenes/from-upload` (owner, `ai_limit("tours-media:derive", per_minute=30)`). Body `SceneFromUpload {original_key, title?, description?, provenance: SceneProvenance | None = None, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
+  - The key must be under this tour's `originals/` and exist (HEAD). Otherwise 404 `UPLOAD_NOT_FOUND` or 409 `UPLOAD_NOT_IN_STORAGE`.
+  - The route creates the scene with `image_url=""`, `is_processed=false`, last `order_index`, and `provenance` from the body. When the body has no `provenance`, the scene gets `NULL` (unknown). The server never guesses `camera_360`, because a phone-stitched or AI-made original would then carry a false camera label. Clients send the provenance they know.
   - It enqueues `pano_derive` and returns 202 `SceneDeriveResponse`.
 - Existing scenes keep their URLs. `pano_derive` writes only the scene named in its payload.
 
@@ -658,11 +768,18 @@
   - `test_pano_derive_writes_scene_assets`: in-memory store, mocked Cloudinary, a 4096×2048 synthetic panorama.
   - `test_pano_derive_rejects_non_equirect` (non-retryable).
   - `test_panorama_upload_not_cut_to_2048`: a 6000×3000 file in `GENERIC_UPLOAD` gives 4096×2048. A 4000×3000 file gives long side 2048.
+  - `test_panorama_bound_only_in_tour_folders`: a 6000×3000 file in `PROPERTY_IMAGE` and in `BLOG_COVER` gives 2048×1024; a 2:1 file in `AVATAR` gives long side 512.
   - `test_from_upload_creates_pending_scene_and_job`.
+  - `test_from_upload_without_provenance_stores_null`.
   - `test_public_view_hides_unprocessed_scene`.
+  - `test_public_scenes_page_hides_unprocessed_scene`: `GET /api/v1/public/tours/{id}/scenes` with `include_total=true` returns only the ready scene, and `total` is 1. The owner page returns both.
+  - `test_property_cover_skips_unprocessed_scene`: the first scene by `order_index` is not ready; `tour_cover_pano_url` is the next ready scene's `image_url`.
+  - In `tests/unit/services/tour_ai/test_unready_scenes.py`:
+    - `test_tour_runners_skip_unready_scenes`: a tour with one ready and one unready scene. With the provider mocked, `_run_tour_analysis`, `_run_tour_description_generation`, `_run_tour_hotspot_suggestions` and the spatial runner send only the ready scene to the provider;
+    - `test_single_scene_job_on_unready_scene_409`: `analyze_scene`, `generate_scene_description` and `suggest_scene_hotspots` raise `SceneNotReadyError`, and no `ai_jobs` row is written.
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/services/tour_media tests/unit/services/storage tests/api/test_scene_from_upload.py tests/unit/services/test_storage_service.py tests/unit/services/test_storage_contract.py tests/api/test_ai_tour_upload.py tests/api/test_upload_endpoints.py`, then `lint`, `types`. Baseline; OpenAPI.
+- [ ] **Step 4: Run the gates.** `tests tests/unit/services/tour_media tests/unit/services/storage tests/unit/services/tour_ai tests/api/test_scene_from_upload.py tests/unit/services/test_storage_service.py tests/unit/services/test_storage_contract.py tests/api/test_ai_tour_upload.py tests/api/test_upload_endpoints.py tests/api/test_tour_property_link.py tests/api/test_tour_round1_api.py tests/unit/app/test_app_composition.py`, then `lint`, `types`. Baseline; OpenAPI.
 - [ ] **Step 5: Commit.** `feat(tour-media): derive web, VR and tiled panorama assets from R2 originals`.
 
 ### Task 7: GPU worker package, GPU adapter, signed webhook and world providers
@@ -685,7 +802,7 @@
   - `app/infrastructure/openapi.py`: scheme `GpuWebhookSignature` (apiKey, header `X-Tours-GPU-Signature`) for paths under `/api/v1/webhooks/gpu/`;
   - `tests/contract/test_openapi_contract.py` expectations;
   - `app/core/config.py`: GPU settings; add the secrets to `SECRET_FIELD_NAMES`;
-  - `handlers.py`: register the 8 GPU types, queue `gpu`, `max_attempts` 2;
+  - `handlers.py`: register the 8 GPU types, queue `gpu`, `max_attempts` 2, `on_cancel=cancel_gpu_external`;
   - `app/schemas/tour.py`: `GpuJobResult {outputs: dict[str, str], metrics: dict[str, Any], data: dict[str, Any]}` for the 8 types;
   - `app/worker/runner.py`: call `sweep_gpu_jobs` with the recovery tick;
   - `.gitignore`: `workers/gpu/.venv/`;
@@ -700,19 +817,22 @@
   - `WORLD_PROVIDER`: `"self_hosted"`.
 - **`gpu.py`.**
   - `class GpuBackend(Protocol)`: `name`; async `submit(GpuJobRequest) -> str`; async `poll(external_id) -> GpuPollStatus{state: queued|running|completed|failed|unknown, event: GpuEvent|None}`; async `cancel(external_id)`.
-  - `LocalFakeGpuBackend`: records `submitted: list[GpuJobRequest]`; `set_status(external_id, status)`.
+  - `LocalFakeGpuBackend`: records `submitted: list[GpuJobRequest]` and `cancelled: list[str]`; `set_status(external_id, status)`.
   - `ModalHttpGpuBackend`: `POST {base}/submit`, `GET {base}/status/{id}`, `POST {base}/cancel/{id}`. Uses `get_general_client()` and Modal proxy-auth headers. Live is NOT-RUN.
   - `get_gpu_backend()` raises `GpuNotConfiguredError` (503 `GPU_NOT_CONFIGURED`). `set_gpu_backend()` is for tests.
   - `sign_body(secret, body: bytes, *, timestamp: int) -> str` and `verify_signature(secret, body, header, *, now: int, tolerance_s=300) -> bool`.
   - `check_gpu_limits(job_type, params, input_sizes) -> None`. It raises 422 `GPU_LIMIT_EXCEEDED` with details `{limit, value}`. Rules: `video_duration_s ≤ 600` and every input ≤ 4 GiB for the video types; `len(plan.rooms) ≤ 15` for the floorplan types.
-  - `async build_gpu_request(db, job) -> GpuJobRequest`. Payload `{inputs: [{name, key}], outputs: [{name, content_type}], params}`. Inputs get signed GETs, outputs get signed PUTs to `job_key`, both valid for timeout + 1 h.
-  - `async dispatch_gpu_job(ctx) -> AwaitingExternal`: the deadline is `now + GPU_JOB_TIMEOUT_S + 300 s`.
+  - `async build_gpu_request(db, job) -> GpuJobRequest`. Payload `{inputs: [{name, key}], outputs: [{name, content_type}], params}`. It calls `ensure_tour_storage_prefix` for the job's tour. Inputs get signed GETs, outputs get signed PUTs to `job_key`, both valid for timeout + 1 h.
+  - `async dispatch_gpu_job(ctx) -> AwaitingExternal`: the deadline is `now + GPU_JOB_TIMEOUT_S + 300 s`. It maps `GpuNotConfiguredError` and `R2NotConfiguredError` to `NonRetryableJobError` (a retry cannot fix missing config; the final failure refunds the credits).
+  - `async cancel_gpu_external(job: AIJob) -> None`: the `on_cancel` hook of the 8 GPU specs. When `job.external_id` is set, it calls `get_gpu_backend().cancel(job.external_id)`. It catches `GpuNotConfiguredError` and transport errors and logs a warning. `cancel_ai_job` calls it after the commit (Task 2).
+  - **External jobs have no worker id.** After `mark_awaiting_external`, `locked_by` is NULL. `apply_gpu_event` and `sweep_gpu_jobs` call `complete_job(db, job_id, None, result, external_id=<stored external_id>)` and `fail_job(db, job_id, None, msg, retryable=…, external_id=<stored external_id>)`. This is the Task 2 owner guard for `worker_id=None`.
   - `async apply_gpu_event(db, event) -> tuple[AIJob, bool]`:
-    - Idempotent. A terminal job ignores the event and returns `applied=False`.
+    - Idempotent. A terminal job ignores the event and returns `applied=False`. A `pending` row (a retry cleared `external_id`) also ignores it.
+    - When the event has an `external_id`, it must equal the stored one (else the route gives 409). When it is null, the row must be a `processing` gpu row with a stored `external_id`.
     - `progress` updates the progress.
-    - `completed` stores `gpu_seconds` and `gpu_cost_usd`, runs `GPU_COMPLETION_HOOKS[job_type]` (empty now), then `complete`.
-    - `failed` maps to `fail_job(retryable=error.retryable)`.
-  - `async sweep_gpu_jobs(db, backend, *, now) -> int`. Handles `processing` gpu rows past `lease_until`: poll, and either apply the event or cancel and fail with `"GPU timeout"`.
+    - `completed` stores `gpu_seconds` and `gpu_cost_usd`, runs `GPU_COMPLETION_HOOKS[job_type]` (empty now), then `complete_job(worker_id=None, …)`.
+    - `failed` maps to `fail_job(worker_id=None, retryable=error.retryable, …)`.
+  - `async sweep_gpu_jobs(db, backend, *, now) -> int`. Handles `processing` gpu rows past `lease_until`: poll, and either apply the event or cancel and fail with `"GPU timeout"` (both with `worker_id=None`).
 - **Webhook route.** `POST /api/v1/webhooks/gpu/events`. No Bearer. The route reads the raw body and checks the signature.
   - An empty secret gives 503 `GPU_WEBHOOK_DISABLED`.
   - A bad or stale signature gives 401 `GPU_SIGNATURE_INVALID`.
@@ -725,7 +845,7 @@
   - `signing.py`.
   - `handlers.py`: `HANDLERS: dict[str, Callable]`. All 8 handlers raise `NotImplementedJob`.
   - `runner.run_job(request) -> GpuEvent`: checks the limits again; maps `NotImplementedJob` to a failed event `{code: "not_implemented", retryable: false}`.
-  - `runner.post_event(event, url, secret, *, client)`.
+  - `runner.post_event(event, url, secret, *, client)`. It retries up to 3 times (2 s, 4 s, 8 s) on 409 and 5xx; a 409 can come when the event arrives before `mark_awaiting_external` has stored the `external_id`. `sweep_gpu_jobs` polls the jobs that it still misses.
   - `cli`: `python -m tours360_gpu run <job.json> [--no-callback]`.
 - **`modal_app.py`.**
   - `modal.App("tours360-gpu")` with an image from the `Dockerfile`.
@@ -754,6 +874,9 @@
     - `test_webhook_on_cancelled_job_is_ignored`;
     - `test_webhook_bad_signature_401`;
     - `test_sweep_times_out_and_cancels`;
+    - `test_external_job_events_need_no_worker_id`: after `dispatch_gpu_job` and `mark_awaiting_external`, a `completed` webhook event completes the row (`locked_by` is NULL), and a `failed` event with `retryable=true` gives `pending` with `external_id=NULL`;
+    - `test_cancel_calls_gpu_backend_cancel`: a gpu row with `external_id` and `LocalFakeGpuBackend`. `cancel_ai_job` returns True, the row is `cancelled`, and `backend.cancelled == [external_id]`. With `GPU_BACKEND=disabled`, cancel still returns True;
+    - `test_dispatch_without_backend_is_non_retryable`: `GPU_BACKEND=disabled`. The worker fails the job once (no retry) and refunds;
     - `test_not_implemented_failure_refunds`;
     - `test_atlas_not_configured`;
     - `test_self_hosted_creates_world_and_gpu_job`.
@@ -766,7 +889,7 @@
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the gates.**
-  - `tests tests/unit/services/compute tests/unit/services/tour_ai/test_world_providers.py tests/api/test_gpu_webhook.py tests/contract/test_openapi_contract.py`, then `lint`, `types`.
+  - `tests tests/unit/services/compute tests/unit/services/tour_ai/test_world_providers.py tests/api/test_gpu_webhook.py tests/integration/tour_queue tests/contract/test_openapi_contract.py tests/unit/app/test_app_composition.py`, then `lint`, `types`.
   - `cd workers/gpu && uv run --python 3.13 python -m pytest -q && uv run ruff check src tests`.
   - Optional: `docker build -t tours360-gpu:local workers/gpu`. If you do not run it, report it as NOT-RUN.
   - Update the baseline; regenerate OpenAPI.
@@ -787,7 +910,11 @@
     - attach `worlds` to owner detail and public views through an explicit `TourWorld` query (there is no ORM relationship);
     - `PublicTourWithScenes.worlds` holds only `ready` worlds;
   - `app/schemas/tour.py`: `TourWithScenes.worlds: list[TourWorld] = []`, `PublicTourWithScenes.worlds: list[PublicTourWorld] = []`;
-  - `app/api/api_v1/endpoints/public.py` `_get_public_tour` and `app/api/share.py`: 404 when `moderation_status` is `flagged` or `rejected`.
+  - Hide flagged and rejected tours on every public path, with one rule `is_publicly_visible(tour)` (`moderation_status` not in `flagged`, `rejected`):
+    - `app/services/tour/tours.py` `get_tour`: the non-owner branch is `is_publicly_accessible and is_publicly_visible(tour)`, else `TourNotFoundException`. This one change covers `GET /api/v1/public/tours/{id}` (it calls `get_tour` directly), `_get_public_tour` (likes, events, embeds), `GET /api/v1/public/tours/{id}/scenes` (`get_scenes_page` calls `get_tour` with `user_id=None`), and the non-owner branch of the authenticated `GET /api/v1/tours/{tour_id}`. The owner still sees the tour and its `moderation_status`;
+    - `app/api/share.py` (`/share/tours/{tour_id}` builds its own query): 404 when `not is_publicly_visible(tour)`;
+    - `app/services/property/crud.py` `attach_tour_links`: add `Tour.moderation_status.not_in([flagged, rejected])` to the tour link query, so a property does not link to a hidden tour. The property detail cache stores the property before `attach_tour_links` runs, so a moderation change needs no cache invalidation.
+  - `app/services/tour/moderation.py` holds `is_publicly_visible` as a pure function and does not import `tour/tours.py`, so `tours.py` can import it without a cycle.
   - Register every new module.
 
 **Interfaces:**
@@ -834,10 +961,12 @@
   - `test_admin_grant_and_adjust`.
   - `test_admin_requires_admin` (403).
   - `test_flagged_tour_hidden_from_public_and_share`.
+  - `test_flagged_tour_hidden_on_every_public_path`: for `flagged` and for `rejected`, each gives 404: `GET /api/v1/public/tours/{id}`, `GET /api/v1/public/tours/{id}/scenes`, `GET /api/v1/tours/{id}` as another signed-in user, `GET /share/tours/{id}`. The owner `GET /api/v1/tours/{id}` still returns 200 with `moderation_status`.
+  - `test_property_tour_link_skips_flagged_tour`: a property whose only published public tour is flagged has `tour_id=None` and `tour_cover_pano_url=None` in the list and detail responses. After `approve`, both are set again.
   - `test_moderation_reject_requires_note`.
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/api/test_tour_worlds.py tests/api/test_plan_models.py tests/api/test_tours_admin.py tests/api/test_public_tour_moderation.py`, the existing `tests/api/test_tour*` and `tests/unit/services/test_tour*`, then `lint`, `types`. Baseline; OpenAPI.
+- [ ] **Step 4: Run the gates.** `tests tests/api/test_tour_worlds.py tests/api/test_plan_models.py tests/api/test_tours_admin.py tests/api/test_public_tour_moderation.py tests/api/test_tour_round1_api.py tests/api/test_tour_round2_api.py tests/api/test_tour_pass_b_api.py tests/api/test_tour_share_links.py tests/api/test_tour_property_link.py tests/api/test_tour_contract_api.py tests/unit/app/test_app_composition.py tests/contract/test_response_models.py`, then the existing `tests/unit/services/test_tour*`, then `lint`, `types`. Baseline; OpenAPI.
 - [ ] **Step 5: Commit.** `feat(tours-v2): add tour worlds, plan models, moderation and tours admin API`.
 
 ### Task 9: Tours-app deep link (WS7) and Splat Lab cleanup in `.wiki/` (E4)
@@ -857,6 +986,7 @@
   - `.wiki/api/index.md` (line 55): mark the `/lab` row "Removed 2026-08-08 (commit `d7f16cf`); routes no longer exist". Keep the row text readable as history;
   - `.wiki/reference/dependencies.md` (line 40): the `daytona` entry no longer says "splat lab"; add "(Splat Lab removed 2026-08-08)".
   - Do not change the iOS or Android identifiers of any app.
+- Test: `tests/unit/test_deeplinks_tours.py`, `tests/unit/test_wiki_splat_lab.py`. Deep-link routes are `include_in_schema=False`, so `docs/openapi.json` does not change.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_tours_app_defaults`: bundle id and package `app.agentpilot.tours360`, scheme `tours360`.
@@ -867,10 +997,10 @@
   - `test_assetlinks_has_tours_package`: empty fingerprints by default.
   - `test_fallback_page_tours_hides_store_button_and_uses_web_template`.
   - `test_wellknown_aasa` counts 5.
-  - `test_no_live_splat_lab_mentions`: every `.wiki` line that mentions "Splat Lab" also says "Removed".
+  - `test_no_live_splat_lab_mentions` (in `tests/unit/test_wiki_splat_lab.py`): every `.wiki` line that mentions "splat lab" (case-insensitive) also contains "removed" (case-insensitive). The planned `dependencies.md` text says "removed" in lower case, so a case-sensitive check would fail.
 - [ ] **Step 2: Run.** Expect FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/test_deeplinks.py tests/unit/app/test_mcp_lifespan.py tests/contract/test_postman_docs.py`, then `lint`, `types`.
+- [ ] **Step 4: Run the gates.** `tests tests/unit/test_deeplinks.py tests/unit/test_deeplinks_tours.py tests/unit/test_wiki_splat_lab.py tests/unit/app/test_mcp_lifespan.py tests/contract/test_postman_docs.py tests/unit/app/test_app_composition.py`, then `lint`, `types`.
 - [ ] **Step 5: Commit.** `feat(deeplinks): add tours app create link; mark Splat Lab as removed in wiki`.
 
 ### Task 10: Docs, OpenAPI, repo contract and full lane gates
@@ -878,13 +1008,21 @@
 **Files:**
 - Create: `docs/tours-v2.md`. It covers:
   - the queue: states, lease, heartbeat, retry and backoff, recovery, cancel, and the handler registry;
-  - the worker service: start command, forced env, DB pool sum across services, and the Railway Config-as-Code deprecation (read until 2027-01-01) with the IaC migration as an open item;
+  - the worker service:
+    - Railway does not read Config as Code for a new service, so there is no worker config file. `apply_worker_env` sets the pools (main 2/0 for queue bookkeeping, background `WORKER_CONCURRENCY + 1`/0 for handlers) and the scheduler flags in code;
+    - setup steps for the Railway dashboard: same repo and Dockerfile, start command `python -m app.worker`, restart policy `ALWAYS`, no health check, no pre-deploy command, env (the shared API variables, `WORKER_CONCURRENCY`, `DB_REPLICA_COUNT=1`, `DB_RESERVED_CLIENT_SLOTS` = 12 × API replicas);
+    - the same setup as a `.railway/railway.ts` snippet (`service("worker", { start: "python -m app.worker", env: {…} })`), documentation only. Warn that `railway config apply` deletes every resource that the file omits, so the file must list every service of the project before anyone applies it; take the restart-policy key from the Railway IaC reference;
+    - the DB pool sum: API `12 × DB_REPLICA_COUNT` + worker `worker_client_total(WORKER_CONCURRENCY)` ≤ `DB_POOLER_CLIENT_BUDGET`; `railway.toml` `DB_RESERVED_CLIENT_SLOTS=5`;
+    - the Railway Config-as-Code deprecation for the API service (read until 2027-01-01) with the IaC migration as an open item;
+    - the deploy order (see "Open items");
   - the GPU contract and signing;
   - the R2 layout and CORS JSON for both buckets;
   - the tiles layout and PSV mapping;
   - quotas: tiers, grants, costs, the 402 envelope;
   - schema v2 and the publish rule;
-  - the `/ws/user` cross-process limitation;
+  - `/ws/jobs/{id}` (1 s row poll) and `/ws/user` (5 s poll of the caller's newly finished jobs; same `notification` frames as before; no notice for `cancelled`);
+  - hotspot `auto_source` rules and scene readiness (`SCENE_NOT_READY`);
+  - moderation: a flagged or rejected tour gives 404 on every public path;
   - the DPDP purge scope and its limits.
 - Modify:
   - `docs/repo-contract.json`: `required_docs` += `docs/tours-v2.md`; check `top_level_paths`;
@@ -893,6 +1031,12 @@
   - `AGENTS.md`: key files rows, the new entities and enums, `python -m app.worker`, the GPU worker folder. Keep it short;
   - `.env.example`: every new env var with a placeholder;
   - `docs/openapi.json`.
+- Contract notes for the other lanes (return them in the task output; do not edit other repos):
+  - web, mobile and admin: the quota error code is `QUOTA_EXCEEDED` (HTTP 402), not `quota_exceeded`. The design goal says `quota_exceeded`; the repo convention is UPPER_SNAKE for every envelope code, so clients must match `QUOTA_EXCEEDED`;
+  - web: `/ws/user` job notices now come from a 5 s poll (same frame shape), so a notice can arrive up to about 5 s after the job ends; `cancelled` jobs send no notice;
+  - web and mobile: `POST /scenes/from-upload` stores `provenance=null` when the body has none; send the known provenance. `pano_original` uploads accept JPEG, PNG and WebP only (convert HEIC on the device);
+  - web and mobile: show `auto_source` `geometry` and `llm` hotspots as "estimated"; a position or target update by the owner sets `manual`;
+  - web, VR and web-ui: a flagged or rejected tour gives 404 on public paths, and a property does not link to it.
 
 - [ ] **Step 1: Write the docs.**
 - [ ] **Step 2: Run** `uv run python scripts/generate_openapi.py`, then `git diff --exit-code docs/openapi.json` after the commit. Run `uv run python scripts/validate_docs_contracts.py`.
@@ -922,9 +1066,9 @@
 3. **Real Cloudflare R2:** presigned PUT and multipart against R2, the bucket CORS rules (`wrangler r2 bucket cors put`), and the custom domain `media.360ghar.com`. There are no R2 buckets or keys. Moto covers the S3 API only.
 4. **Live Cloudinary upload and delete** (derive variants, `delete_by_prefix`). Tests mock the SDK.
 5. **Railway:**
-   - creating the worker service, its deploy, and its Config File path setting. Until it runs, queued tour AI jobs stay `pending` (see the deploy order in the open items);
+   - creating the worker service in the Railway dashboard (or through IaC), with the start command, restart policy and env from `docs/tours-v2.md`, and its deploy. Railway does not read Config as Code for a new service. Until the worker runs, queued tour AI jobs stay `pending` (see the deploy order in the open items);
    - the pooler budget under production load;
-   - the migration of both services from deprecated Config-as-Code to Infrastructure-as-Code (`railway config migrate`). It needs project access, and deploys are prohibited.
+   - the migration of the API service from deprecated Config-as-Code to Infrastructure-as-Code (`railway config migrate`), and adding the worker to that IaC file. It needs project access, and deploys are prohibited.
 6. **Hosted Supabase migrations** (`scripts/run_supabase_migrations.py` against dev or prod). The brief prohibits them. The migrations run only on the local `drift_db_lane` and `test_db_lane`.
 7. **Deep-link checks on devices:** AASA and assetlinks served on `https://api.360ghar.com` with the real Apple team ID and the tours app signing fingerprint, and Universal or App Link verification on iOS and Android. They need production config and devices.
 8. **Live Agnes calls** in the moved handlers. Tests mock the provider.
@@ -932,9 +1076,35 @@
 
 ## Open items for the user
 
-- **Deploy order.** After Task 3, the API only enqueues tour AI jobs. No job runs until the worker service exists. Create and deploy the Railway worker service (`railway.worker.toml`, `python -m app.worker`) before or together with the API deploy that contains Task 3. Creating that service is NOT-RUN here.
+- **Deploy order.** After Task 3, the API only enqueues tour AI jobs. No job runs until the worker service exists. The worker has no pre-deploy command, so the API deploy runs the migrations.
+  1. Deploy the API release that contains Tasks 1–3. Its `preDeployCommand` (`scripts/run_supabase_migrations.py`) adds the queue columns before the new API starts.
+  2. Create the worker service (dashboard setup in `docs/tours-v2.md`) and deploy the same commit together with that API release. If the worker starts before the migration has run, it waits with backoff for the `ai_jobs` queue columns (`wait_for_queue_schema`) and does not exit, so it does not restart-loop.
+  3. Jobs that the new API enqueues before the worker runs stay `pending` and run when it starts. Rows that an old API process wrote during the rolling deploy have no payload; recovery fails them after `JOB_STALE_PROCESSING_S` if the old process did not finish them.
+  - Creating and deploying that service is NOT-RUN here.
 
 - The credit numbers and tier grants are provisional and need your decision before launch.
 - Account deletion (`delete_user_account`) does not purge the user's tour media yet. Neither do wizard uploads in `uploads/{user_id}`.
-- `/ws/user` job-completion frames reach only sockets in the process that finished the job. Clients use `/ws/jobs/{id}` or `GET /ai/jobs/{id}`. Redis pub/sub can fix this when Redis is live.
-- Railway Config-as-Code stops being read on 2027-01-01. Both services must move to Infrastructure-as-Code before that date.
+- `/ws/user` job notices come from a 5 s poll of `ai_jobs`, so they work with more than one API replica. Redis pub/sub can replace the poll later. Other `/ws/user` notifications still reach only sockets in the process that sends them.
+- Railway Config-as-Code stops being read on 2027-01-01. The API service must move to Infrastructure-as-Code before that date. The worker never used Config as Code; add it to the same IaC file when the project migrates.
+- HEIC panorama originals are not accepted. If HEIC upload is needed, decide on a decoder (for example `pillow-heif`) and check its licence first.
+
+## Decision Log
+
+Revision of 2026-12-16 after the plan review. Each entry gives the review finding, the decision and the reason. No finding was rejected.
+
+- **D1 (finding 1, worker DB pool).** Queue bookkeeping runs on `AsyncSessionLocal` (main pool 2/0). Handlers keep the background pool, sized `WORKER_CONCURRENCY + 1`/0 in code. Each runner holds one background session for its whole run and opens no second one (checked in `background.py`, `scene_analysis.py`, `hotspot_suggestions.py`, `stitch.py`), so one spare connection is enough. The worker refuses to start when the background pool is smaller than the concurrency. The worker total is 5 at concurrency 2; `railway.toml` reserves 5 for it, and the worker reserves 12 for the API. Main 2/0 instead of the suggested 1/0 gives heartbeats a second connection while a recovery pass runs.
+- **D2 (finding 2, Railway config).** Railway does not read Config as Code for a new service (docs.railway.com/infrastructure-as-code). `railway.worker.toml` is dropped. `apply_worker_env` sets the pools and scheduler flags in code; it keeps `DB_REPLICA_COUNT` and `DB_RESERVED_CLIENT_SLOTS` from the service env when they are set, because they describe the deployment. No `.railway/railway.ts` is added to the repo: `railway config apply` deletes every resource that the file omits, and the page gives no restart-policy key. The IaC snippet stays in `docs/tours-v2.md` with that warning. The pool test reads `WORKER_FORCED_ENV` and `railway.toml`.
+- **D3 (finding 3, deploy order).** The API deploy runs the migrations; the worker deploys with that API release and waits with backoff for the queue columns.
+- **D4 (finding 4, moderation).** The rule sits in the non-owner branch of `get_tour`, which covers four routes at once; `share.py` and the property tour link query add it separately. `attach_tour_links` runs after the property detail cache read, so no cache invalidation is needed.
+- **D5 (findings 5 and 9, duplicate and `auto_source`).** `duplicate_tour` copies the v2 scene and hotspot fields and `vr_url`, but not `storage_prefix` or moderation state. `auto_source` follows the table in "Hotspot `auto_source` rules". An owner position or target update is the confirm action.
+- **D6 (findings 6 and 7, purge).** The guard and the cascade read scene URLs, tour thumbnails, floor plan images and world URLs. The prefix is set lazily on the first upload or GPU job, so a tour without R2 use has no prefix. The Cloudinary part runs without R2. A tour with a prefix and no R2 config ends `failed` after its retries, so an admin sees that R2 objects remain (DPDP).
+- **D7 (finding 8, legacy rows).** Refined: `claim_next_job` skips rows with `payload IS NULL` instead of failing them, and recovery fails them (pending or processing) without retry only after `JOB_STALE_PROCESSING_S`. Failing them at once could race an old API process that still runs the job in memory during a rolling deploy. `enqueue_job` stores `{}` for an empty payload, so NULL marks legacy rows only.
+- **D8 (findings 10 and 11, GPU cancel and external jobs).** `JobSpec.on_cancel` carries the GPU cancel call, so `jobs.py` does not import `compute/gpu.py` (no import cycle). The call runs after the commit and is best effort. `complete_job` and `fail_job` accept `worker_id=None` with a matching `external_id`. A retryable failure clears `external_id`. `dispatch_gpu_job` maps missing GPU or R2 config to `NonRetryableJobError`.
+- **D9 (finding 12, provenance).** `SceneFromUpload.provenance` is optional and defaults to `null`, not `camera_360`. Chosen over "required" so that existing clients that do not know the field still work.
+- **D10 (finding 13, HEIC).** HEIC is removed from `pano_original`. No HEIC decoder is added in this phase; a decoder needs a licence check first (open item).
+- **D11 (finding 14, scenes not ready).** Public paths and tour-wide runners skip scenes with `image_url = ""`; single-scene AI jobs give 409 `SCENE_NOT_READY` before the enqueue, so no credits are reserved. The non-owner `total` count and the property cover subquery use the same filter.
+- **D12 (finding 15).** Task 1 updates `test_ai_job_type_enum_lists_the_written_types` to the 21 values.
+- **D13 (finding 16).** `test_ws_sees_commits_from_another_session` commits through `committed_session_factory` and runs in `tests/integration/tour_queue/`, where that fixture lives. The poll loop reads through `_poll_session_factory`, which the test points at the test engine.
+- **D14 (finding 17, `/ws/user`).** `/ws/user` polls the caller's newly finished jobs every 5 s and sends the same `notification` frames, so the web `Header` keeps its job notices on every replica. `update_job_status` no longer broadcasts, so there are no duplicate frames.
+- **D15 (finding 18).** The 2:1 panorama bound applies only to `TOUR_ORIGINAL`, `SCENE_ORIGINAL`, `SCENE_WEB` and `GENERIC_UPLOAD`. The wiki test compares without case.
+- **D16 (finding 19).** The code stays `QUOTA_EXCEEDED` (repo convention). Task 10 returns it as a contract note to the web, mobile and admin lanes.
