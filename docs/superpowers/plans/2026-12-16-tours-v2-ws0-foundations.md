@@ -38,8 +38,9 @@
 - **Agnes only.** Moved handlers keep calling `get_ai_provider`. Tests mock the provider.
 - **No live external calls in tested code.** This covers R2, Cloudinary, Modal, Agnes and OSM. Use fakes and mocks. R2 integration tests run against the local moto server and skip when `TOURS_S3_TEST_ENDPOINT` is unset.
 - **Capture mode.** It stays a parameter. Never record a default capture mode. Never fill the M5 gate table.
+- **Gate script.** `G=/Users/sakshammittal/.claude-personal/projects/-Users-sakshammittal-Documents-Personal--360ghar-360ghar/97b1365b-cb9c-42d8-bb52-8c93438da179/tours-v2/bin/backend_gates.sh`. The old scratchpad (`/private/tmp/claude-501/…/scratchpad`) is retired; do not use it. In this plan, `… backend_gates.sh` means `$G`. Write scratch files (gate logs, probes) under `/Users/sakshammittal/.claude-personal/projects/-Users-sakshammittal-Documents-Personal--360ghar-360ghar/97b1365b-cb9c-42d8-bb52-8c93438da179/tours-v2/lanes/backend/`, never inside the repo. The full-suite baseline at `21079e5` (5395 passed, 2 skipped) is `…/tours-v2/backend_baseline.log`.
 - **Per-task gates.** Each task runs these from the repo root:
-  - `GATES_DB=test_db_lane DRIFT_DB=drift_db_lane /private/tmp/claude-501/s/346214801122/scratchpad/bin/backend_gates.sh tests <task test paths>`
+  - `GATES_DB=test_db_lane DRIFT_DB=drift_db_lane "$G" tests <task test paths>`
   - the same script with `lint`, then with `types`, then with `drift` when models or migrations change;
   - `uv run python scripts/validate_docs_contracts.py`;
   - `uv run ruff format --check <files you wrote>`. The repo has no `[tool.ruff.format]`, so this is advisory: report any diff, but do not reformat files you did not write.
@@ -253,7 +254,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - The `monthly_grant` row is inserted lazily, once per user and period, on balance read or reserve (`ON CONFLICT DO NOTHING` on the partial unique index).
   - An admin adjustment applies to the current period.
 - **Reserve.** In the same transaction as the job insert, after `SELECT … FOR UPDATE` on the user's `tour_entitlements` row, which is created lazily. The reserve row is `delta = −cost`. When `balance < cost`, raise `QuotaExceededError`.
-- **Refund.** Once, when a job reaches final `failed` or `cancelled`. Not on a retry. The refund row is `delta = +cost`, with the period of its reserve row. Idempotency comes from `uq_ai_credit_ledger_job_reason`.
+- **Refund.** Once, when a job reaches final `failed` or `cancelled`. Not on a retry. The refund row is `delta = +cost`, with the period of its reserve row. Idempotency comes from `uq_ai_credit_ledger_job_reason`. A job without a reserve row (cost 0, `charge=False`, or a legacy row from before Task 4) gets no refund row.
 - **Error.** `QuotaExceededError` is HTTP 402 with code `QUOTA_EXCEEDED`. Its message is `Not enough tour credits for <job_type>: needs <cost>, balance <balance>. Credits reset on <YYYY-MM-DD>.` Its details are `{reason: "insufficient_credits", job_type, cost, balance, tier, monthly_grant, period, resets_at}`.
 - **Costs** (`JOB_CREDIT_COSTS`, provisional):
 
@@ -600,6 +601,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - `test_parallel_reserves_respect_balance`: balance 10, cost 10, two parallel `enqueue_job` calls. Exactly one row is left.
   - `test_final_failure_refunds_once`: `fail_job(retryable=False)` twice gives one refund row.
   - `test_retry_does_not_refund`.
+  - `test_no_refund_without_reserve`: the final failure of a `charge=False` job and of a legacy row (no reserve row) writes no ledger row.
   - `test_cancel_refunds`.
   - `test_refund_uses_reserve_period` (freezegun across a month change).
   - `test_admin_grant_overrides_role`.
@@ -1041,7 +1043,8 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - [ ] **Step 1: Write the docs.**
 - [ ] **Step 2: Run** `uv run python scripts/generate_openapi.py`, then `git diff --exit-code docs/openapi.json` after the commit. Run `uv run python scripts/validate_docs_contracts.py`.
 - [ ] **Step 3: Run the full lane gates.**
-  - `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 GATES_DB=test_db_lane DRIFT_DB=drift_db_lane /private/tmp/claude-501/s/346214801122/scratchpad/bin/backend_gates.sh all`.
+  - `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 GATES_DB=test_db_lane DRIFT_DB=drift_db_lane "$G" all`.
+  - Compare the counts with the baseline log (5395 passed, 2 skipped at `21079e5`). The new count must be the baseline plus the new tests, with no new failure.
   - `CONTRACT_DRIFT_DATABASE_URL=postgresql://test_user:test_password@localhost:55432/drift_db_lane uv run python -m pytest -q tests/contract`.
   - `cd workers/gpu && uv run --python 3.13 python -m pytest -q`.
   - Record the pass and fail counts. Fix every failure that this lane caused. If a failure is in code that this lane did not touch, report it with its output and the reason. Do not hide it.
@@ -1108,3 +1111,7 @@ Revision of 2026-12-16 after the plan review. Each entry gives the review findin
 - **D14 (finding 17, `/ws/user`).** `/ws/user` polls the caller's newly finished jobs every 5 s and sends the same `notification` frames, so the web `Header` keeps its job notices on every replica. `update_job_status` no longer broadcasts, so there are no duplicate frames.
 - **D15 (finding 18).** The 2:1 panorama bound applies only to `TOUR_ORIGINAL`, `SCENE_ORIGINAL`, `SCENE_WEB` and `GENERIC_UPLOAD`. The wiki test compares without case.
 - **D16 (finding 19).** The code stays `QUOTA_EXCEEDED` (repo convention). Task 10 returns it as a contract note to the web, mobile and admin lanes.
+- **D17 (completion pass, 2026-12-16).** The revision above stopped at a usage limit after commit `f9a0532`. A second pass checked each of the 19 findings against this file and against the code. All 19 are fixed by D1–D16. The code facts were checked again: `get_scenes_page` and both public tour routes call `get_tour` with `user_id=None`; `attach_tour_links` holds the cover subquery and the tour link query; the four AI hotspot write paths exist under the names in the `auto_source` table; every tour AI runner opens one `get_bg_session_factory()` session; `ai_jobs.updated_at` has an update trigger, so the legacy stale window works; the API pool total in `railway.toml` is 8+2+2+0 = 12. The pass also made these changes:
+  - The gate script path moves from the retired scratchpad to the `tours-v2/bin/` path (brief, "Path change"). Scratch files go under `tours-v2/lanes/backend/`.
+  - The full-suite step compares its counts with the baseline log.
+  - Quota rules: a job without a reserve row gets no refund. Task 4 adds `test_no_refund_without_reserve`.
