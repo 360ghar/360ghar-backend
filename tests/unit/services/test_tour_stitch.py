@@ -163,10 +163,10 @@ class TestRunSceneStitch:
         }
 
         async def slow_refresh(**_kwargs):
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(1.0)
 
         with (
-            patch.object(stitch, "STITCH_TIMEOUT_SECONDS", 0.05),
+            patch.object(stitch, "STITCH_TIMEOUT_SECONDS", 0.5),
             patch("app.services.tour_ai.stitch.get_bg_session_factory", return_value=factory),
             patch(
                 "app.services.tour_ai.stitch._download_image_bytes",
