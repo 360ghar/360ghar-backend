@@ -6,8 +6,9 @@ it. The public paths use ``is_publicly_visible`` (a loaded tour) or
 ``publicly_visible_clause`` (a SQL filter), so there is one rule:
 
 - ``tours.get_tour`` (non-owner branch): ``GET /public/tours/{id}`` and its
-  scenes, likes and events, and the signed-in non-owner tour, scene and floor
-  plan reads;
+  scenes, likes and events, and the signed-in non-owner reads of the tour, its
+  scenes page and its floor plans page (a single scene or floor plan by id is
+  owner only);
 - ``app/api/share.py``: ``/share/tours/{id}`` and ``/v/{code}``;
 - ``property/crud.attach_tour_links``: the tour link and cover of a property.
 

@@ -370,6 +370,48 @@ async def test_admin_moderation_queue_and_actions(
         assert gone.status_code == 404, gone.text
 
 
+async def test_admin_moderation_queue_pages_with_cursor(admin_client, db_session, test_user):
+    # A tour without moderated_at sorts by created_at (now): after _T0, before tomorrow.
+    first = await _tour(db_session, test_user, TourModerationStatus.flagged, moderated_at=_T0)
+    second = await _tour(
+        db_session,
+        test_user,
+        TourModerationStatus.flagged,
+        moderated_at=_T0 + timedelta(minutes=5),
+    )
+    third = await _tour(db_session, test_user, TourModerationStatus.flagged)
+    fourth = await _tour(
+        db_session,
+        test_user,
+        TourModerationStatus.flagged,
+        moderated_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    url = "/api/v1/admin/tours/moderation"
+
+    seen: list[str] = []
+    cursor: str | None = None
+    for _ in range(5):
+        params: dict[str, object] = {"limit": 1, "include_total": "true"}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = await admin_client.get(url, params=params)
+        assert page.status_code == 200, page.text
+        body = page.json()
+        assert body["total"] == 4
+        seen.extend(item["tour_id"] for item in body["items"])
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == [first, second, third, fourth]
+
+    page = await admin_client.get(url, params={"limit": 1})
+    other_filter = await admin_client.get(
+        url, params={"limit": 1, "status": "rejected", "cursor": page.json()["next_cursor"]}
+    )
+    assert other_filter.status_code == 422, other_filter.text
+    assert other_filter.json()["error"]["code"] == "INVALID_CURSOR"
+
+
 async def test_moderation_reject_requires_note(admin_client, db_session, test_user):
     tour_id = await _tour(db_session, test_user, TourModerationStatus.flagged)
 
