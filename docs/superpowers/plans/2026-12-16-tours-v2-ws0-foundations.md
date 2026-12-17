@@ -1167,6 +1167,14 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - Full suite: 5925 passed, 2 skipped, 0 failed, 31 warnings, in 780 s. Baseline at `21079e5`: 5395 passed, 2 skipped, 29 warnings. The lane adds 530 tests. The 2 skips are the same as at the baseline (`test_enum_parity.py` and `test_schema_drift.py` without `CONTRACT_DRIFT_DATABASE_URL`). The 2 new warnings are the S30 `SAWarning` of `test_public_tour_moderation.py`. The moto tests in `tests/integration/r2/` ran (8 passed, not skipped).
   - `tests/contract` with `CONTRACT_DRIFT_DATABASE_URL=…/drift_db_lane` (D90): 446 passed, none skipped.
   - `workers/gpu`: 64 passed; `ruff check src tests` passed.
+- **S39 (lane review fixes, gates).** After commit `ce183a2` (D91–D93), `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 GATES_DB=test_db_lane DRIFT_DB=drift_db_lane "$G" all -rs` with a new `MYPY_CACHE_DIR` (log `tours-v2/lanes/backend/fix_all.log`):
+  - `lint`: passed.
+  - `types`: the same 13 errors in the 7 files of S2. No new error. The script exits 1, as at the baseline.
+  - `drift`: `OK: models match the database (allowlisted differences: 1)`.
+  - Full suite: 5936 passed, 2 skipped, 0 failed, 31 warnings, in 1077 s. That is S38 plus the 11 new tests. The 2 skips are the same as in S38. The moto tests in `tests/integration/r2/` ran (8 passed).
+  - `workers/gpu`: 64 passed; `ruff check src tests` passed.
+  - `scripts/generate_openapi.py` then `git diff --exit-code docs/openapi.json`: no diff (the duplicate route text changed in `ce183a2`).
+  - Before the fixes, the 5 new purge cases and `test_a_job_that_ends_at_once_still_fails_its_world` failed on the old code (the files were put back to `HEAD` for one run each, then restored).
 
 ## Decision Log
 
