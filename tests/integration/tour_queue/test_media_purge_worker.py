@@ -1,0 +1,165 @@
+"""tour_media_purge through the real worker: claim, handler, stored result, retries.
+
+The tests in ``tests/unit/services/tour_media`` call the handler directly. Here
+``Worker.run_once`` claims the row that ``delete_tour`` queued, runs the
+registered handler and writes the row, with real commits.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
+
+import pytest
+from sqlalchemy import func, select, update
+
+from app.core.config import settings
+from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, TourStatus, TourVisibility
+from app.models.tour_credits import AICreditLedger
+from app.models.tours import AIJob, Tour
+from app.services.r2 import InMemoryObjectStore, set_object_store
+from app.services.tour.tours import delete_tour
+from app.services.tour_media import purge
+from app.worker.runner import Worker
+
+pytestmark = pytest.mark.asyncio
+
+PREFIX = "a1b2c3d4e5f6a7b8c9d0e1f2"
+
+
+def _worker(factory) -> Worker:
+    return Worker(
+        worker_id="purge-worker",
+        queues=[AIJobQueue.cpu],
+        concurrency=1,
+        poll_interval_s=0.01,
+        lease_s=120,
+        heartbeat_s=3600,
+        recovery_interval_s=3600,
+        session_factory=factory,
+    )
+
+
+@pytest.fixture
+def cloudinary() -> Iterator[MagicMock]:
+    service = MagicMock()
+    service.delete_by_prefix.return_value = 3
+    with patch.object(purge, "get_cloudinary_service", return_value=service):
+        yield service
+
+
+@pytest.fixture
+def bg_sessions(committed_session_factory) -> Iterator[None]:
+    with patch.object(purge, "get_bg_session_factory", lambda: committed_session_factory):
+        yield
+
+
+async def _deleted_tour_job(factory, user) -> tuple[str, str]:
+    """A committed tour with a prefix, deleted with ``delete_tour``. Returns (tour id, job id)."""
+    tour_id = str(uuid.uuid4())
+    async with factory() as db:
+        db.add(
+            Tour(
+                id=tour_id,
+                user_id=user.id,
+                title="Worker Purge Tour",
+                status=TourStatus.draft,
+                is_public=False,
+                visibility=TourVisibility.private,
+                storage_prefix=PREFIX,
+            )
+        )
+        await db.commit()
+    async with factory() as db:
+        await delete_tour(db, tour_id, user.id)
+    async with factory() as db:
+        job_id = (
+            await db.execute(
+                select(AIJob.id).where(
+                    AIJob.tour_id == tour_id, AIJob.job_type == AIJobType.tour_media_purge.value
+                )
+            )
+        ).scalar_one()
+    return tour_id, job_id
+
+
+async def _job(factory, job_id: str) -> AIJob:
+    async with factory() as db:
+        return (await db.execute(select(AIJob).where(AIJob.id == job_id))).scalar_one()
+
+
+async def test_worker_runs_the_purge_and_stores_the_result(
+    committed_session_factory, committed_user, cloudinary, bg_sessions
+):
+    store = InMemoryObjectStore()
+    set_object_store(store)
+    try:
+        await store.put_bytes(
+            store.private_bucket, f"t/{PREFIX}/originals/a.jpg", b"x", content_type="image/jpeg"
+        )
+        await store.put_bytes(
+            store.public_bucket, f"t/{PREFIX}/scenes/s/r1/a.jpg", b"y", content_type="image/jpeg"
+        )
+        tour_id, job_id = await _deleted_tour_job(committed_session_factory, committed_user)
+
+        assert await _worker(committed_session_factory).run_once() is True
+    finally:
+        set_object_store(None)
+
+    job = await _job(committed_session_factory, job_id)
+    assert job.status == AIJobStatus.completed.value
+    assert job.cost_credits == 0
+    assert job.result == {
+        "tour_id": tour_id,
+        "r2_private_deleted": 1,
+        "r2_public_deleted": 1,
+        "cloudinary_deleted": 3,
+        "r2_skipped_reason": None,
+        "cloudinary_skipped_reason": None,
+        "skipped_reason": None,
+    }
+    assert store.keys(store.private_bucket) == []
+    assert store.keys(store.public_bucket) == []
+
+
+async def test_worker_retries_then_fails_when_r2_is_not_configured(
+    committed_session_factory, committed_user, cloudinary, bg_sessions, monkeypatch
+):
+    """Prefix set and no R2: each attempt runs Cloudinary, then the job retries and ends failed.
+
+    The job costs 0 credits, so the failure writes no refund row.
+    """
+    set_object_store(None)
+    monkeypatch.setattr(settings, "R2_ACCESS_KEY_ID", "")
+    _, job_id = await _deleted_tour_job(committed_session_factory, committed_user)
+    worker = _worker(committed_session_factory)
+
+    for attempt in (1, 2, 3):
+        assert await worker.run_once() is True
+        job = await _job(committed_session_factory, job_id)
+        assert job.attempts == attempt
+        assert f"R2 not configured; objects under t/{PREFIX}/ remain" in (job.error_message or "")
+        if attempt < 3:
+            assert job.status == AIJobStatus.pending.value
+            async with committed_session_factory() as db:
+                await db.execute(
+                    update(AIJob)
+                    .where(AIJob.id == job_id)
+                    .values(run_after=func.now() - timedelta(seconds=1))
+                )
+                await db.commit()
+
+    assert job.status == AIJobStatus.failed.value
+    assert job.max_attempts == 3
+    assert cloudinary.delete_by_prefix.call_count == 3
+    async with committed_session_factory() as db:
+        ledger = (
+            await db.execute(
+                select(func.count())
+                .select_from(AICreditLedger)
+                .where(AICreditLedger.job_id == job_id)
+            )
+        ).scalar_one()
+    assert ledger == 0
