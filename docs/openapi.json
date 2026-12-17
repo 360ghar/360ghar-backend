@@ -22507,7 +22507,7 @@
           "scenes"
         ],
         "summary": "Stitch scene frames",
-        "description": "Stitch captured frames into a panorama for a scene in the cloud.\n\nWith per-frame metadata (`frames` + `camera_profile`) the metadata-driven\nequirect blend runs and the scene image is replaced only when quality\nvalidation passes. Legacy requests (frame_urls only) use the OpenCV\npath. Returns a job ID for tracking progress (also broadcast over the\njobs WebSocket).",
+        "description": "Stitch captured frames into a panorama for a scene in the cloud.\n\nWith per-frame metadata (`frames` + `camera_profile`) the metadata-driven\nequirect blend runs and the scene image is replaced only when quality\nvalidation passes. Legacy requests (frame_urls only) use the OpenCV\npath. Returns a job ID for tracking progress (also broadcast over the\njobs WebSocket). The job reserves tour credits; too few credits give 402\nQUOTA_EXCEEDED.",
         "operationId": "stitch_scene_api_v1_scenes__scene_id__stitch_post",
         "parameters": [
           {
@@ -22537,6 +22537,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AIJobResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Not enough tour credits for the job (code QUOTA_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -24347,6 +24367,26 @@
               }
             }
           },
+          "402": {
+            "description": "Not enough tour credits for the job (code QUOTA_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -24405,6 +24445,26 @@
               }
             }
           },
+          "402": {
+            "description": "Not enough tour credits for the job (code QUOTA_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -24439,7 +24499,7 @@
           "ai"
         ],
         "summary": "Generate tour",
-        "description": "Generate a new tour from uploaded 360 images using AI.\n\nAccepts multipart/form-data with image files and tour options.\nImages are uploaded to storage and then processed by AI to:\n- Detect room types\n- Generate scene titles and descriptions\n- Optionally suggest hotspot placements using spatial doorway detection",
+        "description": "Generate a new tour from uploaded 360 images using AI.\n\nAccepts multipart/form-data with image files and tour options.\nImages are uploaded to storage and then processed by AI to:\n- Detect room types\n- Generate scene titles and descriptions\n- Optionally suggest hotspot placements using spatial doorway detection\n\nThe credits are checked before the upload. Too few credits give 402\nQUOTA_EXCEEDED and nothing is uploaded.",
         "operationId": "generate_tour_api_v1_ai_tours_generate_post",
         "requestBody": {
           "required": true,
@@ -24458,6 +24518,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TourGenerationResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Not enough tour credits for the job (code QUOTA_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -24516,6 +24596,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AIJobResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Not enough tour credits for the job (code QUOTA_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -24591,6 +24691,73 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AIJobResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Not enough tour credits for the job (code QUOTA_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/credits": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "Get tour credits",
+        "description": "Get the caller's tour credits for the current UTC month.\n\nReturns the tier, the monthly grant, the balance, the credits used,\nrefunded and adjusted this month, the time of the next reset, and the\ncost of each job type. Credits do not roll over to the next month.",
+        "operationId": "get_tour_credits_api_v1_ai_credits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TourCreditSummary"
                 }
               }
             }
@@ -66944,6 +67111,73 @@
         "title": "TourCreate",
         "description": "Schema for creating a tour. New tours are drafts. status changes only through publish."
       },
+      "TourCreditSummary": {
+        "properties": {
+          "tier": {
+            "$ref": "#/components/schemas/TourTier"
+          },
+          "monthly_grant": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Monthly Grant",
+            "description": "Credits granted each month."
+          },
+          "period": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+            "title": "Period",
+            "description": "Current UTC month, YYYY-MM."
+          },
+          "balance": {
+            "type": "integer",
+            "title": "Balance",
+            "description": "Credits left this month. Can be negative after an adjustment."
+          },
+          "used": {
+            "type": "integer",
+            "title": "Used",
+            "description": "Credits reserved by jobs this month."
+          },
+          "refunded": {
+            "type": "integer",
+            "title": "Refunded",
+            "description": "Credits given back for failed or cancelled jobs."
+          },
+          "adjusted": {
+            "type": "integer",
+            "title": "Adjusted",
+            "description": "Sum of admin adjustments this month."
+          },
+          "resets_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Resets At",
+            "description": "Start of the next month (UTC), when credits reset."
+          },
+          "costs": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Costs",
+            "description": "Credit cost of each job type."
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "monthly_grant",
+          "period",
+          "balance",
+          "used",
+          "refunded",
+          "adjusted",
+          "resets_at",
+          "costs"
+        ],
+        "title": "TourCreditSummary",
+        "description": "The caller's tour credits in the current UTC month.\n\n``balance`` = this month's grant − ``used`` + ``refunded`` + ``adjusted``.\n``monthly_grant`` is the grant of the tier (or the grant an admin set).\nA change of it applies from the next month when this month's grant is\nalready given. ``costs`` is the credit cost of each job type."
+      },
       "TourEventPayload": {
         "properties": {
           "event_type": {
@@ -67353,6 +67587,17 @@
           "archived"
         ],
         "title": "TourStatus"
+      },
+      "TourTier": {
+        "type": "string",
+        "enum": [
+          "free",
+          "agent",
+          "builder",
+          "team"
+        ],
+        "title": "TourTier",
+        "description": "Tour credit tier (tour_entitlements.tier)."
       },
       "TourUpdate": {
         "properties": {

@@ -593,7 +593,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - `TourEntitlementResponse {user_id, tier, monthly_grant, granted_by, updated_at}`.
 - `GET /api/v1/ai/credits` (Bearer) returns `TourCreditSummary`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_role_defaults` covers agent, admin and user.
   - `test_monthly_grant_inserted_once` covers two reads.
   - `test_reserve_debits_and_sets_cost`.
@@ -609,10 +609,10 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - `test_every_tour_ai_route_has_ai_limit`: walk `ai.router` and `scenes.router` POST routes that create jobs. Each has an `AILimit` in its dependant.
   - `test_burst_limit_returns_429` (11th analyze call).
   - `test_generate_checks_quota_before_upload`: `upload_batch` is not called when the user cannot afford the job.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/integration/tour_queue tests/unit/services/test_tour_credits_costs.py tests/api/test_tour_ai_limits_and_credits.py tests/contract/test_error_envelope.py`, then `lint`, `types`. Update the path baseline; regenerate `docs/openapi.json`.
-- [ ] **Step 5: Commit.** `feat(tour-credits): reserve and refund credits per job; add burst limits and balance endpoint`.
+- [x] **Step 2: Run.** Expect FAIL. (Seen: the three new test files fail at collection, because `app.services.tour_credits` does not exist.)
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/integration/tour_queue tests/unit/services/test_tour_credits_costs.py tests/api/test_tour_ai_limits_and_credits.py tests/contract/test_error_envelope.py`, then `lint`, `types`. Update the path baseline; regenerate `docs/openapi.json`. (Also run every test that reaches `enqueue_job`; see S12.)
+- [x] **Step 5: Commit.** `feat(tour-credits): reserve and refund credits per job; add burst limits and balance endpoint`.
 
 ### Task 5: R2 storage module, presigned uploads and tour purge (DPDP)
 
@@ -1096,7 +1096,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - [x] Task 1: schema v2 migration, models, enums and optional response fields (2026-12-17).
 - [x] Task 2: durable job queue core, handler registry and worker process (2026-12-17).
 - [x] Task 3: move every background caller onto the queue; poll job rows for `/ws/jobs` and `/ws/user` (2026-12-17).
-- [ ] Task 4: credits, entitlements, burst limits and the balance endpoint.
+- [x] Task 4: credits, entitlements, burst limits and the balance endpoint (2026-12-17).
 - [ ] Task 5: R2 storage module, presigned uploads and tour purge (DPDP).
 - [ ] Task 6: full-resolution panorama derive (`pano_derive`) and the 2048 px fix.
 - [ ] Task 7: GPU worker package, GPU adapter, signed webhook and world providers.
@@ -1116,6 +1116,8 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - **S8 (Task 3, Step 2).** Seen before any code change: 4 collection errors (no `handlers` module, no `job_completed_notification`, no `AIJobLeaseLostError`), then 16 failed and 19 passed in the other new and rewritten tests.
 - **S9 (Task 3, rollback expires the row).** The first owner-check code logged `job.status` after `db.rollback()`. A rollback expires every ORM object, so the read started a lazy load, and the async session raised `MissingGreenlet`. The integration test `test_runner_that_lost_its_lease_cannot_take_the_row_back` found it. The values are now read before the rollback. Tests that keep an ORM object across a refused write also read its id first.
 - **S10 (Task 3, shared test database).** A second pytest run on `test_db_lane` while the first still ran made the first fail with `relation "users" does not exist`. The session-scoped `test_engine` fixture in `tests/conftest.py` drops every application table at the start and at the end of each pytest session, so the second run dropped the tables under the first. Run one pytest session per database at a time.
+- **S11 (Task 4, the grant row hid a missing lock).** The first `test_parallel_reserves_respect_balance` also passed with the `FOR UPDATE` on the entitlement removed. Both transactions inserted the period's `monthly_grant` row, and the second one waited on the unique index until the first committed. That wait serialised them, but only for the first reserve of a period. The test now commits the grant row first (one balance read). With that change it fails in 3 of 3 runs without the lock and passes in 3 of 3 runs with it.
+- **S12 (Task 4, every enqueue now charges).** `enqueue_job` charges by default, so every test that reaches it now reserves credits. Two older tests changed: `test_enqueue_stores_empty_payload_not_null` (Task 2) pinned `cost_credits == 0` for a charged enqueue, and is now `1` (the cost of `generate_description`); the `ai_client` fixture of `tests/api/test_ai_tour_upload.py` stubs `assert_can_afford`, because those tests replace the session factory with a `MagicMock`. A quota failure rolls the session back. Under `db_session` that drops rows that were only flushed and expires the ORM objects, so the new API tests commit their fixture rows and read ids before the call (the same cause as S9).
 
 ## Decision Log
 
@@ -1163,3 +1165,9 @@ Revision of 2026-12-16 after the plan review. Each entry gives the review findin
 - **D37 (Task 3, `/ws/jobs` loop).** The loop uses deadlines, not one `receive()` timeout per wait, so a client that sends `ping` often does not delay the reads. `_serve_job` takes `last_state` from the snapshot, so the first poll sends nothing when nothing changed, and a snapshot that is already final starts no poll. Only a missing job closes with 4004. Other read errors are logged, and the next tick reads again. A `pong` counts as a frame for the 30 s heartbeat.
 - **D38 (Task 3, `/ws/user` window).** The plan said "move `since` to the last `completed_at`". `completed_at` is set before the commit, so a job can become visible after a newer one, and that rule would skip it. Instead each socket keeps the ids it sent; each read uses `completed_at > max(since, newest_sent − USER_JOB_OVERLAP_S)` (30 s) and leaves out the sent ids. `since` is the database `now()` at connect (the host clock if that read fails). A `failed` row with no error message gets the message "Your tour job failed.", because the frame needs a string.
 - **D39 (Task 3, kept code).** `ConnectionManager.connect_job`, `send_job_update` and `job_snapshot_section` stay: the routes do not use them now, but `tests/unit/core/test_websocket.py` and the snapshot-lock test do. `create_ai_job` stays for tests that need a legacy row (`payload IS NULL`). `helpers.py` loses `_track_background_task`, `_run_with_semaphore`, `_AI_TASK_SEMAPHORE` and `_BACKGROUND_TASKS`; `WORKER_CONCURRENCY` now limits how many jobs run at once.
+- **D40 (Task 4, reserve transaction).** `enqueue_job` adds the job, then `reserve_credits` locks the entitlement (lazy insert, then `SELECT … FOR UPDATE`), inserts the period's grant row when it is missing, and reads `SUM(delta)` in a new statement after the lock. When the balance is too low it raises `QuotaExceededError`; `enqueue_job` rolls back and re-raises, so no job row and no reserve row remain. Otherwise it flushes the job (the ledger row refers to it; the session does not autoflush) and inserts the reserve row, and `enqueue_job` commits. The refund takes no entitlement lock (it only adds credits), so it cannot deadlock with a reserve. `adjust_credits` takes the lock, so an admin debit and a reserve cannot both spend the same balance.
+- **D41 (Task 4, `generate_tour` is one transaction).** `generate_tour` flushed and committed the tour and its scenes before `enqueue_job`, so a 402 from a race past the early check left an empty draft tour. It now only flushes them; `enqueue_job` commits the tour, the scenes, the job and the reserve together, and a 402 rolls all of them back. `enqueue_job` documents that its commit or rollback covers the caller's pending changes. Uploaded images of such a request stay in Cloudinary; the early check before the upload makes this rare.
+- **D42 (Task 4, check before upload).** `POST /ai/tours/generate` has no request session (short-session auth), so it calls `assert_can_afford` in a short `get_bg_session_factory()` session after the file-type checks and before `upload_batch`. The check takes no lock and does not commit its lazy rows; the reserve checks again under the lock.
+- **D43 (Task 4, a grant change during a month).** The `monthly_grant` row of a period is written once. A tier or grant change (`grant_tier`, or a role change while `granted_by` is NULL) after that row exists applies from the next period; an admin gives credits now with `adjust_credits`. `CreditSummary.monthly_grant` (and the 402 details) show the configured grant (entitlement value or tier default), not the amount of this period's row. This follows the quota rules as written; a top-up on upgrade is not added. Task 8 shows this in the admin API docs.
+- **D44 (Task 4, period clock).** Periods use the Python UTC clock (`current_period()`), not the database clock: the unit is a month, and the tests move it with `freeze_time(..., real_asyncio=True)` so the event loop keeps its real clock. Queue times stay on the database clock (D23). `resets_at` in the 402 details is an ISO string with `Z`, because the error handler writes `details` into JSON as it is.
+- **D45 (Task 4, wire shapes).** `CreditSummary` has a `costs` property, and `TourCreditSummary` validates from it with `from_attributes`, so `app/schemas/tour_credits.py` imports no service module. The six job routes document 402 and 429 in `docs/openapi.json`. `credit_cost` raises `ValueError` for an unknown job type; `adjust_credits` raises `ValueError` for `delta = 0`, and `grant_tier` for a negative grant (Task 8 validates both in the request schemas).

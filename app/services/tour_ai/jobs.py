@@ -13,8 +13,14 @@ heartbeats, and ends it with ``complete_job``, ``fail_job``, ``release_job`` or
 ``mark_awaiting_external``. ``recover_expired_leases`` retries rows whose
 worker stopped. Every queue time uses the database clock (``now()``).
 
+``enqueue_job`` reserves the credits of the job in the same transaction
+(``app/services/tour_credits/``). Every path that ends a job ``failed`` or
+``cancelled`` calls ``_on_job_terminal``, which refunds them once.
+
 The queue functions own the transaction: each one commits or rolls back.
-Give them a session that has no pending changes.
+Give them a session that has no pending changes. ``enqueue_job`` is the one
+exception: it commits (or, on a quota failure, rolls back) the caller's
+pending rows together with the job.
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ from app.models.tours import AIJob
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.tour import validate_ai_result
 from app.services.tour_ai.job_registry import get_job_spec
+from app.services.tour_credits import credit_cost, refund_job_credits, reserve_credits
 
 logger = get_logger(__name__)
 
@@ -344,10 +351,12 @@ async def cancel_ai_job(db: AsyncSession, job_id: str, user_id: int) -> bool:
 async def _on_job_terminal(db: AsyncSession, job: AIJob) -> None:
     """Run when a job reaches final ``failed`` or ``cancelled``. Called before the commit.
 
-    No-op for now. The credit refund (Task 4 of the WS0 plan) goes here, so it
-    commits in the same transaction as the status.
+    Refunds the job's credit reserve (``refund_job_credits``: once, in the
+    period of the reserve, nothing without a reserve row). The refund commits
+    in the same transaction as the status. A retry is not final and does not
+    come here.
     """
-    del db, job
+    await refund_job_credits(db, job)
 
 
 def retry_delay_s(attempts: int) -> float:
@@ -368,16 +377,22 @@ async def enqueue_job(
     charge: bool = True,
     run_after: datetime | None = None,
 ) -> AIJob:
-    """Insert a ``pending`` queue row and commit.
+    """Insert a ``pending`` queue row, reserve its credits, and commit.
 
     The row stores ``payload or {}``: a new row never has a NULL payload, so
     ``payload IS NULL`` marks only legacy rows from ``create_ai_job``. The queue
     and ``max_attempts`` come from the registered ``JobSpec`` (default ``cpu``, 3).
-    ``charge`` controls the credit reserve that a later task adds here, before
-    the commit. It has no effect yet.
+
+    When ``charge`` is set and the job type costs credits (``credit_cost``), the
+    reserve runs in the same transaction as the insert, after a row lock on the
+    user's entitlement (``reserve_credits``). When the balance is too low, the
+    function rolls back and raises ``QuotaExceededError`` (402): no job row and
+    no reserve row remain. The commit (or the rollback) also covers the
+    caller's pending changes, so a caller can flush related rows (for example
+    a new tour) and have them saved only together with the job.
     """
-    del charge
     spec = get_job_spec(job_type)
+    cost = credit_cost(job_type) if charge else 0
     job = AIJob(
         id=str(uuid4()),
         user_id=user_id,
@@ -394,9 +409,23 @@ async def enqueue_job(
     if run_after is not None:
         job.run_after = run_after
     db.add(job)
-    await db.commit()
+    try:
+        if cost > 0:
+            await reserve_credits(db, user_id=user_id, job=job, cost=cost)
+        await db.commit()
+    except BaseException:
+        # Release the entitlement lock and drop the job; the error is built
+        # before this, so nothing reads an expired object.
+        await db.rollback()
+        raise
     await db.refresh(job)
-    logger.info("AI job enqueued: %s (type: %s, queue: %s)", job.id, job.job_type, job.queue)
+    logger.info(
+        "AI job enqueued: %s (type: %s, queue: %s, credits: %d)",
+        job.id,
+        job.job_type,
+        job.queue,
+        job.cost_credits,
+    )
     return job
 
 

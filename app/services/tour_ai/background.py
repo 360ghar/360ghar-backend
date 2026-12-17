@@ -219,8 +219,10 @@ async def generate_tour(
         )
         db.add(scene)
 
-    await db.commit()
-    await db.refresh(tour)
+    # Flush, not commit: enqueue_job commits the tour, the scenes, the job and
+    # its credit reserve together. When the user has too few credits, it rolls
+    # all of them back (402), so no empty draft tour remains.
+    await db.flush()
 
     # The worker runs _run_tour_generation(job.id, **payload).
     job = await enqueue_job(
@@ -241,6 +243,7 @@ async def generate_tour(
             },
         },
     )
+    await db.refresh(tour)
 
     return job, tour, scene_ids
 

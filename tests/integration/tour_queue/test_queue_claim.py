@@ -194,7 +194,8 @@ async def test_enqueue_stores_empty_payload_not_null(committed_session_factory, 
     assert stored.queue == AIJobQueue.cpu
     assert stored.max_attempts == 5
     assert stored.attempts == 0
-    assert stored.cost_credits == 0
+    # enqueue_job charges by default (Task 4): generate_description costs 1 credit.
+    assert stored.cost_credits == 1
 
     # Without a spec: queue cpu and 3 attempts.
     with registry_override():

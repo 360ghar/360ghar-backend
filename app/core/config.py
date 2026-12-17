@@ -337,6 +337,14 @@ class Settings(BaseSettings):
     # Recovery fails a legacy row (payload NULL) that did not change for this time.
     JOB_STALE_PROCESSING_S: int = Field(default=900, ge=0)
 
+    # ── Tour credits (app/services/tour_credits/) ──────────────────────────────
+    # Monthly credit grant of each tier, used when tour_entitlements.monthly_grant
+    # is NULL. Provisional values; the launch numbers are an open decision.
+    TOUR_CREDITS_GRANT_FREE: int = Field(default=30, ge=0)
+    TOUR_CREDITS_GRANT_AGENT: int = Field(default=200, ge=0)
+    TOUR_CREDITS_GRANT_BUILDER: int = Field(default=1000, ge=0)
+    TOUR_CREDITS_GRANT_TEAM: int = Field(default=10000, ge=0)
+
     # ── AI Providers ─────────────────────────────────────────────────────────────
     # Agnes AI (OpenAI-compatible) — chat, vision, agent and image generation
     AGNES_AI_API_KEY: str | None = None

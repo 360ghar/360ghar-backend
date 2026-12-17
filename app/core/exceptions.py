@@ -121,6 +121,17 @@ class FileTooLargeException(BaseAPIException):
     detail = "File too large"
 
 
+class QuotaExceededError(BaseAPIException):
+    """The user has too few tour credits for a job (HTTP 402).
+
+    ``details`` holds ``reason``, ``job_type``, ``cost``, ``balance``, ``tier``,
+    ``monthly_grant``, ``period`` and ``resets_at`` (see app/services/tour_credits/).
+    """
+    status_code = status.HTTP_402_PAYMENT_REQUIRED
+    error_code = "QUOTA_EXCEEDED"
+    detail = "Not enough tour credits"
+
+
 class InvalidFileException(BadRequestException):
     """Uploaded file is invalid (wrong type, too large, etc.)"""
     error_code = "INVALID_FILE"

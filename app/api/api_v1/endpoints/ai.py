@@ -6,9 +6,16 @@ This module provides REST API endpoints for AI-powered features:
 - Hotspot suggestions
 - Description generation
 - AI job management
+- Tour credits (balance, tier, grant and usage)
+
+Every route that enqueues a job has a per-IP burst limit (``ai_limit``) and
+reserves the job's credits when it enqueues. Too few credits give 402
+``QUOTA_EXCEEDED``.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +26,8 @@ from app.api.api_v1.dependencies.auth import (
 )
 from app.core.database import get_bg_session_factory, get_db
 from app.core.logging import get_logger
-from app.models.enums import AIJobStatus
+from app.middleware.ai_limits import ai_limit
+from app.models.enums import AIJobStatus, AIJobType
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     AIJobBase,
@@ -29,12 +37,26 @@ from app.schemas.tour import (
     TourGenerationRequest,
     TourGenerationResponse,
 )
+from app.schemas.tour_credits import TourCreditSummary
 from app.schemas.user import User as UserSchema
-from app.services import tour_ai
+from app.services import tour_ai, tour_credits
 from app.services.storage import storage_service
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+# Per-IP burst limits of the routes that enqueue a tour AI job.
+_analyze_limit = ai_limit("tours-ai:analyze", per_minute=10)
+_connect_spatial_limit = ai_limit("tours-ai:connect-spatial", per_minute=5)
+_generate_limit = ai_limit("tours-ai:generate", per_minute=3, per_hour=20)
+_scene_hotspots_limit = ai_limit("tours-ai:scene-hotspots", per_minute=10)
+_descriptions_limit = ai_limit("tours-ai:descriptions", per_minute=10)
+
+# Error responses of every route that enqueues a job (documented in the OpenAPI file).
+JOB_ROUTE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    402: {"description": "Not enough tour credits for the job (code QUOTA_EXCEEDED)."},
+    429: {"description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED)."},
+}
 
 
 # ====================
@@ -43,7 +65,11 @@ logger = get_logger(__name__)
 
 
 @router.post(
-    "/tours/{tour_id}/analyze", response_model=AIJobResponse, summary="Analyze tour scenes"
+    "/tours/{tour_id}/analyze",
+    response_model=AIJobResponse,
+    summary="Analyze tour scenes",
+    dependencies=[Depends(_analyze_limit)],
+    responses=JOB_ROUTE_RESPONSES,
 )
 async def analyze_tour_scenes(
     tour_id: str,
@@ -73,6 +99,8 @@ async def analyze_tour_scenes(
     "/tours/{tour_id}/connect-spatial",
     response_model=AIJobResponse,
     summary="Connect tour rooms with AI",
+    dependencies=[Depends(_connect_spatial_limit)],
+    responses=JOB_ROUTE_RESPONSES,
 )
 async def connect_tour_spatial(
     tour_id: str,
@@ -99,7 +127,13 @@ async def connect_tour_spatial(
 # ====================
 
 
-@router.post("/tours/generate", response_model=TourGenerationResponse, summary="Generate tour")
+@router.post(
+    "/tours/generate",
+    response_model=TourGenerationResponse,
+    summary="Generate tour",
+    dependencies=[Depends(_generate_limit)],
+    responses=JOB_ROUTE_RESPONSES,
+)
 async def generate_tour(
     images: list[UploadFile] = File(..., description="360 panorama images to create tour from"),
     title: str | None = Form(None, max_length=255, description="Tour title"),
@@ -126,6 +160,9 @@ async def generate_tour(
     - Detect room types
     - Generate scene titles and descriptions
     - Optionally suggest hotspot placements using spatial doorway detection
+
+    The credits are checked before the upload. Too few credits give 402
+    QUOTA_EXCEEDED and nothing is uploaded.
     """
     if not images:
         raise HTTPException(status_code=400, detail="At least one image is required")
@@ -138,6 +175,12 @@ async def generate_tour(
                 status_code=400,
                 detail=f"Invalid file type: {img.content_type}. Allowed: {', '.join(allowed_types)}",
             )
+
+    # Check the credits before the uploads, in a short session (this route holds
+    # no request session). The enqueue checks again under the entitlement lock.
+    session_factory = get_bg_session_factory()
+    async with session_factory() as credit_db:
+        await tour_credits.assert_can_afford(credit_db, current_user.id, AIJobType.generate_tour)
 
     # Upload images to storage
     upload_results = await storage_service.upload_batch(
@@ -181,7 +224,6 @@ async def generate_tour(
         language=language,
     )
 
-    session_factory = get_bg_session_factory()
     async with session_factory() as db:
         job, tour, scene_ids = await tour_ai.generate_tour(
             db=db,
@@ -197,7 +239,11 @@ async def generate_tour(
 
 
 @router.post(
-    "/scenes/{scene_id}/hotspots", response_model=AIJobResponse, summary="Suggest scene hotspots"
+    "/scenes/{scene_id}/hotspots",
+    response_model=AIJobResponse,
+    summary="Suggest scene hotspots",
+    dependencies=[Depends(_scene_hotspots_limit)],
+    responses=JOB_ROUTE_RESPONSES,
 )
 async def suggest_scene_hotspots(
     scene_id: str,
@@ -226,6 +272,8 @@ async def suggest_scene_hotspots(
     "/tours/{tour_id}/descriptions",
     response_model=AIJobResponse,
     summary="Generate tour descriptions",
+    dependencies=[Depends(_descriptions_limit)],
+    responses=JOB_ROUTE_RESPONSES,
 )
 async def generate_tour_descriptions(
     tour_id: str,
@@ -245,6 +293,27 @@ async def generate_tour_descriptions(
         options=options.model_dump() if options else None,
     )
     return {"job": job}
+
+
+# ====================
+# Tour Credits
+# ====================
+
+
+@router.get("/credits", response_model=TourCreditSummary, summary="Get tour credits")
+async def get_tour_credits(
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+):
+    """
+    Get the caller's tour credits for the current UTC month.
+
+    Returns the tier, the monthly grant, the balance, the credits used,
+    refunded and adjusted this month, the time of the next reset, and the
+    cost of each job type. Credits do not roll over to the next month.
+    """
+    summary = await tour_credits.get_credit_summary(db, current_user.id)
+    return TourCreditSummary.model_validate(summary)
 
 
 # ====================
