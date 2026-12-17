@@ -531,6 +531,23 @@ class Settings(BaseSettings):
     DEEPLINK_STAYS_ANDROID_SHA256: str = (
         "EE:6D:96:51:3A:2C:53:0D:33:66:6B:26:02:C4:1B:20:F3:5B:5D:65:94:CE:46:EF:B9:16:53:B3:5A:13:96:0D"
     )
+    # 360 Tours app ("Create 360 tour" link: /tours/create/{propertyId} and
+    # tours360://create/{propertyId}). The ids default to the current app ids;
+    # an empty value also gives the default. The registry reads these values
+    # once, at import; only the fingerprints are read for each request.
+    DEEPLINK_TOURS_IOS_BUNDLE_ID: str = "app.agentpilot.tours360"
+    DEEPLINK_TOURS_ANDROID_PACKAGE: str = "app.agentpilot.tours360"
+    # Empty until the Play App Signing SHA-256 is known: the assetlinks entry
+    # then has an empty fingerprint list and does not verify.
+    DEEPLINK_TOURS_ANDROID_SHA256: str = ""
+    # Store pages. When both are empty, the fallback page has no store button.
+    DEEPLINK_TOURS_APP_STORE_URL: str = ""
+    DEEPLINK_TOURS_PLAY_STORE_URL: str = ""
+    # "View on Website" link of the fallback page. "{id}" becomes the
+    # percent-encoded property id (or "new"). Empty: the canonical HTTPS path.
+    DEEPLINK_TOURS_WEB_LINK_TEMPLATE: str = (
+        "https://tours.360ghar.com/tours/create?property_id={id}"
+    )
     # When True, the lifespan startup hook raises if DEEPLINK_APPLE_TEAM_ID is
     # the placeholder "TEAMID" (or otherwise malformed). Defaults False so
     # local dev and CI can boot with the placeholder; production must set

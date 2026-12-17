@@ -990,7 +990,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - Do not change the iOS or Android identifiers of any app.
 - Test: `tests/unit/test_deeplinks_tours.py`, `tests/unit/test_wiki_splat_lab.py`. Deep-link routes are `include_in_schema=False`, so `docs/openapi.json` does not change.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_tours_app_defaults`: bundle id and package `app.agentpilot.tours360`, scheme `tours360`.
   - `test_tours_app_reads_settings`: `build_tours_app(Settings(DEEPLINK_TOURS_IOS_BUNDLE_ID="x.y", …))`.
   - `test_tours_create_path_resolves`: `/tours/create/new` and `/tours/create/42`.
@@ -1000,10 +1000,10 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - `test_fallback_page_tours_hides_store_button_and_uses_web_template`.
   - `test_wellknown_aasa` counts 5.
   - `test_no_live_splat_lab_mentions` (in `tests/unit/test_wiki_splat_lab.py`): every `.wiki` line that mentions "splat lab" (case-insensitive) also contains "removed" (case-insensitive). The planned `dependencies.md` text says "removed" in lower case, so a case-sensitive check would fail.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/test_deeplinks.py tests/unit/test_deeplinks_tours.py tests/unit/test_wiki_splat_lab.py tests/unit/app/test_mcp_lifespan.py tests/contract/test_postman_docs.py tests/unit/app/test_app_composition.py`, then `lint`, `types`.
-- [ ] **Step 5: Commit.** `feat(deeplinks): add tours app create link; mark Splat Lab as removed in wiki`.
+- [x] **Step 2: Run.** Expect FAIL. (Seen: S32.)
+- [x] **Step 3: Implement.** (D81–D83.)
+- [x] **Step 4: Run the gates.** `tests tests/unit/test_deeplinks.py tests/unit/test_deeplinks_tours.py tests/unit/test_wiki_splat_lab.py tests/unit/app/test_mcp_lifespan.py tests/contract/test_postman_docs.py tests/unit/app/test_app_composition.py`, then `lint`, `types`.
+- [x] **Step 5: Commit.** `feat(deeplinks): add tours app create link; mark Splat Lab as removed in wiki`.
 
 ### Task 10: Docs, OpenAPI, repo contract and full lane gates
 
@@ -1118,7 +1118,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - [x] Task 6: full-resolution panorama derive (`pano_derive`) and the 2048 px fix (2026-12-17).
 - [x] Task 7: GPU worker package, GPU adapter, signed webhook and world providers (2026-12-17).
 - [x] Task 8: tour worlds, plan models, publish rule, moderation and the admin API (2026-12-17).
-- [ ] Task 9: tours-app deep link (WS7) and Splat Lab cleanup in `.wiki/` (E4).
+- [x] Task 9: tours-app deep link (WS7) and Splat Lab cleanup in `.wiki/` (E4) (2026-12-18).
 - [ ] Task 10: docs, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
@@ -1154,6 +1154,10 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - **S29 (Task 8, purge guard).** `tour_media/purge._live_tour_uses` keeps the files of a deleted tour while any live tour has a scene, thumbnail, floor plan or world URL that contains `t/{prefix}/` or `/tours/{id}/` of it. These URLs come from the owner, so a user can name another user's tour in them and stop its DPDP purge. Task 8 refuses this for world URLs (D75). The other 3 fields had the same gap before Task 8; it is an open item.
 - **S30 (Task 8, test warning).** `test_property_tour_link_skips_flagged_tour` logs `SAWarning: nested transaction already deassociated from connection` from `sys:1` (garbage collection after the test). The cause was not found. Smaller probes of the same calls (an admin action, then the property detail) do not log it, and `tests/api/test_tour_property_link.py` passes with `-W error::SAWarning`. The test passes.
 - **S31 (Task 8, public-path sweep).** A search of `app/` for tour reads by status or visibility found no other public path: every non-owner read goes through `get_tour`, `share._get_shareable_tour` or `attach_tour_links`; a single scene or floor plan by id is owner only; MCP tools read no tours. `test_admin_moderation_queue_pages_with_cursor` walks the queue with `limit=1` past a tour without `moderated_at`; with the cursor value set to `moderated_at` alone, it fails.
+- **S32 (Task 9, Step 2).** Seen before the code: `test_deeplinks_tours.py` failed at import (no `build_tours_app`); `test_deeplinks.py` gave 6 failures (the `tours` key, the two `/tours/create/*` paths, the two AASA counts of 4, the AASA globs); `test_no_live_splat_lab_mentions` failed on the 2 wiki lines. Log: `tours-v2/lanes/backend/t9_step2.log`.
+- **S33 (Task 9, store button script).** At HEAD, the fallback page script sets `document.getElementById("storeLink").href` without a check, before the custom-scheme launch. A Node run of the HEAD script with a fake DOM that has no store button threw a `TypeError`, so the launch never ran. The new script checks the element first. The same Node run (Android user agent) of the new tours page goes to `tours360://create/42`; the estate page still sets the store link and goes to `estate360://property/42`. Scratch files: `tours-v2/lanes/backend/t9_js_*`.
+- **S34 (Task 9, app facts, read only).** The tours app declares `applinks:api.360ghar.com` (iOS) and host `api.360ghar.com` with path prefix `/tours/` (Android); its bundle id and `applicationId` are `app.agentpilot.tours360`, and its team is `HMWGCVU4SV`, the same team as the ghar and flatmates projects. So the single `DEEPLINK_APPLE_TEAM_ID` holds for the tours entry, and the tours link needs no reverse proxy. The Android manifest also lists the scheme hosts `view` and `v`; the registry claims only `create` (D83). A verified Android App Link for `/tours/view/...` would open the app, but the backend gives 404 for that path in a browser.
+- **S35 (Task 9, format).** `app/core/config.py` already fails `ruff format --check` at HEAD (as in S18). The new lines are format-clean; the file was not reformatted. `registry.py` and `service.py` were format-clean at HEAD and are formatted.
 
 ## Decision Log
 
@@ -1242,3 +1246,6 @@ Revision of 2026-12-16 after the plan review. Each entry gives the review findin
 - **D78 (Task 8, plan model).** `PUT /plan-model` is one `INSERT … ON CONFLICT (tour_id, floor_index) DO UPDATE` that also sets `verified=false`, `verified_by=NULL`, `verified_at=NULL` and `updated_at=now()`: a new plan needs a new confirm. The plan is stored with `PlanModelData.model_dump(mode="json")`, so the JSON key is `schema`. The response does not use `read_json` (it drops the aliased key). A `floor_plan_id` that is not a floor plan of the same tour gives 422 `FLOOR_PLAN_NOT_IN_TOUR`.
 - **D79 (Task 8, moderation).** `is_publicly_visible` reads `None` (a tour not flushed yet) as `none`. `publicly_visible_clause()` is the SQL form for `attach_tour_links`. `moderate_tour` and `flag_tour` select the tour directly (not through `get_tour`, which refuses a non-owner), lock it, set the status, note, `moderated_by` and `moderated_at`, and commit. The note replaces the earlier note; `approve` without a note clears it. Any status can change to any other. A deleted tour gives 404. The request schema requires a note of 3 to 1000 characters for `flag` and `reject`; the service raises `ValueError` as a second guard.
 - **D80 (Task 8, admin API).** `GET /admin/tours/jobs` is newest first (`created_at, id` desc) and `GET /admin/tours/moderation` is oldest action first (`coalesce(moderated_at, created_at), id`); both bind the cursor to the filters (another filter with the same cursor gives 422 `INVALID_CURSOR`). `queue_wait_s` = `started_at − created_at` and `run_s` = `completed_at − started_at`, in seconds (3 decimals), null until both times exist; `started_at` is the first claim, so `run_s` includes retries. `gpu_cost_usd` is a JSON number. `GET /entitlements/{user_id}` returns `AdminTourCreditSummary` (`TourCreditSummary` + `user_id`, `granted_by`). `PUT /entitlements/{user_id}` limits `monthly_grant` to 0..1000000; its docs state D43. `POST /credits/{user_id}/adjust` returns 201 (a new ledger row). An unknown user gives 404 `USER_NOT_FOUND`; a non-admin gets 403 `ADMIN_REQUIRED` on every route.
+- **D81 (Task 9, registry entry).** `build_tours_app(settings)` is an item of the `APP_REGISTRY` tuple, not a later append: `_BY_KEY`, `_PREFIXED_APPS`, `_ROOT_ENTITY_INDEX` and the redirect routes are built once from the tuple. The ids, store URLs and web link template are read at import (a change needs a restart); the fingerprints are read for each request, as for the other apps. A blank id setting gives the `Settings` field default, so the AASA file never has `TEAMID.` and assetlinks never has an empty `package_name`. Store URLs and the template are stripped. `web_fallback_url` is `https://tours.360ghar.com` (used only without an id, which the routes never give).
+- **D82 (Task 9, fallback page).** The store button is left out only when both store URLs are empty; the hint then says "continue on the website". The four other apps keep their button and their behaviour (iOS still falls back to the Play URL). `web_link(id)` fills `{id}` with `str.replace` and `quote(id, safe="")`, so other braces in a configured template do not raise; an empty template gives the canonical HTTPS path. `property_id=new` goes to the web create page, which reads `property_id` with `parsePropertyId` and treats `new` as no property.
+- **D83 (Task 9, scope).** Only the `create` entity: `view` and `v` from the tours manifest are not in the fixed contract. No `webcredentials` for the tours app. `.env.example` gets the six settings now, as Tasks 5 and 7 did for theirs. The wiki `/deeplinks` row names the tours link. `.wiki/reference/configuration.md` has no deep-link section; Task 10 decides whether to add one. `docs/openapi.json` does not change (checked with `scripts/generate_openapi.py`).
