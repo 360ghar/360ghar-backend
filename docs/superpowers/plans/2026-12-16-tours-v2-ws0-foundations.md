@@ -1096,6 +1096,9 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - The owner can make a hotspot that targets a scene that is not ready. The public view drops that scene but keeps the hotspot, so the viewer link goes nowhere until the derive ends.
   - The publish rule (Task 8) must decide on a tour whose scenes are all not ready.
   - A scene delete does not delete its derived R2 files; the tour purge deletes them.
+  - A derive that fails 3 times, times out or is cancelled leaves the scene with `image_url ""`. No re-derive route exists: the client deletes the scene and calls `from-upload` again with the same key. The cancel and timeout paths write no `processing_error`, and the files of that revision stay until the tour purge.
+  - `pano_derive` is not a system job, so the user can cancel it (`POST /ai/jobs/{id}/cancel`).
+  - A worker process runs one derive at a time, whatever `WORKER_CONCURRENCY` is. The wait for that slot counts against the 1800 s job timeout, so many derives queued on one worker can time out. Scale with more worker processes, or move the derive to its own queue.
 
 ## Progress
 
@@ -1131,6 +1134,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - **S17 (Task 6, fake scenes).** `test_ai_navigation_hotspot_order_index_follows_the_last_hotspot` (`tests/unit/services/test_tour_round2_services.py`) used `SimpleNamespace` scenes without `image_url`; `_ensure_navigation_hotspots` now reads it. The fakes now carry an image URL (they model ready scenes). The runner tests read ids before the call, because `_run_tour_generation` calls `db.expire_all()` on the shared test session (the same cause as S9).
 - **S18 (Task 6, format drift at HEAD).** `ruff format --check` already fails at HEAD for `app/api/share.py`, `app/core/exceptions.py`, `app/schemas/tour.py` and `app/services/tour_ai/helpers.py`. The new lines in these files follow each file's style; the files are not reformatted, so the diff has no unrelated changes. Every other file that Task 6 writes passes the check.
 - **S19 (Task 6, PSV levels).** The Photo Sphere Viewer source (`packages/equirectangular-tiles-adapter/src/model.ts`, main branch) defines a level as `{width, cols, rows}`, with `cols` and `rows` powers of 2; `zoomRange` is deprecated and typed `never`. `TileLevel` has the same fields, so the web lane passes `assets.tiles.levels` as it is. The browser render stays NOT-RUN (item 9).
+- **S20 (Task 6, a 16384 px source).** A scratch script (outside the repo) ran the derive compute on a synthetic 16384×8192 JPEG, with Cloudinary mocked and the in-memory store: decode, web and thumbnail encode, the 8192×4096 VR texture and 680 tiles in 4.5 s; the process peaked at 1.14 GB RSS, including the in-memory build of the source. A smooth synthetic image encodes faster than a photo, and no upload time to real R2 or Cloudinary is in this number. `S3ObjectStore` runs every boto3 call in `asyncio.to_thread`, so uploads do not block the event loop.
 
 ## Decision Log
 
