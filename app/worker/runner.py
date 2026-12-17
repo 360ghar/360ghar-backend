@@ -5,9 +5,9 @@ lifespan, so the API schedulers do not run in this process.
 
 Pools:
 
-- Queue bookkeeping (claim, heartbeat, complete, fail, release, recovery) uses
-  ``session_factory`` (default ``AsyncSessionLocal``, the main pool). Each call
-  opens a short session and closes it.
+- Queue bookkeeping (claim, heartbeat, complete, fail, release, recovery and
+  the GPU sweep) uses ``session_factory`` (default ``AsyncSessionLocal``, the
+  main pool). Each call opens a short session and closes it.
 - Handlers use ``get_bg_session_factory()`` (the background pool). A running
   handler holds one background connection, so the worker refuses to start
   when that pool is smaller than ``concurrency``.
@@ -38,6 +38,7 @@ from app.core.database import AsyncSessionLocal, bg_engine, engine, mark_engines
 from app.core.logging import get_logger, setup_logging
 from app.models.enums import AIJobQueue, AIJobStatus
 from app.models.tours import AIJob
+from app.services.compute.gpu import GpuNotConfiguredError, get_gpu_backend, sweep_gpu_jobs
 from app.services.tour_ai.job_registry import (
     AwaitingExternal,
     JobContext,
@@ -173,12 +174,31 @@ class Worker:
         logger.info("Tour job worker %s stopped", self.worker_id)
 
     async def recover(self) -> int:
-        """Run one recovery pass (expired leases, stale legacy rows)."""
+        """Run one recovery pass (expired leases, stale legacy rows), then the GPU sweep.
+
+        The GPU sweep runs when this worker claims the ``gpu`` queue. It ends
+        the external GPU jobs that the webhook did not end (``sweep_gpu_jobs``).
+        """
         async with self._session_factory() as db:
             count = await recover_expired_leases(db)
+        if AIJobQueue.gpu in self.queues:
+            count += await self._sweep_gpu()
         if count:
             logger.info("Recovery changed %d AI job row(s)", count)
         return count
+
+    async def _sweep_gpu(self) -> int:
+        try:
+            backend = get_gpu_backend()
+        except GpuNotConfiguredError:
+            # Without a backend the sweep still fails rows past their deadline.
+            backend = None
+        try:
+            async with self._session_factory() as db:
+                return await sweep_gpu_jobs(db, backend)
+        except Exception:
+            logger.warning("GPU sweep failed", exc_info=True)
+            return 0
 
     async def wait_for_queue_schema(self, stop: asyncio.Event) -> None:
         """Wait until ``ai_jobs`` has the queue columns. Never exits the process.
@@ -270,7 +290,7 @@ class Worker:
             sentry_sdk.capture_exception(exc)
             await self._fail(job_id, _error_text(exc, with_type=True), retryable=True)
             return
-        await self._finish(job_id, result)
+        await self._finish(spec, job_id, result)
 
     @staticmethod
     async def _run_handler(spec: JobSpec, ctx: JobContext) -> Any:
@@ -308,16 +328,18 @@ class Worker:
                 handler_task.cancel()
                 return
 
-    async def _finish(self, job_id: str, result: Any) -> None:
+    async def _finish(self, spec: JobSpec, job_id: str, result: Any) -> None:
         if isinstance(result, AwaitingExternal):
             async with self._session_factory() as db:
-                await mark_awaiting_external(
+                marked = await mark_awaiting_external(
                     db,
                     job_id,
                     self.worker_id,
                     external_id=result.external_id,
                     deadline=result.deadline,
                 )
+            if not marked:
+                await self._stop_unrecorded_external(spec, job_id, result.external_id)
             return
         if result is None:
             async with self._session_factory() as db:
@@ -340,6 +362,22 @@ class Worker:
             await self._fail(
                 job_id, f"invalid result: {_error_text(exc, with_type=False)}", retryable=False
             )
+
+    @staticmethod
+    async def _stop_unrecorded_external(spec: JobSpec, job_id: str, external_id: str) -> None:
+        """The handler started an external job, but the row no longer belongs to
+        this worker (for example a cancel came during the submit). Nothing will
+        end that external job, so stop it now. Best effort."""
+        if spec.on_cancel is None:
+            return
+        logger.warning(
+            "AI job %s: external job %s was not recorded; cancelling it", job_id, external_id
+        )
+        orphan = AIJob(id=job_id, job_type=spec.job_type.value, external_id=external_id)
+        try:
+            await spec.on_cancel(orphan)
+        except Exception:
+            logger.exception("AI job %s: cancel of external job %s failed", job_id, external_id)
 
     async def _fail(self, job_id: str, message: str, *, retryable: bool) -> None:
         async with self._session_factory() as db:

@@ -298,6 +298,7 @@
   "/api/v1/visits/{visit_id}/complete",
   "/api/v1/visits/{visit_id}/reschedule",
   "/api/v1/webhooks/auth/password-changed",
+  "/api/v1/webhooks/gpu/events",
   "/mcp/oauth/.well-known/openid-configuration",
   "/mcp/oauth/authorize",
   "/mcp/oauth/callback",

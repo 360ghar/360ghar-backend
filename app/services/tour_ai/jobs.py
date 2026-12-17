@@ -708,22 +708,25 @@ async def mark_awaiting_external(
     *,
     external_id: str,
     deadline: datetime,
-) -> None:
-    """Hand a held job to an external system and commit.
+) -> bool:
+    """Hand a held job to an external system and commit. False when the owner guard does not match.
 
     The row stays ``processing`` with ``locked_by = NULL``, so this worker no
     longer owns it. A webhook or sweep ends it with ``worker_id=None`` and the
-    same ``external_id``. ``deadline`` becomes the lease end.
+    same ``external_id``. ``deadline`` becomes the lease end. False means that
+    nothing was written (for example the job was cancelled while the handler
+    submitted it), so the caller must stop the external job itself.
     """
     locked = await _lock_held_job(db, job_id, worker_id, action="mark_awaiting_external")
     if locked is None:
-        return
+        return False
     job, _ = locked
     job.external_id = external_id
     job.lease_until = deadline
     job.locked_by = None
     await db.commit()
     logger.info("AI job %s waits for external job %s", job_id, external_id)
+    return True
 
 
 async def recover_expired_leases(db: AsyncSession, *, now: datetime | None = None) -> int:

@@ -151,6 +151,6 @@ api_router.include_router(agent_chat.router, prefix="/agent", tags=["ai-agent"])
 # Data Hub
 api_router.include_router(data_hub.router, prefix="/data-hub", tags=["data-hub"])
 
-# Webhooks (inbound integrations). The router already carries the
-# /webhooks/auth prefix, so the full path is /api/v1/webhooks/auth/...
+# Webhooks (inbound integrations). The routers already carry their prefixes
+# (/webhooks/auth, /webhooks/gpu), so the full paths are /api/v1/webhooks/...
 api_router.include_router(webhooks.router)

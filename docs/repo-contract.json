@@ -43,6 +43,7 @@
     "scripts",
     "scripts/export_tool_names.py",
     "tests",
+    "workers/gpu",
     ".github/workflows"
   ],
   "architecture_layers": [
@@ -159,6 +160,7 @@
     "vastu",
     "visits",
     "webhooks/auth",
+    "webhooks/gpu",
     "websocket"
   ],
   "documented_service_modules": [
@@ -206,6 +208,8 @@
     "capture_stitch/replay.py",
     "capture_stitch/synthetic.py",
     "cloudinary/service.py",
+    "compute/contract.py",
+    "compute/gpu.py",
     "content/dedupe.py",
     "content/digest.py",
     "content/facts.py",
@@ -336,6 +340,9 @@
     "tour_ai/scene_analysis.py",
     "tour_ai/spatial.py",
     "tour_ai/stitch.py",
+    "tour_ai/world_providers/atlas.py",
+    "tour_ai/world_providers/base.py",
+    "tour_ai/world_providers/self_hosted.py",
     "tour_credits/costs.py",
     "tour_credits/service.py",
     "tour_media/derive.py",

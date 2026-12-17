@@ -11,6 +11,11 @@ The runner writes progress and the final status itself with
 ``pano_derive`` (web, VR and tiled assets of a panorama original) runs
 ``app.services.tour_media.derive.run_pano_derive`` and returns its result.
 
+The 8 GPU job types (queue ``gpu``) run ``app.services.compute.gpu.dispatch_gpu_job``:
+it submits the job to the GPU backend and returns ``AwaitingExternal``. The GPU
+worker ends the job with a signed webhook event. A cancel calls
+``cancel_gpu_external`` to stop the external job.
+
 ``app/services/tour_ai/__init__.py`` imports this module, so the API process
 (which enqueues) and the worker (which runs) see the same specs.
 """
@@ -21,6 +26,8 @@ import inspect
 from typing import Any
 
 from app.models.enums import AIJobQueue, AIJobType
+from app.models.tours import AIJob
+from app.services.compute import gpu as compute_gpu
 from app.services.tour_ai import background, hotspot_suggestions, scene_analysis, stitch
 from app.services.tour_ai.job_registry import (
     HandlerResult,
@@ -48,6 +55,22 @@ MEDIA_PURGE_TIMEOUT_S = 1800.0
 # A derive of a 16384 px original encodes 680 tiles and uploads them with the
 # VR texture and the Cloudinary variants.
 PANO_DERIVE_TIMEOUT_S = 1800.0
+
+# A GPU handler only submits the job; the GPU worker runs it. The GPU time
+# limit is GPU_JOB_TIMEOUT_S (app/services/compute/gpu.py).
+GPU_DISPATCH_TIMEOUT_S = 300.0
+# A GPU retry runs the whole GPU job again, so a GPU job gets one retry.
+GPU_MAX_ATTEMPTS = 2
+GPU_JOB_TYPES = (
+    AIJobType.pano_stitch_v3,
+    AIJobType.floorplan_build,
+    AIJobType.floorplan_render,
+    AIJobType.video_to_tour,
+    AIJobType.video_to_world,
+    AIJobType.depth,
+    AIJobType.blur,
+    AIJobType.inpaint,
+)
 
 # Job type -> (module that holds the runner, runner name, timeout).
 RUNNERS: dict[AIJobType, tuple[Any, str, float]] = {
@@ -112,6 +135,17 @@ async def handle_pano_derive(ctx: JobContext) -> HandlerResult:
     return await media_derive.run_pano_derive(ctx)
 
 
+async def handle_gpu_dispatch(ctx: JobContext) -> HandlerResult:
+    """Run ``dispatch_gpu_job``. Read at call time: ``compute.gpu`` imports the
+    queue, which imports this package, so it may still be loading here."""
+    return await compute_gpu.dispatch_gpu_job(ctx)
+
+
+async def cancel_gpu_job(job: AIJob) -> None:
+    """Cancel hook of the GPU job types: ``cancel_gpu_external``, read at call time."""
+    await compute_gpu.cancel_gpu_external(job)
+
+
 def _register_runner_specs() -> None:
     for job_type, (owner, runner_name, timeout_s) in RUNNERS.items():
         register_job(
@@ -145,5 +179,20 @@ def _register_media_specs() -> None:
     )
 
 
+def _register_gpu_specs() -> None:
+    for job_type in GPU_JOB_TYPES:
+        register_job(
+            JobSpec(
+                job_type=job_type,
+                queue=AIJobQueue.gpu,
+                handler=handle_gpu_dispatch,
+                max_attempts=GPU_MAX_ATTEMPTS,
+                timeout_s=GPU_DISPATCH_TIMEOUT_S,
+                on_cancel=cancel_gpu_job,
+            )
+        )
+
+
 _register_runner_specs()
 _register_media_specs()
+_register_gpu_specs()

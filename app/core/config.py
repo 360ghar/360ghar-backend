@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -52,6 +52,9 @@ class Settings(BaseSettings):
             "GEMINI_API_KEY",
             "GOOGLE_API_KEY",
             "GOOGLE_APPLICATION_CREDENTIALS",
+            "GPU_WEBHOOK_SECRET",
+            "MODAL_TOKEN_ID",
+            "MODAL_TOKEN_SECRET",
             "PERPLEXITY_API_KEY",
             "PEXELS_API_KEY",
             "PIXABAY_API_KEY",
@@ -346,6 +349,27 @@ class Settings(BaseSettings):
     TOUR_CREDITS_GRANT_AGENT: int = Field(default=200, ge=0)
     TOUR_CREDITS_GRANT_BUILDER: int = Field(default=1000, ge=0)
     TOUR_CREDITS_GRANT_TEAM: int = Field(default=10000, ge=0)
+
+    # ── GPU jobs (app/services/compute/gpu.py, workers/gpu) ────────────────────
+    # disabled: GPU jobs fail without retry and refund their credits.
+    # fake: LocalFakeGpuBackend in this process (local runs and tests only).
+    # modal: ModalHttpGpuBackend (needs MODAL_GPU_BASE_URL, MODAL_TOKEN_ID,
+    # MODAL_TOKEN_SECRET and GPU_WEBHOOK_SECRET).
+    GPU_BACKEND: Literal["disabled", "fake", "modal"] = "disabled"
+    # Base URL of the Modal web app (the api function of workers/gpu/modal_app.py).
+    MODAL_GPU_BASE_URL: str = ""
+    # Modal proxy auth token (headers Modal-Key and Modal-Secret).
+    MODAL_TOKEN_ID: str = ""
+    MODAL_TOKEN_SECRET: str = ""
+    # Signs the submit body and the webhook events (X-Tours-GPU-Signature).
+    # Empty: POST /webhooks/gpu/events gives 503 GPU_WEBHOOK_DISABLED.
+    GPU_WEBHOOK_SECRET: str = ""
+    # GPU time limit of one job. The hard cap is 14400 s (4 h).
+    GPU_JOB_TIMEOUT_S: int = Field(default=3600, ge=60, le=14400)
+    # Base URL of this API for the GPU webhook. Empty: PUBLIC_BASE_URL.
+    GPU_CALLBACK_BASE_URL: str = ""
+    # Provider of 3D world builds (app/services/tour_ai/world_providers/).
+    WORLD_PROVIDER: Literal["self_hosted", "atlas"] = "self_hosted"
 
     # ── AI Providers ─────────────────────────────────────────────────────────────
     # Agnes AI (OpenAI-compatible) — chat, vision, agent and image generation

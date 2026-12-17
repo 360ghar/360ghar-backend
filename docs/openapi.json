@@ -29716,6 +29716,113 @@
         ]
       }
     },
+    "/api/v1/webhooks/gpu/events": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "GPU worker webhook: apply a signed GPU job event",
+        "description": "Apply one ``tours360.gpu-event/1`` event of the GPU worker.\n\nHeaders:\n    X-Tours-GPU-Signature: ``t=<unix seconds>,v1=<hex HMAC-SHA256(secret, \"<t>.\" + body)>``.",
+        "operationId": "gpu_event_webhook_api_v1_webhooks_gpu_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuEventAck"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, wrong or stale signature (GPU_SIGNATURE_INVALID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job (GPU_JOB_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The event is not for the stored external job (GPU_EVENT_MISMATCH).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls a minute from one IP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GPU_WEBHOOK_SECRET is not set (GPU_WEBHOOK_DISABLED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "GpuWebhookSignature": []
+          }
+        ]
+      }
+    },
     "/share/tours/{tour_id}": {
       "get": {
         "tags": [
@@ -30920,6 +31027,9 @@
               },
               {
                 "$ref": "#/components/schemas/PanoDeriveResult"
+              },
+              {
+                "$ref": "#/components/schemas/GpuJobResult"
               },
               {
                 "type": "null"
@@ -48289,6 +48399,239 @@
           "clu_change"
         ],
         "title": "GazetteType"
+      },
+      "GpuError": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "not_implemented",
+              "limit_exceeded",
+              "input_unavailable",
+              "timeout",
+              "internal"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 2000,
+            "title": "Message",
+            "type": "string"
+          },
+          "retryable": {
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
+        "title": "GpuError",
+        "type": "object"
+      },
+      "GpuEvent": {
+        "additionalProperties": false,
+        "description": "``tours360.gpu-event/1``.\n\n- ``progress``: no result and no error;\n- ``completed``: a result may be set, no error;\n- ``failed``: an error is set, no result.",
+        "properties": {
+          "schema": {
+            "const": "tours360.gpu-event/1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "job_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Job Id",
+            "type": "string"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "External Id"
+          },
+          "event": {
+            "enum": [
+              "progress",
+              "completed",
+              "failed"
+            ],
+            "title": "Event",
+            "type": "string"
+          },
+          "progress": {
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Progress",
+            "type": "integer"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GpuResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GpuError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GpuMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "sent_at": {
+            "format": "date-time",
+            "title": "Sent At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "job_id",
+          "event",
+          "progress",
+          "sent_at"
+        ],
+        "title": "GpuEvent",
+        "type": "object"
+      },
+      "GpuEventAck": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AIJobStatus"
+          },
+          "applied": {
+            "type": "boolean",
+            "title": "Applied"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "applied"
+        ],
+        "title": "GpuEventAck",
+        "description": "Answer of ``POST /api/v1/webhooks/gpu/events``.\n\n``applied`` is false when the job was already final or waits for a retry,\nso the event changed nothing."
+      },
+      "GpuJobResult": {
+        "properties": {
+          "outputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Outputs"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metrics"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "title": "GpuJobResult",
+        "description": "ai_jobs.result of the GPU job types (pano_stitch_v3, floorplan_build,\nfloorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).\n\n``outputs`` maps an output name to its R2 key in the private bucket\n(``t/{prefix}/jobs/{job_id}/{name}``), never to a URL. ``metrics`` holds the\nGPU metrics of the event (``gpu_seconds``, ``gpu_type``, ``cost_usd``; the job\nrow also stores ``gpu_seconds`` and ``gpu_cost_usd``). ``data`` holds small\nvalues of the job type."
+      },
+      "GpuMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "gpu_seconds": {
+            "minimum": 0,
+            "title": "Gpu Seconds",
+            "type": "number"
+          },
+          "gpu_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cost Usd"
+          }
+        },
+        "required": [
+          "gpu_seconds"
+        ],
+        "title": "GpuMetrics",
+        "type": "object"
+      },
+      "GpuResult": {
+        "additionalProperties": false,
+        "description": "The result of a completed job.\n\n``outputs`` maps an output name to the storage key that the worker wrote\n(one of ``GpuJobRequest.outputs``). ``data`` holds small JSON values of the\njob type (for example a splat count).",
+        "properties": {
+          "outputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Outputs",
+            "type": "object"
+          },
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          }
+        },
+        "title": "GpuResult",
+        "type": "object"
       },
       "GuestChatRequest": {
         "properties": {
@@ -71130,6 +71473,12 @@
         "in": "header",
         "name": "X-Supabase-Signature",
         "description": "HMAC-SHA256 of the raw request body with the webhook secret, as a hex digest (base64 when SUPABASE_WEBHOOK_SIGNATURE_ENCODING is base64)."
+      },
+      "GpuWebhookSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Tours-GPU-Signature",
+        "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(GPU_WEBHOOK_SECRET, '<t>.' + raw body)>. The time must be within 300 s."
       }
     }
   },

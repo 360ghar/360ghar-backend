@@ -1437,6 +1437,46 @@ class PanoDeriveResult(BaseModel):
     tile_count: int = Field(default=0, ge=0)
 
 
+class GpuJobResult(BaseModel):
+    """ai_jobs.result of the GPU job types (pano_stitch_v3, floorplan_build,
+    floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).
+
+    ``outputs`` maps an output name to its R2 key in the private bucket
+    (``t/{prefix}/jobs/{job_id}/{name}``), never to a URL. ``metrics`` holds the
+    GPU metrics of the event (``gpu_seconds``, ``gpu_type``, ``cost_usd``; the job
+    row also stores ``gpu_seconds`` and ``gpu_cost_usd``). ``data`` holds small
+    values of the job type.
+    """
+
+    outputs: dict[str, str] = Field(default_factory=dict)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class GpuEventAck(BaseModel):
+    """Answer of ``POST /api/v1/webhooks/gpu/events``.
+
+    ``applied`` is false when the job was already final or waits for a retry,
+    so the event changed nothing.
+    """
+
+    job_id: str
+    status: AIJobStatus
+    applied: bool
+
+
+GPU_RESULT_JOB_TYPES = (
+    AIJobType.pano_stitch_v3,
+    AIJobType.floorplan_build,
+    AIJobType.floorplan_render,
+    AIJobType.video_to_tour,
+    AIJobType.video_to_world,
+    AIJobType.depth,
+    AIJobType.blur,
+    AIJobType.inpaint,
+)
+
+
 AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.generate_tour.value: TourGenerationResult,
     AIJobType.optimize_tour.value: OptimizeTourResult,
@@ -1451,6 +1491,7 @@ AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.panorama_stitch.value: StitchResult,
     AIJobType.tour_media_purge.value: TourMediaPurgeResult,
     AIJobType.pano_derive.value: PanoDeriveResult,
+    **{job_type.value: GpuJobResult for job_type in GPU_RESULT_JOB_TYPES},
 }
 
 
@@ -1499,6 +1540,7 @@ AIJobResultUnion = (
     | StitchResult
     | TourMediaPurgeResult
     | PanoDeriveResult
+    | GpuJobResult
 )
 
 
