@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models.enums import (
     AIJobQueue,
@@ -376,6 +376,42 @@ async def test_duplicate_tour_copies_v2_fields(user_client, db_session, test_use
         await db_session.execute(select(Hotspot).where(Hotspot.scene_id == copied.id))
     ).scalar_one()
     assert copied_hotspot.auto_source == HotspotAutoSource.llm
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("moderation", "allowed"),
+    [
+        (TourModerationStatus.none, True),
+        (TourModerationStatus.approved, True),
+        (TourModerationStatus.flagged, False),
+        (TourModerationStatus.rejected, False),
+    ],
+)
+async def test_duplicate_refuses_a_flagged_or_rejected_tour(
+    user_client, db_session, test_user, moderation, allowed
+) -> None:
+    """A copy starts at moderation none, so a hidden tour must not be copied."""
+    tour = await _tour(
+        db_session,
+        test_user,
+        moderation_status=moderation,
+        moderation_note=None if moderation == TourModerationStatus.none else "note",
+    )
+    await _scene(db_session, tour)
+
+    response = await user_client.post(f"/api/v1/tours/{tour.id}/duplicate")
+
+    count = select(func.count()).select_from(Tour).where(Tour.user_id == test_user.id)
+    if allowed:
+        assert response.status_code == 201, response.text
+        assert (await db_session.execute(count)).scalar_one() == 2
+        return
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["error"]["code"] == "TOUR_UNDER_MODERATION"
+    assert body["error"]["details"] == {"moderation_status": moderation.value}
+    assert (await db_session.execute(count)).scalar_one() == 1
 
 
 @pytest.mark.asyncio

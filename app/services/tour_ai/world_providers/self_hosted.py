@@ -8,13 +8,15 @@
 | ``floor_plan`` | ``massing`` | ``floorplan_build`` | ``glb`` | ``rendered_from_plan`` | ``floor_plan`` or ``roomplan`` uploads |
 
 ``start_build`` checks the tour and the input keys, checks the GPU limits of
-the params, and commits a ``pending`` ``TourWorld`` with its GPU job (the job
-reserves credits; a 402 leaves neither row). The job payload names the world
-(``params.world_id``).
+the params, and commits a ``pending`` ``TourWorld`` with its GPU job in one
+transaction (the job reserves credits; a 402 leaves neither row). The world
+row has ``job_id`` from the start, so a worker that ends the job at once still
+finds the world. The job payload names the world (``params.world_id``).
 
-A world whose job fails stays ``pending`` until code that follows the job
-status exists (Task 8 / the first built GPU job type). ``cancel`` sets the
-world ``failed``.
+When the job ends ``failed`` or ``cancelled``, ``tour_ai.jobs._on_job_terminal``
+sets the world ``failed`` in the same transaction as the job status.
+``cancel`` also sets the world ``failed``. Setting a world ``ready`` comes with
+the first GPU job type that builds a world.
 """
 
 from __future__ import annotations
@@ -142,16 +144,7 @@ class SelfHostedProvider:
         # The dispatch checks the input sizes again with HEAD calls.
         check_gpu_limits(plan.job_type, request.params, [])
 
-        world = TourWorld(
-            id=str(uuid4()),
-            tour_id=tour_id,
-            kind=request.kind,
-            format=plan.format,
-            provenance=plan.provenance,
-            status=WorldStatus.pending,
-        )
-        world_id = world.id
-        db.add(world)
+        world_id = str(uuid4())
         payload = {
             "inputs": [
                 {"name": f"input-{index}", "key": key}
@@ -165,16 +158,32 @@ class SelfHostedProvider:
                 "format": plan.format.value,
             },
         }
-        # Commits the world and the job together; a 402 rolls both back.
+        # The job row is flushed first (tour_worlds.job_id is a foreign key to it).
+        # A 402 rolls back and raises before the world exists.
         job = await enqueue_job(
             db,
             user_id=request.user_id,
             job_type=plan.job_type,
             tour_id=tour_id,
             payload=payload,
+            commit=False,
         )
-        world.job_id = job.id
-        await db.commit()
+        world = TourWorld(
+            id=world_id,
+            tour_id=tour_id,
+            kind=request.kind,
+            format=plan.format,
+            provenance=plan.provenance,
+            status=WorldStatus.pending,
+            job_id=job.id,
+        )
+        db.add(world)
+        try:
+            # One commit: no worker can see the job before its world has job_id.
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
         return world, job
 
     async def cancel(self, db: AsyncSession, job_id: str, user_id: int) -> bool:

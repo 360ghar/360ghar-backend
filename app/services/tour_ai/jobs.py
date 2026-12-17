@@ -447,6 +447,7 @@ async def enqueue_job(
     input_ref: str | None = None,
     charge: bool = True,
     run_after: datetime | None = None,
+    commit: bool = True,
 ) -> AIJob:
     """Insert a ``pending`` queue row, reserve its credits, and commit.
 
@@ -461,6 +462,13 @@ async def enqueue_job(
     no reserve row remain. The commit (or the rollback) also covers the
     caller's pending changes, so a caller can flush related rows (for example
     a new tour) and have them saved only together with the job.
+
+    With ``commit=False`` the function flushes the job row and its reserve
+    instead, and the caller commits. Use this for a row that holds a foreign
+    key to the job (for example ``tour_worlds.job_id``): add it after this
+    call, then commit once. The flush order of two mappers without a
+    relationship does not follow foreign keys, so the job row must be flushed
+    first. An error still rolls back and raises.
     """
     spec = get_job_spec(job_type)
     cost = credit_cost(job_type) if charge else 0
@@ -483,7 +491,10 @@ async def enqueue_job(
     try:
         if cost > 0:
             await reserve_credits(db, user_id=user_id, job=job, cost=cost)
-        await db.commit()
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
     except BaseException:
         # Release the entitlement lock and drop the job; the error is built
         # before this, so nothing reads an expired object.

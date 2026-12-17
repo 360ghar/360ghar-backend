@@ -21816,7 +21816,7 @@
           "tours"
         ],
         "summary": "Duplicate tour",
-        "description": "Duplicate an existing tour.\n\nCreates a complete copy of the tour including all scenes and hotspots.\nThe new tour will be in draft status.",
+        "description": "Duplicate an existing tour.\n\nCreates a complete copy of the tour including all scenes and hotspots.\nThe new tour will be in draft status. A tour that moderation flagged or\nrejected gives 409 `TOUR_UNDER_MODERATION`.",
         "operationId": "duplicate_tour_api_v1_tours__tour_id__duplicate_post",
         "parameters": [
           {

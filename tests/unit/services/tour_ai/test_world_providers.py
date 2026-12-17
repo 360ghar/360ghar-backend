@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.exceptions import TourNotFoundException
+from app.core.exceptions import QuotaExceededError, TourNotFoundException
 from app.models.enums import (
     AIJobQueue,
     AIJobStatus,
@@ -28,6 +28,7 @@ from app.models.tour_v2 import TourWorld
 from app.models.tours import AIJob, Tour
 from app.services.compute.gpu import GpuLimitExceededError, LocalFakeGpuBackend, set_gpu_backend
 from app.services.r2 import keys
+from app.services.tour_ai.jobs import claim_next_job, fail_job
 from app.services.tour_ai.world_providers import (
     AtlasProvider,
     SelfHostedProvider,
@@ -135,6 +136,86 @@ async def test_self_hosted_creates_world_and_gpu_job(db_session, test_user):
             "format": "sog",
         },
     }
+
+
+async def test_a_job_that_ends_at_once_still_fails_its_world(db_session, test_user, monkeypatch):
+    """A worker can claim and end the job right after the commit that makes the job visible.
+
+    The world must hold ``job_id`` in that same commit. Otherwise ``_on_job_terminal``
+    finds no world, and the world stays ``pending`` for ever.
+    """
+    tour_id, prefix = await _tour(db_session, test_user)
+    real_commit = db_session.commit
+    ended: list[str] = []
+
+    async def commit_then_worker_ends_the_job() -> None:
+        await real_commit()
+        if ended:
+            return
+        job_id = (
+            await db_session.execute(select(AIJob.id).where(AIJob.tour_id == tour_id))
+        ).scalar_one_or_none()
+        if job_id is None:
+            return
+        ended.append(job_id)
+        # With GPU_BACKEND=disabled the dispatch fails without retry right after the claim.
+        claimed = await claim_next_job(
+            db_session, queues=[AIJobQueue.gpu], worker_id="worker-1", lease_s=60
+        )
+        assert claimed is not None and claimed.id == job_id
+        await fail_job(db_session, job_id, "worker-1", "GPU backend disabled", retryable=False)
+
+    monkeypatch.setattr(db_session, "commit", commit_then_worker_ends_the_job)
+    world, job = await SelfHostedProvider().start_build(
+        db_session,
+        WorldBuildRequest(
+            tour_id=tour_id,
+            user_id=test_user.id,
+            kind=WorldKind.splat,
+            source="video",
+            input_keys=[_upload(prefix, TourUploadKind.video)],
+        ),
+    )
+    monkeypatch.setattr(db_session, "commit", real_commit)
+
+    assert ended == [job.id]
+    stored_world = (
+        await db_session.execute(
+            select(TourWorld)
+            .where(TourWorld.id == world.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    stored_job = (
+        await db_session.execute(
+            select(AIJob).where(AIJob.id == job.id).execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert stored_job.status == AIJobStatus.failed.value
+    assert stored_world.job_id == job.id
+    assert stored_world.status == WorldStatus.failed
+
+
+async def test_self_hosted_402_leaves_no_world_and_no_job(db_session, test_user):
+    tour_id, prefix = await _tour(db_session, test_user, grant=10)
+
+    with pytest.raises(QuotaExceededError):
+        await SelfHostedProvider().start_build(
+            db_session,
+            WorldBuildRequest(
+                tour_id=tour_id,
+                user_id=test_user.id,
+                kind=WorldKind.splat,
+                source="video",
+                input_keys=[_upload(prefix, TourUploadKind.video)],
+            ),
+        )
+
+    worlds = (
+        await db_session.execute(select(TourWorld.id).where(TourWorld.tour_id == tour_id))
+    ).all()
+    jobs = (await db_session.execute(select(AIJob.id).where(AIJob.tour_id == tour_id))).all()
+    assert (worlds, jobs) == ([], [])
 
 
 async def test_self_hosted_plan_world_is_a_glb(db_session, test_user):

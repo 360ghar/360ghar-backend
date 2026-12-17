@@ -236,7 +236,8 @@ async def duplicate_tour(
     Duplicate an existing tour.
 
     Creates a complete copy of the tour including all scenes and hotspots.
-    The new tour will be in draft status.
+    The new tour will be in draft status. A tour that moderation flagged or
+    rejected gives 409 `TOUR_UNDER_MODERATION`.
     """
     return await tour_service.duplicate_tour(
         db=db,

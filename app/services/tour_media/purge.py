@@ -6,11 +6,14 @@
 - **Cloudinary:** every asset under ``360ghar/tours/{tour_id}/``. It needs no R2.
 - **R2:** every object under ``t/{prefix}/`` in both buckets.
 
-A part is skipped when a live tour still uses its media (for example a
-duplicate, which copies the scene, thumbnail and floor plan URLs). After the
-deletes, the purge queues a new purge for each soft-deleted tour whose media
-this tour used, so the media of an original that was deleted before its copy
-is deleted when the copy goes.
+A part is skipped when a live tour of the same owner still uses its media
+(for example a duplicate, which copies the scene, thumbnail and floor plan
+URLs; only the owner can duplicate a tour). A tour of another user never
+stops the purge: the owner writes the scene, thumbnail and floor plan URLs, so
+a user could otherwise name another user's tour folder or prefix and keep its
+media. After the deletes, the purge queues a new purge for each soft-deleted
+tour of the same owner whose media this tour used, so the media of an
+original that was deleted before its copy is deleted when the copy goes.
 
 Out of scope: wizard uploads in ``uploads/{user_id}``, media library rows and
 Cloudinary backups.
@@ -87,15 +90,23 @@ async def _tour_media_refs(db: AsyncSession, tour_ids: Sequence[str]) -> list[st
     return refs
 
 
-async def _live_tour_uses(db: AsyncSession, tour_id: str, needle: str) -> bool:
-    """True when a live tour other than ``tour_id`` has a media reference that holds ``needle``."""
+async def _live_tour_uses(
+    db: AsyncSession, tour_id: str, owner_id: int | None, needle: str
+) -> bool:
+    """True when a live tour of ``owner_id``, other than ``tour_id``, has a media
+    reference that holds ``needle``.
+
+    Only tours of the same owner count. With no known owner, no tour counts.
+    """
+    if owner_id is None:
+        return False
     for column, tour_column in _ref_columns():
         query: Select[Any] = select(tour_column).where(
             column.contains(needle, autoescape=True), tour_column != tour_id
         )
         if tour_column is not Tour.id:
             query = query.join(Tour, Tour.id == tour_column)
-        query = query.where(Tour.deleted_at.is_(None)).limit(1)
+        query = query.where(Tour.deleted_at.is_(None), Tour.user_id == owner_id).limit(1)
         if (await db.execute(query)).first() is not None:
             return True
     return False
@@ -104,7 +115,10 @@ async def _live_tour_uses(db: AsyncSession, tour_id: str, needle: str) -> bool:
 async def _referenced_tours(
     db: AsyncSession, refs: Iterable[str], tour_id: str, prefix: str | None
 ) -> set[str]:
-    """Ids of the other tours whose Cloudinary folder or R2 prefix these references use."""
+    """Ids of the other tours whose Cloudinary folder or R2 prefix these references use.
+
+    The ids can belong to any owner; ``_queue_cascade`` keeps only the owner's tours.
+    """
     tour_ids: set[str] = set()
     prefixes: set[str] = set()
     for ref in refs:
@@ -145,13 +159,23 @@ async def _needs_new_purge(db: AsyncSession, tour_id: str) -> bool:
     )
 
 
-async def _queue_cascade(db: AsyncSession, tour_ids: set[str]) -> list[str]:
+async def _queue_cascade(db: AsyncSession, tour_ids: set[str], owner_id: int | None) -> list[str]:
+    """Queue a purge for each soft-deleted tour of ``owner_id`` in ``tour_ids`` that needs one.
+
+    A tour of another owner is not queued: its guard does not count this
+    owner's tours, so this delete cannot change its result.
+    """
     queued: list[str] = []
+    if owner_id is None:
+        await db.commit()
+        return queued
     for other_id in sorted(tour_ids):
         row = (
             await db.execute(
                 select(Tour.user_id, Tour.storage_prefix).where(
-                    Tour.id == other_id, Tour.deleted_at.is_not(None)
+                    Tour.id == other_id,
+                    Tour.user_id == owner_id,
+                    Tour.deleted_at.is_not(None),
                 )
             )
         ).one_or_none()
@@ -196,15 +220,17 @@ async def purge_tour_media(ctx: JobContext) -> dict[str, Any]:
     """
     tour_id, payload_prefix = _payload_target(ctx)
     async with get_bg_session_factory()() as db:
-        result = await _purge(db, tour_id, payload_prefix)
+        result = await _purge(db, tour_id, payload_prefix, ctx.user_id)
     return result.model_dump(mode="json")
 
 
 async def _purge(
-    db: AsyncSession, tour_id: str, payload_prefix: str | None
+    db: AsyncSession, tour_id: str, payload_prefix: str | None, job_user_id: int | None
 ) -> TourMediaPurgeResult:
     row = (
-        await db.execute(select(Tour.deleted_at, Tour.storage_prefix).where(Tour.id == tour_id))
+        await db.execute(
+            select(Tour.deleted_at, Tour.storage_prefix, Tour.user_id).where(Tour.id == tour_id)
+        )
     ).one_or_none()
     if row is not None and row[0] is None:
         await db.commit()
@@ -215,14 +241,17 @@ async def _purge(
     prefix = row[1] if row is not None and row[1] else payload_prefix
     if prefix is not None and not keys.is_storage_prefix(prefix):
         raise NonRetryableJobError(f"tour {tour_id} has an invalid storage prefix: {prefix!r}")
+    # The guard counts only the owner's tours. A missing row uses the job's
+    # user: delete_tour and the cascade queue the purge as the tour owner.
+    owner_id = row[2] if row is not None else job_user_id
 
     others = await _referenced_tours(db, await _tour_media_refs(db, [tour_id]), tour_id, prefix)
     result = TourMediaPurgeResult(tour_id=tour_id)
-    if await _live_tour_uses(db, tour_id, _cloudinary_needle(tour_id)):
+    if await _live_tour_uses(db, tour_id, owner_id, _cloudinary_needle(tour_id)):
         result.cloudinary_skipped_reason = REFERENCED_BY_LIVE_TOUR
     if prefix is None:
         result.r2_skipped_reason = NO_STORAGE_PREFIX
-    elif await _live_tour_uses(db, tour_id, keys.tour_root(prefix)):
+    elif await _live_tour_uses(db, tour_id, owner_id, keys.tour_root(prefix)):
         result.r2_skipped_reason = REFERENCED_BY_LIVE_TOUR
     # End the read transaction: the deletes below are network calls, and the
     # session must not hold a connection while they run.
@@ -243,7 +272,7 @@ async def _purge(
         result.r2_private_deleted = await store.delete_prefix(store.private_bucket, root)
         result.r2_public_deleted = await store.delete_prefix(store.public_bucket, root)
 
-    queued = await _queue_cascade(db, others)
+    queued = await _queue_cascade(db, others, owner_id)
     logger.info(
         "Media purge of tour %s: r2 %d+%d (%s), cloudinary %d (%s), cascade %s",
         tour_id,

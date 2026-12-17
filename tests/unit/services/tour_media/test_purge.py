@@ -286,6 +286,80 @@ async def test_deleted_tours_do_not_block_the_purge(db_session, test_user, store
     assert result["cloudinary_skipped_reason"] is None
 
 
+@pytest.mark.parametrize("via", ["scene", "tour_thumbnail", "floor_plan"])
+async def test_another_users_live_tour_does_not_block_the_purge(
+    db_session, test_user, test_user_2, store, cloudinary, via
+):
+    """A user can write the victim's folder or prefix into an own URL. The purge still runs."""
+    victim = await _tour(db_session, test_user, prefix=P_SOURCE, deleted=True)
+    await _fill(store, P_SOURCE)
+    folder_url = f"{CLOUD}/tours/{victim.id}/scenes/s/web/a.jpg"
+    prefix_url = f"{MEDIA}/t/{P_SOURCE}/scenes/s/r/vr.jpg"
+    other = await _tour(
+        db_session,
+        test_user_2,
+        thumbnail_url=f"{folder_url}?{prefix_url}" if via == "tour_thumbnail" else None,
+    )
+    if via == "scene":
+        await _scene(db_session, other, image_url=folder_url, vr_url=prefix_url)
+    if via == "floor_plan":
+        db_session.add(
+            FloorPlan(
+                id=str(uuid.uuid4()),
+                tour_id=other.id,
+                name="Ground",
+                image_url=f"{folder_url}?{prefix_url}",
+            )
+        )
+        await db_session.commit()
+
+    result = await purge_tour_media(_ctx(victim.id, P_SOURCE, test_user.id))
+
+    assert result["cloudinary_skipped_reason"] is None
+    assert result["r2_skipped_reason"] is None
+    assert _cloud_prefixes(cloudinary) == [f"360ghar/tours/{victim.id}/"]
+    assert store.keys(store.private_bucket) == []
+    assert store.keys(store.public_bucket) == []
+
+
+async def test_purge_of_a_missing_row_counts_the_job_users_tours(
+    db_session, test_user, test_user_2, store, cloudinary
+):
+    """Without a tour row, the guard counts the live tours of the job's user only."""
+    gone = str(uuid.uuid4())
+    await _fill(store, P_SOURCE)
+    url = f"{MEDIA}/t/{P_SOURCE}/scenes/s/r/vr.jpg"
+    await _scene(db_session, await _tour(db_session, test_user_2), vr_url=url)
+
+    first = await purge_tour_media(_ctx(gone, P_SOURCE, test_user.id))
+    assert first["r2_skipped_reason"] is None
+    assert store.keys(store.private_bucket) == []
+
+    await _fill(store, P_SOURCE)
+    await _scene(db_session, await _tour(db_session, test_user), vr_url=url)
+    second = await purge_tour_media(_ctx(gone, P_SOURCE, test_user.id))
+    assert second["r2_skipped_reason"] == "referenced_by_live_tour"
+    assert len(store.keys(store.private_bucket)) == 2
+
+
+async def test_cascade_skips_tours_of_another_owner(
+    db_session, test_user, test_user_2, store, cloudinary
+):
+    """The cascade queues no purge for a deleted tour of another owner."""
+    victim = await _tour(db_session, test_user, prefix=P_SOURCE, deleted=True)
+    other = await _tour(db_session, test_user_2, deleted=True)
+    await _scene(
+        db_session,
+        other,
+        image_url=f"{CLOUD}/tours/{victim.id}/scenes/s/web/a.jpg",
+        vr_url=f"{MEDIA}/t/{P_SOURCE}/scenes/s/r/vr.jpg",
+    )
+
+    await purge_tour_media(_ctx(other.id, None, test_user_2.id))
+
+    assert await _purge_jobs(db_session, victim.id) == []
+
+
 async def test_purge_runs_cloudinary_without_r2(db_session, test_user, cloudinary, monkeypatch):
     set_object_store(None)
     monkeypatch.setattr(settings, "R2_ACCESS_KEY_ID", "")

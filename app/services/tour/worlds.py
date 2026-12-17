@@ -8,8 +8,10 @@ fails or is cancelled.
 
 A world URL must not point into the storage of another tour. The media purge
 (``tour_media/purge.py``) keeps the R2 prefix ``t/{prefix}/`` or the Cloudinary
-folder ``/tours/{id}/`` of a deleted tour while a live tour's world URL holds
-it, so such a URL could stop the purge of another user's tour.
+folder ``/tours/{id}/`` of a deleted tour while a live tour of the same owner
+holds it in a world URL. The purge does not count other owners' tours, so this
+check is a second guard: a world file must come from the tour's own storage or
+from outside the tour storage.
 
 This module must not import ``app.services.tour.tours`` (tours.py imports it).
 """

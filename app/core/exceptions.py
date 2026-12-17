@@ -84,6 +84,12 @@ class SceneNotReadyError(ConflictException):
     detail = "The scene image is not ready yet. Try again when processing ends."
 
 
+class TourUnderModerationError(ConflictException):
+    """Moderation flagged or rejected the tour, so it cannot be duplicated (HTTP 409)."""
+    error_code = "TOUR_UNDER_MODERATION"
+    detail = "A tour that moderation flagged or rejected cannot be duplicated."
+
+
 class BadRequestException(BaseAPIException):
     """Bad request exception"""
     status_code = status.HTTP_400_BAD_REQUEST

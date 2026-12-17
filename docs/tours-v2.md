@@ -733,7 +733,8 @@ has the `WorldProvider` protocol, `SelfHostedProvider` and `AtlasProvider`.
 - `SelfHostedProvider` maps (video, splat) and (video, mesh) to
   `video_to_world`, and (floor_plan, dollhouse or massing) to
   `floorplan_build`. It creates a `pending` world and its gpu job in one
-  transaction.
+  transaction. The world row has `job_id` in that commit, so a worker that
+  ends the job at once still finds the world.
 - `AtlasProvider` raises 503 `WORLD_PROVIDER_NOT_CONFIGURED`.
 - When the job ends `failed` or `cancelled`, the world becomes `failed`.
 - No route starts a world build yet.
@@ -783,6 +784,9 @@ Response rules:
 - A position written with `estimated=false` is confirmed by a person.
 - `duplicate_tour` copies the v2 scene and hotspot fields, `vr_url` and
   `source_mode`. It does not copy `storage_prefix` or the moderation state.
+  A tour that moderation flagged or rejected gives 409
+  `TOUR_UNDER_MODERATION` (`details.moderation_status`), so a copy cannot
+  make hidden content public again.
 
 ### Hotspot `auto_source`
 
@@ -841,6 +845,8 @@ A tour has `moderation_status` `none`, `flagged`, `approved` or `rejected`.
   and act with `POST /admin/tours/{tour_id}/moderation` (`flag`, `approve`,
   `reject`; a note of 3 to 1000 characters is required for `flag` and
   `reject`).
+- The owner cannot duplicate a `flagged` or `rejected` tour (409
+  `TOUR_UNDER_MODERATION`).
 - No user route flags a tour yet. The owner is not told when an admin flags
   or rejects the tour.
 
@@ -881,11 +887,17 @@ Rules:
 - A tour with a prefix and no R2 config runs the Cloudinary part and then
   fails with retry. After 3 attempts the job is `failed`, so an admin sees
   that R2 objects remain.
-- Guard: when a live tour has a scene, thumbnail, floor plan or world URL that
-  contains this tour's `t/{prefix}/` or `/tours/{tour_id}/`, the matching part
-  is skipped (`referenced_by_live_tour`). After the deletes, the purge
-  enqueues a purge for each soft-deleted tour that this tour's media pointed
-  at and that a guard had skipped (for example the source of a duplicate).
+- Guard: when a live tour of the same owner has a scene, thumbnail, floor
+  plan or world URL that contains this tour's `t/{prefix}/` or
+  `/tours/{tour_id}/`, the matching part is skipped
+  (`referenced_by_live_tour`). Only the owner can duplicate a tour, so a
+  duplicate is always a tour of the same owner. A tour of another user never
+  stops the purge: those URLs come from the user, and a user could otherwise
+  name another user's folder or prefix. When the tour row is gone, the guard
+  uses the user of the purge job (the owner at delete time).
+- Cascade: after the deletes, the purge enqueues a purge for each
+  soft-deleted tour of the same owner that this tour's media pointed at and
+  that a guard had skipped (for example the source of a duplicate).
 - The user cannot cancel the purge, and `/ws/user` sends no notice for it.
   `GET /ai/jobs` lists it.
 
@@ -895,9 +907,6 @@ Limits (open items in the plan):
 - Wizard uploads (`uploads/{user_id}`) and media library rows are not purged.
 - A single-PUT URL lives 15 min. A file sent with a URL issued just before the
   delete can arrive after the purge and stays in R2.
-- `tours.thumbnail_url`, `floor_plans.image_url` and `scenes.image_url` take
-  any URL from the owner, so one user can block the purge of another user's
-  tour through the guard.
 - When two tours that use each other's media are deleted within seconds, a
   skipped part can stay.
 

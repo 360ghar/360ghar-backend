@@ -21,6 +21,7 @@ from sqlalchemy.orm import selectinload
 from app.core.exceptions import (
     BadRequestException,
     TourNotFoundException,
+    TourUnderModerationError,
     client_input_error,
 )
 from app.core.logging import get_logger
@@ -436,9 +437,15 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     The copy keeps the tours v2 scene and hotspot fields (provenance, assets, position,
     auto_source). It does not copy storage_prefix (the copy gets its own prefix on first
     upload) or the moderation state (the copy starts at none).
+
+    A tour that moderation flagged or rejected gives 409 ``TOUR_UNDER_MODERATION``.
+    Otherwise a copy with moderation none would publish the hidden content again.
     """
     original = await get_tour(db, tour_id, user_id, include_scenes=True)
     _ensure_tour_ownership(original, user_id, "duplicate")
+    if not is_publicly_visible(original):
+        status = getattr(original.moderation_status, "value", original.moderation_status)
+        raise TourUnderModerationError(details={"moderation_status": status})
 
     new_tour = Tour(
         id=str(uuid4()),
