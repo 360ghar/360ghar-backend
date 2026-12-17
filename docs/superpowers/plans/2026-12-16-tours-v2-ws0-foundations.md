@@ -1040,15 +1040,15 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - web and mobile: show `auto_source` `geometry` and `llm` hotspots as "estimated"; a position or target update by the owner sets `manual`;
   - web, VR and web-ui: a flagged or rejected tour gives 404 on public paths, and a property does not link to it.
 
-- [ ] **Step 1: Write the docs.**
-- [ ] **Step 2: Run** `uv run python scripts/generate_openapi.py`, then `git diff --exit-code docs/openapi.json` after the commit. Run `uv run python scripts/validate_docs_contracts.py`.
-- [ ] **Step 3: Run the full lane gates.**
+- [x] **Step 1: Write the docs.** (D84–D89; also `.wiki/` pointers.)
+- [x] **Step 2: Run** `uv run python scripts/generate_openapi.py`, then `git diff --exit-code docs/openapi.json` after the commit. Run `uv run python scripts/validate_docs_contracts.py`. (S36.)
+- [x] **Step 3: Run the full lane gates.** (S37, S38.)
   - `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 GATES_DB=test_db_lane DRIFT_DB=drift_db_lane "$G" all`.
   - Compare the counts with the baseline log (5395 passed, 2 skipped at `21079e5`). The new count must be the baseline plus the new tests, with no new failure.
   - `CONTRACT_DRIFT_DATABASE_URL=postgresql://test_user:test_password@localhost:55432/drift_db_lane uv run python -m pytest -q tests/contract`.
   - `cd workers/gpu && uv run --python 3.13 python -m pytest -q`.
   - Record the pass and fail counts. Fix every failure that this lane caused. If a failure is in code that this lane did not touch, report it with its output and the reason. Do not hide it.
-- [ ] **Step 4: Commit.** `docs(tours-v2): document queue, worker, GPU contract, R2, tiles, credits and schema v2`.
+- [x] **Step 4: Commit.** `docs(tours-v2): document queue, worker, GPU contract, R2, tiles, credits and schema v2`.
 
 ## Validation commands (summary)
 
@@ -1107,6 +1107,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
   - A derive that fails 3 times, times out or is cancelled leaves the scene with `image_url ""`. No re-derive route exists: the client deletes the scene and calls `from-upload` again with the same key. The cancel and timeout paths write no `processing_error`, and the files of that revision stay until the tour purge.
   - `pano_derive` is not a system job, so the user can cancel it (`POST /ai/jobs/{id}/cancel`).
   - A worker process runs one derive at a time, whatever `WORKER_CONCURRENCY` is. The wait for that slot counts against the 1800 s job timeout, so many derives queued on one worker can time out. Scale with more worker processes, or move the derive to its own queue.
+- **Wiki pages for the v2 models and services (D89).** `.wiki/systems/models.md`, `.wiki/reference/data-models.md` and `.wiki/systems/services-layer.md` do not list `TourWorld`, `PlanModel`, `TourEntitlement`, `AICreditLedger` and the new service packages yet. `docs/tours-v2.md` describes them.
 
 ## Progress
 
@@ -1119,7 +1120,7 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - [x] Task 7: GPU worker package, GPU adapter, signed webhook and world providers (2026-12-17).
 - [x] Task 8: tour worlds, plan models, publish rule, moderation and the admin API (2026-12-17).
 - [x] Task 9: tours-app deep link (WS7) and Splat Lab cleanup in `.wiki/` (E4) (2026-12-18).
-- [ ] Task 10: docs, OpenAPI, repo contract and full lane gates.
+- [x] Task 10: docs, OpenAPI, repo contract and full lane gates (2026-12-18).
 
 ## Surprises & Discoveries
 
@@ -1158,6 +1159,15 @@ A scene from `POST /scenes/from-upload` (Task 6) has `image_url = ""` until `pan
 - **S33 (Task 9, store button script).** At HEAD, the fallback page script sets `document.getElementById("storeLink").href` without a check, before the custom-scheme launch. A Node run of the HEAD script with a fake DOM that has no store button threw a `TypeError`, so the launch never ran. The new script checks the element first. The same Node run (Android user agent) of the new tours page goes to `tours360://create/42`; the estate page still sets the store link and goes to `estate360://property/42`. Scratch files: `tours-v2/lanes/backend/t9_js_*`.
 - **S34 (Task 9, app facts, read only).** The tours app declares `applinks:api.360ghar.com` (iOS) and host `api.360ghar.com` with path prefix `/tours/` (Android); its bundle id and `applicationId` are `app.agentpilot.tours360`, and its team is `HMWGCVU4SV`, the same team as the ghar and flatmates projects. So the single `DEEPLINK_APPLE_TEAM_ID` holds for the tours entry, and the tours link needs no reverse proxy. The Android manifest also lists the scheme hosts `view` and `v`; the registry claims only `create` (D83). A verified Android App Link for `/tours/view/...` would open the app, but the backend gives 404 for that path in a browser.
 - **S35 (Task 9, format).** `app/core/config.py` already fails `ruff format --check` at HEAD (as in S18). The new lines are format-clean; the file was not reformatted. `registry.py` and `service.py` were format-clean at HEAD and are formatted.
+- **S36 (Task 10, OpenAPI).** `scripts/generate_openapi.py` at HEAD `1b2a7ee` (319 paths) gave no diff in `docs/openapi.json`: Tasks 1–9 had committed it. Task 10 changes no route or schema. `uv run python scripts/validate_docs_contracts.py` passes with `docs/tours-v2.md` in `required_docs`, so its local links resolve.
+- **S37 (Task 10, Docker stop).** During the first full run (at HEAD, before the doc edits), Docker Desktop stopped at about 00:29. The system log gives no reason, and memory was 33 % free afterwards. The Postgres container went down, so every database test from `tests/api/test_tour_uploads.py` on gave errors; the tests before it (about 15 % of the suite) had passed. The run was stopped. Docker Desktop and the container `tours-test-postgres` were started again (no container, volume or database was deleted), and the full run was repeated on the final tree. Logs: `tours-v2/lanes/backend/t10_all_head.log` (stopped run) and `t10_all_final.log`.
+- **S38 (Task 10, full lane gates).** Final tree, `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 GATES_DB=test_db_lane DRIFT_DB=drift_db_lane "$G" all -rs` with a new `MYPY_CACHE_DIR`:
+  - `lint`: passed.
+  - `types`: 13 errors in the 7 files of S2 (`redis.py` 5, `auth_provider.py` 2, `apps_sdk.py` 2, `jwt_verification.py`, `openapi.py`, `panorama.py`, `stitch.py`). No new error. This makes the script exit 1, as at the baseline.
+  - `drift`: `OK: models match the database (allowlisted differences: 1)`, the same allowlist as S3.
+  - Full suite: 5925 passed, 2 skipped, 0 failed, 31 warnings, in 780 s. Baseline at `21079e5`: 5395 passed, 2 skipped, 29 warnings. The lane adds 530 tests. The 2 skips are the same as at the baseline (`test_enum_parity.py` and `test_schema_drift.py` without `CONTRACT_DRIFT_DATABASE_URL`). The 2 new warnings are the S30 `SAWarning` of `test_public_tour_moderation.py`. The moto tests in `tests/integration/r2/` ran (8 passed, not skipped).
+  - `tests/contract` with `CONTRACT_DRIFT_DATABASE_URL=…/drift_db_lane` (D90): 446 passed, none skipped.
+  - `workers/gpu`: 64 passed; `ruff check src tests` passed.
 
 ## Decision Log
 
@@ -1249,3 +1259,10 @@ Revision of 2026-12-16 after the plan review. Each entry gives the review findin
 - **D81 (Task 9, registry entry).** `build_tours_app(settings)` is an item of the `APP_REGISTRY` tuple, not a later append: `_BY_KEY`, `_PREFIXED_APPS`, `_ROOT_ENTITY_INDEX` and the redirect routes are built once from the tuple. The ids, store URLs and web link template are read at import (a change needs a restart); the fingerprints are read for each request, as for the other apps. A blank id setting gives the `Settings` field default, so the AASA file never has `TEAMID.` and assetlinks never has an empty `package_name`. Store URLs and the template are stripped. `web_fallback_url` is `https://tours.360ghar.com` (used only without an id, which the routes never give).
 - **D82 (Task 9, fallback page).** The store button is left out only when both store URLs are empty; the hint then says "continue on the website". The four other apps keep their button and their behaviour (iOS still falls back to the Play URL). `web_link(id)` fills `{id}` with `str.replace` and `quote(id, safe="")`, so other braces in a configured template do not raise; an empty template gives the canonical HTTPS path. `property_id=new` goes to the web create page, which reads `property_id` with `parsePropertyId` and treats `new` as no property.
 - **D83 (Task 9, scope).** Only the `create` entity: `view` and `v` from the tours manifest are not in the fixed contract. No `webcredentials` for the tours app. `.env.example` gets the six settings now, as Tasks 5 and 7 did for theirs. The wiki `/deeplinks` row names the tours link. `.wiki/reference/configuration.md` has no deep-link section; Task 10 decides whether to add one. `docs/openapi.json` does not change (checked with `scripts/generate_openapi.py`).
+- **D84 (Task 10, docs source).** `docs/tours-v2.md` follows the code and this Decision Log where they differ from the older Interfaces text (for example D38, D43, D49, D53, D64, D66, D69 and D75–D80). The route table lists the 16 new paths from `docs/openapi.json`. `docs/openapi.json` did not change in Task 10 (S36).
+- **D85 (Task 10, Railway snippet).** The Railway IaC reference (read on 2026-12-18) shows the `service()` keys `build`, `start`, `env`, `replicas`, `healthcheck` and `preDeploy`, and no restart-policy key. The `.railway/railway.ts` snippet in `docs/tours-v2.md` uses only `build: { builder: "DOCKERFILE" }`, `start`, `replicas` and `env`, is marked "not applied", and carries the warning that `railway config apply` deletes every resource that the file omits. The restart policy `ALWAYS`, no health check and no pre-deploy command are dashboard steps. No `.railway/railway.ts` file is added (D2).
+- **D86 (Task 10, bucket CORS).** The CORS JSON uses the Cloudflare dashboard format (an array of rules with `AllowedOrigins`, `AllowedMethods`, `AllowedHeaders`, `ExposeHeaders`, `MaxAgeSeconds`; Cloudflare R2 CORS page, read on 2026-12-18). The `wrangler r2 bucket cors set` file has another format (`{"rules": [...]}`) and is not given. The private rule allows the `Content-Type` request header, because the single-PUT URL signs it, and exposes `ETag` for multipart complete. Its dev origins are `http://localhost:5173` and `http://localhost:4173` (Vite dev and preview defaults); add others as needed. The public rule is GET and HEAD from `*`.
+- **D87 (Task 10, `.env.example`).** The 16 settings that were missing (`DB_RESERVED_CLIENT_SLOTS`, the 8 `WORKER_*`, the 3 `JOB_*` and the 4 `TOUR_CREDITS_GRANT_*`) are commented lines with the defaults, like the `DB_*` lines: a blank value for an `int` field fails `Settings`. A script compared every setting that `app/core/config.py` added since `21079e5` with the file; none is missing now.
+- **D88 (Task 10, repo contract).** `required_docs` gets `docs/tours-v2.md`. `required_doc_path_mentions` (an existing key) gets an entry for `docs/tours-v2.md` (`app/worker/env.py`, `python -m app.worker`, `app/services/tour_ai/jobs.py`, `workers/gpu/contract/`, `QUOTA_EXCEEDED`) and the mention `tests/integration/tour_queue/conftest.py` for `docs/testing-contract.md`. No new top-level key. `top_level_paths` already had `app/worker` and `workers/gpu` (Tasks 2 and 7).
+- **D89 (Task 10, wiki).** The AGENTS.md maintenance table sends new settings, routes, background jobs and dependencies to `.wiki/` (D83 left this to Task 10). Task 10 adds short pointers to `docs/tours-v2.md`: a settings table in `.wiki/reference/configuration.md`, the new route rows and the module counts (52 modules, 54 `include_router` calls) in `.wiki/api/index.md`, a worker section in `.wiki/systems/infrastructure.md`, `boto3` in `.wiki/reference/dependencies.md`, and a "Tours v2 foundations" section in `.wiki/features/virtual-tours.md`. It also fixes the lines of that page that still described the in-process background tasks that Task 3 removed (`_AI_TASK_SEMAPHORE`, `_track_background_task`). `.wiki/systems/models.md`, `.wiki/reference/data-models.md` and `.wiki/systems/services-layer.md` do not list the v2 models and services yet (open item).
+- **D90 (Task 10, contract test command).** The bare `uv run python -m pytest -q tests/contract` gets no `TEST_DATABASE_URL`, so `tests/conftest.py` falls back to `localhost:5432`, and the app settings can read `.env`. The run used the gate script, which sets the local test URLs: `CONTRACT_DRIFT_DATABASE_URL=postgresql://test_user:test_password@localhost:55432/drift_db_lane GATES_DB=test_db_lane "$G" tests tests/contract`.

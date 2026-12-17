@@ -9,7 +9,8 @@
     "docs/deep-linking-deployment-checklist.md",
     "docs/deep-linking-production-readiness.md",
     "docs/openapi.json",
-    "docs/flatmates-openapi.yaml"
+    "docs/flatmates-openapi.yaml",
+    "docs/tours-v2.md"
   ],
   "top_level_paths": [
     "AGENTS.md",
@@ -87,7 +88,15 @@
     ],
     "docs/testing-contract.md": [
       "tests/conftest.py",
-      "tests/unit/services/test_hrera_rights.py"
+      "tests/unit/services/test_hrera_rights.py",
+      "tests/integration/tour_queue/conftest.py"
+    ],
+    "docs/tours-v2.md": [
+      "app/worker/env.py",
+      "python -m app.worker",
+      "app/services/tour_ai/jobs.py",
+      "workers/gpu/contract/",
+      "QUOTA_EXCEEDED"
     ]
   },
   "documented_endpoint_modules": [

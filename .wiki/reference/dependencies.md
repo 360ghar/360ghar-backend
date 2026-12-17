@@ -35,6 +35,7 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 - `httpx>=0.28.1` - async HTTP client (shared singletons in `app/core/http.py`)
 - `supabase>=2.29.0` - Supabase Auth and REST client
 - `cloudinary>=1.44.2` - media storage
+- `boto3>=1.45.2` - S3 API client for Cloudflare R2 (tour originals, tiles, GPU job files; `app/services/r2/`)
 - `razorpay>=1.4.2` - payments
 - `google-auth>=2.50.0` - Google auth (FCM service account)
 - `daytona` - Daytona sandbox SDK (isolated virtual tour generation) (Splat Lab removed 2026-08-08)
