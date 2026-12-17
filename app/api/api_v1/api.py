@@ -53,7 +53,9 @@ from app.api.api_v1.endpoints import (
     swipes,
     # 360 Virtual Tours
     tour_uploads,
+    tour_worlds,
     tours,
+    tours_admin,
     upload,
     users,
     vastu,
@@ -126,6 +128,8 @@ api_router.include_router(vastu.router, prefix="/vastu", tags=["vastu"])
 # 360 Virtual Tours
 api_router.include_router(tours.router, prefix="/tours", tags=["tours"])
 api_router.include_router(tour_uploads.router, prefix="/tours", tags=["tours"])
+api_router.include_router(tour_worlds.router, prefix="/tours", tags=["tours"])
+api_router.include_router(tours_admin.router, prefix="/admin/tours", tags=["tours-admin"])
 api_router.include_router(scenes.router, prefix="/scenes", tags=["scenes"])
 api_router.include_router(hotspots.router, prefix="/hotspots", tags=["hotspots"])
 api_router.include_router(floor_plans.router, tags=["floor-plans"])

@@ -115,9 +115,10 @@ async def get_public_tour(
     """
     Get a publicly accessible tour by ID.
 
-    The tour must be published and not private. Returns the tour with its scenes,
-    hotspots and floor plans. With track=true (the default) a view is counted once
-    per viewer per dedupe window.
+    The tour must be published, not private, and not flagged or rejected by
+    moderation. Returns the tour with its scenes, hotspots, floor plans and ready
+    3D worlds. With track=true (the default) a view is counted once per viewer per
+    dedupe window.
     """
     tour = await tour_service.get_tour(db, tour_id, None, include_scenes=True)
 
@@ -150,7 +151,7 @@ async def get_public_tour(
             logger.warning("Failed to track analytics for tour %s: %s", tour_id, e)
             await db.rollback()
 
-    return tour_service.public_tour_view(tour)
+    return await tour_service.tour_detail_view(db, tour, None)
 
 
 @router.get(

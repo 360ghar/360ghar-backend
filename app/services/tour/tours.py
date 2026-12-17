@@ -8,6 +8,7 @@ Status changes go through publish, unpublish and delete only.
 from __future__ import annotations
 
 import secrets
+from collections.abc import Sequence
 from typing import Any
 from uuid import uuid4
 
@@ -24,23 +25,29 @@ from app.core.exceptions import (
 )
 from app.core.logging import get_logger
 from app.core.utils import utc_now
-from app.models.enums import AIJobType, TourStatus, TourVisibility
+from app.models.enums import AIJobType, TourStatus, TourVisibility, WorldStatus
+from app.models.tour_v2 import TourWorld
 from app.models.tours import FloorPlan, Hotspot, Scene, Tour
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.tour import (
     PublicScene,
     PublicTourWithScenes,
+    PublicTourWorld,
     TourCreate,
     TourSettings,
     TourUpdate,
+    TourWithScenes,
 )
 from app.schemas.tour import Scene as SceneSchema
+from app.schemas.tour import TourWorld as TourWorldSchema
 from app.services.tour.helpers import (
     _ensure_tour_ownership,
     drop_keys,
     ensure_property_link_allowed,
     merge_json,
 )
+from app.services.tour.moderation import is_publicly_visible
+from app.services.tour.worlds import list_tour_worlds, ready_world_exists
 from app.services.tour_ai.jobs import enqueue_job
 
 logger = get_logger(__name__)
@@ -157,7 +164,12 @@ async def get_tours(
 async def get_tour(
     db: AsyncSession, tour_id: str, user_id: int | None = None, include_scenes: bool = True
 ) -> Tour:
-    """Get a single tour by ID. With include_scenes, loads scenes, hotspots and floor plans."""
+    """Get a single tour by ID. With include_scenes, loads scenes, hotspots and floor plans.
+
+    The owner always gets the tour. Any other caller (or no caller) gets it only
+    when it is published, not private, and not flagged or rejected by moderation
+    (``is_publicly_visible``). Otherwise 404.
+    """
     query = select(Tour).where(and_(Tour.id == tour_id, Tour.deleted_at.is_(None)))
 
     if include_scenes:
@@ -174,7 +186,9 @@ async def get_tour(
 
     is_owner = user_id is not None and tour.user_id == user_id
     is_publicly_accessible = (
-        tour.status == TourStatus.published and tour.visibility != TourVisibility.private
+        tour.status == TourStatus.published
+        and tour.visibility != TourVisibility.private
+        and is_publicly_visible(tour)
     )
 
     # A tour the caller cannot see is 404, whether or not it exists (no existence leak).
@@ -198,21 +212,46 @@ def scene_for_non_owner(scene: SceneSchema) -> SceneSchema:
     return scene.model_copy(update={"capture_meta": None, "assets": assets})
 
 
-def public_tour_view(tour: Tour) -> PublicTourWithScenes:
+def public_tour_view(tour: Tour, worlds: Sequence[TourWorld] = ()) -> PublicTourWithScenes:
     """The viewer shape of a tour: no user_id, and ready scenes with active hotspots only.
 
     A scene is ready when its image_url is not empty. A scene from an uploaded
     original has no image until its pano_derive job ends, so viewers do not get
     it. scene_count counts the ready scenes, and an initial_scene_id that names
     a scene that is not ready becomes null (viewers then start at main_scene_id).
+    Of ``worlds``, only the ready ones are kept, without job_id.
     """
     view = PublicTourWithScenes.model_validate(tour)
     scenes = [active_hotspots_only(s) for s in view.scenes if s.image_url]
-    update: dict[str, Any] = {"scenes": scenes, "scene_count": len(scenes)}
+    update: dict[str, Any] = {
+        "scenes": scenes,
+        "scene_count": len(scenes),
+        "worlds": [
+            PublicTourWorld.model_validate(w) for w in worlds if w.status == WorldStatus.ready
+        ],
+    }
     initial = view.settings.initial_scene_id if view.settings else None
     if view.settings is not None and initial and initial not in {s.id for s in scenes}:
         update["settings"] = view.settings.model_copy(update={"initial_scene_id": None})
     return view.model_copy(update=update)
+
+
+async def tour_detail_view(
+    db: AsyncSession, tour: Tour, viewer_id: int | None
+) -> TourWithScenes | PublicTourWithScenes:
+    """The detail shape of a loaded tour (scenes loaded) for one caller.
+
+    The owner gets ``TourWithScenes`` with every world. Any other caller gets
+    ``public_tour_view`` with the ready worlds. Tour has no ORM relationship to
+    tour_worlds, so the worlds come from one explicit query.
+    """
+    if viewer_id is not None and tour.user_id == viewer_id:
+        worlds = await list_tour_worlds(db, tour.id)
+        view = TourWithScenes.model_validate(tour)
+        return view.model_copy(
+            update={"worlds": [TourWorldSchema.model_validate(w) for w in worlds]}
+        )
+    return public_tour_view(tour, await list_tour_worlds(db, tour.id, ready_only=True))
 
 
 def _apply_publish_state(tour: Tour) -> None:
@@ -340,13 +379,21 @@ async def delete_tour(db: AsyncSession, tour_id: str, user_id: int) -> bool:
 
 
 async def publish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
-    """Publish a tour. An unlisted tour stays unlisted. Any other tour becomes public."""
+    """Publish a tour. An unlisted tour stays unlisted. Any other tour becomes public.
+
+    The tour needs at least one ready scene (image_url not empty) or one ready
+    world. Otherwise 400. A scene from an uploaded original is not ready until
+    its pano_derive job ends.
+    """
     tour = await get_tour(db, tour_id, user_id, include_scenes=True)
     _ensure_tour_ownership(tour, user_id, "publish")
 
-    # Check if tour has scenes
-    if not tour.scenes:
-        raise BadRequestException(detail="Cannot publish a tour without scenes")
+    # Ready scenes first: the world query runs only for a tour without one.
+    has_ready_scene = any(scene.image_url for scene in tour.scenes or [])
+    if not has_ready_scene and not await ready_world_exists(db, tour.id):
+        raise BadRequestException(
+            detail="Cannot publish a tour without a scene or a ready 3D world"
+        )
 
     _apply_publish_state(tour)
 
@@ -477,7 +524,9 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
 
 
 __all__: list[str] = [
+    "public_tour_view",
     "scene_for_non_owner",
+    "tour_detail_view",
     "create_tour",
     "delete_tour",
     "duplicate_tour",

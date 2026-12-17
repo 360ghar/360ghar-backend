@@ -130,18 +130,17 @@ async def get_tour(
     """
     Get a tour by ID with all scenes and hotspots.
 
-    The owner gets the owner shape (user_id, inactive hotspots, floor plans). Any other
-    caller gets the public shape of a published tour: no user_id, and inactive hotspots
-    removed. A tour the caller cannot see returns 404.
+    The owner gets the owner shape (user_id, inactive hotspots, floor plans, every
+    world, moderation state). Any other caller gets the public shape of a published
+    tour: no user_id, inactive hotspots removed, ready worlds only. A tour the caller
+    cannot see (also a flagged or rejected tour of another user) returns 404.
     """
     tour = await tour_service.get_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
-    if tour.user_id == current_user.id:
-        return TourWithScenes.model_validate(tour)
-    return tour_service.public_tour_view(tour)
+    return await tour_service.tour_detail_view(db, tour, current_user.id)
 
 
 @router.patch("/{tour_id}", response_model=Tour, summary="Update tour")

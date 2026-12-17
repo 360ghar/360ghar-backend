@@ -61,6 +61,7 @@ from app.services.property.helpers import (
     validate_listing_contract,
 )
 from app.services.property.keyset import KeySpec, keyset_after
+from app.services.tour.moderation import publicly_visible_clause
 from app.services.visibility import (
     PUBLIC_LISTING_PREFERENCE_KEYS,
     Viewer,
@@ -464,8 +465,9 @@ async def attach_tour_links(
 ) -> None:
     """Set ``tour_id`` and ``tour_cover_pano_url`` on each listing from its linked tour.
 
-    One query for all listings. Only a public, published, non-deleted tour counts; with
-    several, the most recently published wins. The cover is the image_url of that tour's
+    One query for all listings. Only a public, published, non-deleted tour counts, and not
+    a tour that moderation flagged or rejected; with several, the most recently published
+    wins. The cover is the image_url of that tour's
     first ready scene (image_url not empty) by order_index. Runs after the cache reads, so a link change shows at once.
     Mutates schemas or list-row dicts in place.
     """
@@ -493,6 +495,7 @@ async def attach_tour_links(
             Tour.deleted_at.is_(None),
             Tour.status == TourStatus.published,
             Tour.visibility == TourVisibility.public,
+            publicly_visible_clause(),
         )
         .distinct(Tour.property_id)
         .order_by(Tour.property_id, Tour.published_at.desc().nulls_last(), Tour.id)

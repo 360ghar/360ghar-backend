@@ -47,15 +47,22 @@ from app.models.enums import (
     AIJobType,
     HotspotAutoSource,
     HotspotType,
+    PlanSource,
     SceneProvenance,
     TourModerationStatus,
     TourSourceMode,
     TourStatus,
     TourVisibility,
+    WorldFormat,
+    WorldKind,
+    WorldProvenance,
+    WorldStatus,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
 from app.schemas.tour_assets import (
     CaptureMeta,
+    GeoAnchor,
+    PlanModelData,
     PublicSceneAssets,
     SceneAssets,
     ScenePosition,
@@ -909,6 +916,113 @@ class Tour(TourCore):
     moderation_note: str | None = None
 
 
+# ====================
+# Tour worlds and plan models (tours v2)
+# ====================
+
+WORLD_URL_MAX_LENGTH = 500
+# tour_worlds.splat_count is an INTEGER column.
+_INT4_MAX = 2**31 - 1
+
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+Transform4x4 = Annotated[
+    list[FiniteFloat],
+    Field(min_length=16, max_length=16, description="4x4 matrix, 16 numbers, row-major."),
+]
+
+
+def _https_world_url(value: str) -> str:
+    """An https URL with a host and no user name or password."""
+    try:
+        parsed = urlparse(value)
+    except ValueError as exc:
+        raise ValueError("url must be an https URL") from exc
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("url must be an https URL with a host")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("url must not contain a user name or password")
+    return value
+
+
+class TourWorldCreate(WriteModel):
+    """Body of POST /tours/{tour_id}/worlds: a 3D world file of the tour.
+
+    The url must be https. It must not point into the storage of another tour
+    (an R2 key prefix ``t/{prefix}/`` or a Cloudinary folder ``/tours/{id}/``).
+    """
+
+    kind: WorldKind
+    format: WorldFormat
+    url: str = Field(..., min_length=1, max_length=WORLD_URL_MAX_LENGTH)
+    transform_4x4: Transform4x4 | None = None
+    geo_anchor: GeoAnchor | None = None
+    splat_count: int | None = Field(default=None, ge=0, le=_INT4_MAX)
+    provenance: WorldProvenance
+    status: WorldStatus = WorldStatus.ready
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        return _https_world_url(value)
+
+
+class PublicTourWorld(BaseModel):
+    """A 3D world of a tour as a viewer sees it. Viewers get ready worlds only."""
+
+    id: str
+    tour_id: str
+    kind: WorldKind
+    format: WorldFormat
+    url: str | None = None
+    transform_4x4: list[float] | None = None
+    geo_anchor: Annotated[GeoAnchor | None, read_json(GeoAnchor)] = None
+    splat_count: int | None = None
+    provenance: WorldProvenance
+    status: WorldStatus
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TourWorld(PublicTourWorld):
+    """A 3D world of a tour (owner shape). job_id names the build job, if any.
+
+    A world from a build job is pending until its job ends. It becomes failed
+    when the job fails or is cancelled.
+    """
+
+    job_id: str | None = None
+
+
+class PlanModelPut(WriteModel):
+    """Body of PUT /tours/{tour_id}/plan-model. The stored plan is unverified until confirmed."""
+
+    floor_index: int = Field(default=0, ge=0, le=200)
+    source: PlanSource
+    floor_plan_id: str | None = Field(
+        default=None, max_length=36, description="A floor plan of the same tour, or null."
+    )
+    plan: PlanModelData
+
+
+class PlanModelResponse(BaseModel):
+    """The metric plan of one floor. verified is true after a person confirms it."""
+
+    id: str
+    tour_id: str
+    floor_index: int
+    floor_plan_id: str | None = None
+    source: PlanSource
+    plan: PlanModelData
+    verified: bool
+    verified_at: UtcDateTime | None = None
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 def _main_scene_id(scenes: Sequence[Scene | PublicScene]) -> str | None:
     if not scenes:
         return None
@@ -919,11 +1033,13 @@ class TourWithScenes(Tour):
     """Tour with scenes and floor plans (owner detail shape).
 
     main_scene_id is the scene with the lowest order_index, or null when the tour has no scenes.
-    Clients read it instead of assuming a fixed position.
+    Clients read it instead of assuming a fixed position. worlds holds every
+    world of the tour, in any status.
     """
 
     scenes: list[Scene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
+    worlds: list[TourWorld] = Field(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -935,11 +1051,13 @@ class PublicTourWithScenes(TourCore):
     """Public tour detail. Same as TourWithScenes, without the owner's user_id.
 
     Scenes are PublicScene: no processing_error and no EXIF. Inactive hotspots are removed
-    by the service (tour_service.public_tour_view).
+    by the service (tour_service.public_tour_view). worlds holds the ready
+    worlds only, without job_id.
     """
 
     scenes: list[PublicScene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
+    worlds: list[PublicTourWorld] = Field(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

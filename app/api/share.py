@@ -21,6 +21,7 @@ from app.config import settings
 from app.core.database import get_db
 from app.models.enums import TourStatus, TourVisibility
 from app.models.tours import Scene, Tour
+from app.services.tour.moderation import is_publicly_visible
 
 router = APIRouter()
 
@@ -141,7 +142,10 @@ def _render_tour_share(tour: Tour, request: Request, redirect: str | None) -> HT
 
 
 async def _get_shareable_tour(db: AsyncSession, *criteria: ColumnElement[bool]) -> Tour:
-    """Fetch a published, non-private, non-deleted tour (scenes preloaded) or 404."""
+    """Fetch a published, non-private, non-deleted tour (scenes preloaded) or 404.
+
+    A tour that moderation flagged or rejected is also 404.
+    """
     query = (
         select(Tour)
         .where(and_(Tour.deleted_at.is_(None), *criteria))
@@ -154,6 +158,7 @@ async def _get_shareable_tour(db: AsyncSession, *criteria: ColumnElement[bool]) 
         not tour
         or tour.status != TourStatus.published
         or tour.visibility == TourVisibility.private
+        or not is_publicly_visible(tour)
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tour not found")
 

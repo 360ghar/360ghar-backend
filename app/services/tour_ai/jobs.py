@@ -15,7 +15,8 @@ worker stopped. Every queue time uses the database clock (``now()``).
 
 ``enqueue_job`` reserves the credits of the job in the same transaction
 (``app/services/tour_credits/``). Every path that ends a job ``failed`` or
-``cancelled`` calls ``_on_job_terminal``, which refunds them once.
+``cancelled`` calls ``_on_job_terminal``, which refunds them once and sets a
+world that the job was building (``tour_worlds.job_id``) to ``failed``.
 
 The queue functions own the transaction: each one commits or rolls back.
 Give them a session that has no pending changes. ``enqueue_job`` is the one
@@ -38,7 +39,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.core.logging import get_logger
-from app.models.enums import AIJobQueue, AIJobStatus, AIJobType
+from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, WorldStatus
+from app.models.tour_v2 import TourWorld
 from app.models.tours import AIJob
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.tour import validate_ai_result
@@ -306,6 +308,53 @@ async def get_user_ai_jobs(
     return rows, next_pg, count_total
 
 
+async def list_jobs_admin(
+    db: AsyncSession,
+    *,
+    status: AIJobStatus | None = None,
+    job_type: AIJobType | None = None,
+    user_id: int | None = None,
+    queue: AIJobQueue | None = None,
+    tour_id: str | None = None,
+    cursor_payload: dict[str, Any] | None = None,
+    limit: int = 20,
+    with_total: bool = False,
+) -> tuple[list[AIJob], dict | None, int | None]:
+    """Every user's jobs for the admin API, newest first, with optional filters.
+
+    Keyset on (created_at, id), descending. Each filter is an exact match.
+    """
+    stmt = select(AIJob)
+    if status is not None:
+        stmt = stmt.where(AIJob.status == AIJobStatus(status).value)
+    if job_type is not None:
+        stmt = stmt.where(AIJob.job_type == AIJobType(job_type).value)
+    if user_id is not None:
+        stmt = stmt.where(AIJob.user_id == user_id)
+    if queue is not None:
+        stmt = stmt.where(AIJob.queue == AIJobQueue(queue))
+    if tour_id is not None:
+        stmt = stmt.where(AIJob.tour_id == tour_id)
+
+    count_total: int | None = None
+    if with_total:
+        count_total = (
+            await db.execute(select(func.count()).select_from(stmt.subquery()))
+        ).scalar_one()
+
+    predicate = keyset_filter(AIJob.created_at, AIJob.id, cursor_payload or {}, descending=True)
+    if predicate is not None:
+        stmt = stmt.where(predicate)
+    stmt = stmt.order_by(AIJob.created_at.desc(), AIJob.id.desc()).limit(limit + 1)
+    rows = list((await db.execute(stmt)).scalars().all())
+
+    next_pg: dict | None = None
+    if len(rows) > limit:
+        rows = rows[:limit]
+        next_pg = keyset_payload(keyset_sort_value(rows[-1].created_at), rows[-1].id)
+    return rows, next_pg, count_total
+
+
 async def cancel_ai_job(db: AsyncSession, job_id: str, user_id: int) -> bool:
     """Cancel an AI job. A system job (``SYSTEM_JOB_TYPES``) gives 409 ``JOB_NOT_CANCELLABLE``.
 
@@ -363,11 +412,22 @@ async def _on_job_terminal(db: AsyncSession, job: AIJob) -> None:
     """Run when a job reaches final ``failed`` or ``cancelled``. Called before the commit.
 
     Refunds the job's credit reserve (``refund_job_credits``: once, in the
-    period of the reserve, nothing without a reserve row). The refund commits
-    in the same transaction as the status. A retry is not final and does not
-    come here.
+    period of the reserve, nothing without a reserve row). A gpu job can build a
+    tour world (``world_providers``): a world of this job that is still
+    ``pending`` or ``processing`` becomes ``failed``. Both writes commit in the
+    same transaction as the status. A retry is not final and does not come here.
     """
     await refund_job_credits(db, job)
+    if getattr(job.queue, "value", job.queue) == AIJobQueue.gpu.value:
+        await db.execute(
+            update(TourWorld)
+            .where(
+                TourWorld.job_id == job.id,
+                TourWorld.status.in_([WorldStatus.pending, WorldStatus.processing]),
+            )
+            .values(status=WorldStatus.failed)
+            .execution_options(synchronize_session=False)
+        )
 
 
 def retry_delay_s(attempts: int) -> float:
