@@ -54,7 +54,7 @@ from app.schemas.realtime import (
     ControlFrame,
 )
 from app.services import tour_ai
-from app.services.tour_ai.jobs import TERMINAL_JOB_STATUSES
+from app.services.tour_ai.jobs import SYSTEM_JOB_TYPES, TERMINAL_JOB_STATUSES
 from app.services.user import get_or_create_user_from_supabase
 
 router = APIRouter()
@@ -329,8 +329,9 @@ async def _read_finished_jobs(
 ) -> Sequence[FinishedJob]:
     """The caller's ``completed`` and ``failed`` jobs with ``completed_at > after``, oldest first.
 
-    Cancelled jobs are left out: the user cancelled them. Uses the index on
-    ``ai_jobs.user_id``.
+    Cancelled jobs are left out: the user cancelled them. System jobs
+    (``SYSTEM_JOB_TYPES``, for example the media purge after a tour delete) are
+    left out: the user did not ask for them. Uses the index on ``ai_jobs.user_id``.
     """
     query = (
         select(AIJob.id, AIJob.status, AIJob.error_message, AIJob.completed_at)
@@ -338,6 +339,7 @@ async def _read_finished_jobs(
             AIJob.user_id == user_id,
             AIJob.status.in_(_NOTIFIED_STATUSES),
             AIJob.completed_at > after,
+            AIJob.job_type.not_in(sorted(SYSTEM_JOB_TYPES)),
         )
         .order_by(AIJob.completed_at, AIJob.id)
         .limit(limit)

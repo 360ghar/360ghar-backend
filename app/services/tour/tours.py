@@ -24,7 +24,7 @@ from app.core.exceptions import (
 )
 from app.core.logging import get_logger
 from app.core.utils import utc_now
-from app.models.enums import TourStatus, TourVisibility
+from app.models.enums import AIJobType, TourStatus, TourVisibility
 from app.models.tours import FloorPlan, Hotspot, Scene, Tour
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.tour import (
@@ -41,6 +41,7 @@ from app.services.tour.helpers import (
     ensure_property_link_allowed,
     merge_json,
 )
+from app.services.tour_ai.jobs import enqueue_job
 
 logger = get_logger(__name__)
 
@@ -229,7 +230,11 @@ def _stored_settings(settings: TourSettings | None) -> dict[str, Any] | None:
 async def create_tour(
     db: AsyncSession, user_id: int, data: TourCreate, *, is_admin: bool = False
 ) -> Tour:
-    """Create a new tour as a draft. A property_id must name a property the caller owns."""
+    """Create a new tour as a draft. A property_id must name a property the caller owns.
+
+    The tour gets no storage prefix here. The first upload ticket sets it
+    (``ensure_tour_storage_prefix``), so a tour that never uses R2 has none.
+    """
     if data.property_id is not None:
         await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
     visibility = data.visibility or TourVisibility.private
@@ -297,7 +302,12 @@ async def update_tour(
 
 
 async def delete_tour(db: AsyncSession, tour_id: str, user_id: int) -> bool:
-    """Soft delete a tour."""
+    """Soft delete a tour and queue the purge of its media (DPDP).
+
+    The ``tour_media_purge`` job (no credits) deletes the tour's R2 objects and
+    its Cloudinary folder in the worker. ``enqueue_job`` commits the delete and
+    the job together, so a deleted tour always has its purge job.
+    """
     tour = await get_tour(db, tour_id, user_id, include_scenes=False)
     _ensure_tour_ownership(tour, user_id, "delete")
 
@@ -305,7 +315,14 @@ async def delete_tour(db: AsyncSession, tour_id: str, user_id: int) -> bool:
     tour.archived_at = archived_at
     tour.deleted_at = archived_at
     tour.status = TourStatus.archived
-    await db.commit()
+    await enqueue_job(
+        db,
+        user_id=tour.user_id,
+        job_type=AIJobType.tour_media_purge,
+        tour_id=tour.id,
+        payload={"tour_id": tour.id, "storage_prefix": tour.storage_prefix},
+        charge=False,
+    )
 
     logger.info("Tour deleted: %s", tour_id)
     return True

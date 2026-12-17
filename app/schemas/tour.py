@@ -1372,6 +1372,24 @@ class StitchResult(BaseModel):
     quality: dict[str, Any] | None = None
 
 
+class TourMediaPurgeResult(BaseModel):
+    """ai_jobs.result for tour_media_purge (DPDP purge after a tour delete).
+
+    A ``*_skipped_reason`` is ``no_storage_prefix`` (the tour has no R2 objects)
+    or ``referenced_by_live_tour`` (a live tour, for example a duplicate, still
+    uses the media). ``skipped_reason`` is ``tour_not_deleted`` when the tour was
+    not deleted, and then nothing is purged.
+    """
+
+    tour_id: str
+    r2_private_deleted: int = Field(default=0, ge=0)
+    r2_public_deleted: int = Field(default=0, ge=0)
+    cloudinary_deleted: int = Field(default=0, ge=0)
+    r2_skipped_reason: str | None = None
+    cloudinary_skipped_reason: str | None = None
+    skipped_reason: str | None = None
+
+
 AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.generate_tour.value: TourGenerationResult,
     AIJobType.optimize_tour.value: OptimizeTourResult,
@@ -1384,6 +1402,7 @@ AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.generate_description.value: DescriptionJobResult,
     AIJobType.generate_descriptions.value: DescriptionJobResult,
     AIJobType.panorama_stitch.value: StitchResult,
+    AIJobType.tour_media_purge.value: TourMediaPurgeResult,
 }
 
 
@@ -1430,6 +1449,7 @@ AIJobResultUnion = (
     | SceneAnalysisJobResult
     | DescriptionJobResult
     | StitchResult
+    | TourMediaPurgeResult
 )
 
 

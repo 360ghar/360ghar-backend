@@ -153,6 +153,8 @@ async def delete_tour(
     Delete a tour (soft delete).
 
     The tour is marked as deleted but not permanently removed from the database.
+    A background job then deletes its media files (R2 storage and its Cloudinary
+    folder), except files that another live tour (for example a copy) still uses.
     """
     await tour_service.delete_tour(
         db=db,

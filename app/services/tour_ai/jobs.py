@@ -36,7 +36,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.core.logging import get_logger
 from app.models.enums import AIJobQueue, AIJobStatus, AIJobType
 from app.models.tours import AIJob
@@ -50,6 +50,11 @@ logger = get_logger(__name__)
 TERMINAL_JOB_STATUSES = frozenset(
     status.value for status in (AIJobStatus.completed, AIJobStatus.failed, AIJobStatus.cancelled)
 )
+
+# Jobs that the system queues for a user, not jobs that the user asked for
+# (tour_media_purge after a tour delete). The user cannot cancel them, and
+# /ws/user sends no job notice for them.
+SYSTEM_JOB_TYPES = frozenset({AIJobType.tour_media_purge.value})
 
 _PENDING = AIJobStatus.pending.value
 _PROCESSING = AIJobStatus.processing.value
@@ -302,7 +307,7 @@ async def get_user_ai_jobs(
 
 
 async def cancel_ai_job(db: AsyncSession, job_id: str, user_id: int) -> bool:
-    """Cancel an AI job.
+    """Cancel an AI job. A system job (``SYSTEM_JOB_TYPES``) gives 409 ``JOB_NOT_CANCELLABLE``.
 
     After the commit, the ``on_cancel`` hook of the job type runs when the row
     has an ``external_id`` (for example a GPU job). The hook is best effort: an
@@ -320,6 +325,12 @@ async def cancel_ai_job(db: AsyncSession, job_id: str, user_id: int) -> bool:
         raise NotFoundException(detail="AI job not found")
     job: AIJob = row[0]
 
+    if job.job_type in SYSTEM_JOB_TYPES:
+        await db.rollback()  # release the row lock
+        raise ConflictException(
+            detail="This job runs for the system and cannot be cancelled.",
+            error_code="JOB_NOT_CANCELLABLE",
+        )
     if job.status in TERMINAL_JOB_STATUSES:
         await db.rollback()  # release the row lock
         return False

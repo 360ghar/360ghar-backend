@@ -1,10 +1,13 @@
-"""Queue handlers for the tour AI job types that existed before the queue.
+"""Queue handlers for the tour AI job types and the tour media jobs.
 
 Each job type runs one ``_run_x`` runner in the worker process. The API stores
 the runner keyword arguments, without ``job_id``, as the row ``payload``
 (``enqueue_job``). The handler calls ``_run_x(ctx.job_id, **ctx.payload)``.
 The runner writes progress and the final status itself with
 ``update_job_status``, so the handler returns ``None``.
+
+``tour_media_purge`` (DPDP purge after a tour delete) runs
+``app.services.tour_media.purge.purge_tour_media`` and returns its result.
 
 ``app/services/tour_ai/__init__.py`` imports this module, so the API process
 (which enqueues) and the worker (which runs) see the same specs.
@@ -25,6 +28,7 @@ from app.services.tour_ai.job_registry import (
     NonRetryableJobError,
     register_job,
 )
+from app.services.tour_media import purge as media_purge
 
 # Seconds before the worker stops a handler and retries the job (JobSpec.timeout_s).
 # The runners had no limit before the queue. A tour-wide runner calls the AI
@@ -35,6 +39,9 @@ SCENE_TIMEOUT_S = 600.0
 # The stitch runner waits for the one-at-a-time stitch slot and then has its
 # own 300 s limit (stitch.STITCH_TIMEOUT_SECONDS).
 STITCH_TIMEOUT_S = 900.0
+# A purge lists and deletes every R2 object of a tour (tens of thousands of
+# tiles for a large tour) and every asset in its Cloudinary folder.
+MEDIA_PURGE_TIMEOUT_S = 1800.0
 
 # Job type -> (module that holds the runner, runner name, timeout).
 RUNNERS: dict[AIJobType, tuple[Any, str, float]] = {
@@ -88,6 +95,12 @@ def runner_handler(owner: object, runner_name: str) -> JobHandler:
     return handle
 
 
+async def handle_tour_media_purge(ctx: JobContext) -> HandlerResult:
+    """Run ``purge_tour_media``. Read at call time, so the import order of the
+    ``tour_ai`` and ``tour_media`` packages does not matter."""
+    return await media_purge.purge_tour_media(ctx)
+
+
 def _register_runner_specs() -> None:
     for job_type, (owner, runner_name, timeout_s) in RUNNERS.items():
         register_job(
@@ -100,4 +113,17 @@ def _register_runner_specs() -> None:
         )
 
 
+def _register_media_specs() -> None:
+    register_job(
+        JobSpec(
+            job_type=AIJobType.tour_media_purge,
+            queue=AIJobQueue.cpu,
+            handler=handle_tour_media_purge,
+            max_attempts=3,
+            timeout_s=MEDIA_PURGE_TIMEOUT_S,
+        )
+    )
+
+
 _register_runner_specs()
+_register_media_specs()

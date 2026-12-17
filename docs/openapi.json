@@ -21649,7 +21649,7 @@
           "tours"
         ],
         "summary": "Delete tour",
-        "description": "Delete a tour (soft delete).\n\nThe tour is marked as deleted but not permanently removed from the database.",
+        "description": "Delete a tour (soft delete).\n\nThe tour is marked as deleted but not permanently removed from the database.\nA background job then deletes its media files (R2 storage and its Cloudinary\nfolder), except files that another live tour (for example a copy) still uses.",
         "operationId": "delete_tour_api_v1_tours__tour_id__delete",
         "parameters": [
           {
@@ -22352,6 +22352,273 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TourHeatmapData"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tours/{tour_id}/uploads": {
+      "post": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Start a tour file upload",
+        "description": "Get presigned URLs to upload one file into the tour's private storage.\n\nA file of at most 100 MiB gets one PUT URL. A larger file gets a multipart\nupload with 64 MiB parts; all part URLs come in this response. Limits:\npano_original 200 MiB (JPEG, PNG, WebP; no HEIC), video 4 GiB (MP4,\nQuickTime), capture_log 500 MiB (ZIP), floor_plan 50 MiB (raster image or\nPDF), roomplan 200 MiB (JSON, USDZ).",
+        "operationId": "create_tour_upload_api_v1_tours__tour_id__uploads_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TourUploadCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TourUploadTicket"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a tour of the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "R2 storage is not configured (code R2_NOT_CONFIGURED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tours/{tour_id}/uploads/complete": {
+      "post": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Confirm a tour file upload",
+        "description": "Confirm that an uploaded file is in storage.\n\nFor a multipart upload, send the upload id and the part number and ETag\nof every part. The server then completes the upload.",
+        "operationId": "complete_tour_upload_api_v1_tours__tour_id__uploads_complete_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TourUploadComplete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TourUploadResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The key is not an upload of this tour (code UPLOAD_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file is not in storage (code UPLOAD_NOT_IN_STORAGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "R2 storage is not configured (code R2_NOT_CONFIGURED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tours/{tour_id}/uploads/abort": {
+      "post": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Cancel a tour file upload",
+        "description": "Abort a multipart upload (when given) and delete the stored file, if any.",
+        "operationId": "abort_tour_upload_api_v1_tours__tour_id__uploads_abort_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TourUploadAbort"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The key is not an upload of this tour (code UPLOAD_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "R2 storage is not configured (code R2_NOT_CONFIGURED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -24984,7 +25251,7 @@
           "ai"
         ],
         "summary": "Cancel AI job",
-        "description": "Cancel a running AI processing job. Returns the job after cancellation.\n\nOnly pending or processing jobs can be cancelled. Any other state returns\n409 with code JOB_NOT_CANCELLABLE.",
+        "description": "Cancel a running AI processing job. Returns the job after cancellation.\n\nOnly pending or processing jobs can be cancelled. Any other state returns\n409 with code JOB_NOT_CANCELLABLE. A system job (the media purge after a\ntour delete) also returns 409 JOB_NOT_CANCELLABLE.",
         "operationId": "cancel_ai_job_api_v1_ai_jobs__job_id__cancel_post",
         "parameters": [
           {
@@ -25009,7 +25276,7 @@
             }
           },
           "409": {
-            "description": "The job already finished or was cancelled.",
+            "description": "The job already finished or was cancelled, or is a system job.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30529,6 +30796,9 @@
               },
               {
                 "$ref": "#/components/schemas/StitchResult"
+              },
+              {
+                "$ref": "#/components/schemas/TourMediaPurgeResult"
               },
               {
                 "type": "null"
@@ -67429,6 +67699,71 @@
         "title": "TourLikeCount",
         "description": "Like count after a like or unlike."
       },
+      "TourMediaPurgeResult": {
+        "properties": {
+          "tour_id": {
+            "type": "string",
+            "title": "Tour Id"
+          },
+          "r2_private_deleted": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "R2 Private Deleted",
+            "default": 0
+          },
+          "r2_public_deleted": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "R2 Public Deleted",
+            "default": 0
+          },
+          "cloudinary_deleted": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Cloudinary Deleted",
+            "default": 0
+          },
+          "r2_skipped_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R2 Skipped Reason"
+          },
+          "cloudinary_skipped_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloudinary Skipped Reason"
+          },
+          "skipped_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tour_id"
+        ],
+        "title": "TourMediaPurgeResult",
+        "description": "ai_jobs.result for tour_media_purge (DPDP purge after a tour delete).\n\nA ``*_skipped_reason`` is ``no_storage_prefix`` (the tour has no R2 objects)\nor ``referenced_by_live_tour`` (a live tour, for example a duplicate, still\nuses the media). ``skipped_reason`` is ``tour_not_deleted`` when the tour was\nnot deleted, and then nothing is purged."
+      },
       "TourModerationStatus": {
         "type": "string",
         "enum": [
@@ -67697,6 +68032,284 @@
         "type": "object",
         "title": "TourUpdate",
         "description": "Schema for updating a tour. status and is_featured are not writable here."
+      },
+      "TourUploadAbort": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Key"
+          },
+          "multipart_upload_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multipart Upload Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "TourUploadAbort",
+        "description": "Stop an upload. The stored object (if any) is deleted."
+      },
+      "TourUploadComplete": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Key"
+          },
+          "multipart_upload_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multipart Upload Id"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TourUploadPartDone"
+                },
+                "type": "array",
+                "maxItems": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "TourUploadComplete",
+        "description": "Confirm an upload. A multipart upload sends its upload id and every part."
+      },
+      "TourUploadCreate": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TourUploadKind"
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "content_type": {
+            "type": "string",
+            "maxLength": 127,
+            "minLength": 3,
+            "title": "Content Type",
+            "description": "MIME type of the file. The server signs it; send it as the Content-Type header."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes",
+            "description": "Exact file size. The server signs it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "filename",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "TourUploadCreate",
+        "description": "Ask for a presigned upload of one file into the tour's private storage."
+      },
+      "TourUploadKind": {
+        "type": "string",
+        "enum": [
+          "pano_original",
+          "video",
+          "capture_log",
+          "floor_plan",
+          "roomplan"
+        ],
+        "title": "TourUploadKind",
+        "description": "Kinds of presigned tour upload (API only, not stored)."
+      },
+      "TourUploadPartDone": {
+        "properties": {
+          "part_number": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Part Number"
+          },
+          "etag": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Etag"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part_number",
+          "etag"
+        ],
+        "title": "TourUploadPartDone"
+      },
+      "TourUploadPartUrl": {
+        "properties": {
+          "part_number": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Part Number"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part_number",
+          "url"
+        ],
+        "title": "TourUploadPartUrl"
+      },
+      "TourUploadResult": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TourUploadKind"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "size_bytes"
+        ],
+        "title": "TourUploadResult",
+        "description": "A confirmed upload in the tour's private storage."
+      },
+      "TourUploadTicket": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TourUploadKind"
+          },
+          "multipart": {
+            "type": "boolean",
+            "title": "Multipart"
+          },
+          "method": {
+            "type": "string",
+            "const": "PUT",
+            "title": "Method",
+            "default": "PUT"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Headers"
+          },
+          "multipart_upload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multipart Upload Id"
+          },
+          "part_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part Size"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/TourUploadPartUrl"
+            },
+            "type": "array",
+            "title": "Parts"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "multipart",
+          "expires_at"
+        ],
+        "title": "TourUploadTicket",
+        "description": "Where and how to upload.\n\n``multipart`` false: send one ``PUT`` to ``url`` with ``headers``.\n``multipart`` true: ``PUT`` each ``part_size`` slice of the file (the last\none can be shorter) to its part URL, keep the ``ETag`` response header of\neach part, then call ``/uploads/complete`` with the part numbers and ETags."
       },
       "TourVisibility": {
         "type": "string",

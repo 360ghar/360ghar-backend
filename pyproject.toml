@@ -48,6 +48,7 @@ dependencies = [
     "opencv-python-headless>=5.0.0.93",
     "numpy>=2.4.2",
     "daytona>=0.203.0",
+    "boto3>=1.45.2",
 ]
 
 [project.optional-dependencies]

@@ -55,6 +55,8 @@ class Settings(BaseSettings):
             "PERPLEXITY_API_KEY",
             "PEXELS_API_KEY",
             "PIXABAY_API_KEY",
+            "R2_ACCESS_KEY_ID",
+            "R2_SECRET_ACCESS_KEY",
             "RAZORPAY_SECRET",
             "RAZORPAY_WEBHOOK_SECRET",
             "REDIS_URL",
@@ -425,6 +427,19 @@ class Settings(BaseSettings):
     CLOUDINARY_API_KEY: str = ""
     CLOUDINARY_API_SECRET: str = ""
     MAX_UPLOAD_SIZE_MB: int = 50
+    # Cloudflare R2 (S3 API) for full-resolution tour media (app/services/r2/).
+    # R2 is configured only when the keys, both buckets, the public base URL and
+    # R2_ENDPOINT or R2_ACCOUNT_ID are set. Otherwise the R2 routes give 503
+    # R2_NOT_CONFIGURED. The endpoint is R2_ENDPOINT (tests, local S3) or
+    # https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com.
+    R2_ACCOUNT_ID: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_PRIVATE_BUCKET: str = ""
+    R2_PUBLIC_BUCKET: str = ""
+    # Base URL of the public bucket, for example https://media.360ghar.com.
+    R2_PUBLIC_BASE_URL: str = ""
+    R2_ENDPOINT: str = ""
 
     # ── Reverse-proxy / IP extraction ──────────────────────────────────────────
     # Number of trusted reverse-proxy hops in front of the app. Each proxy appends

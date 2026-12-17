@@ -374,7 +374,9 @@ async def get_ai_job(
     "/jobs/{job_id}/cancel",
     response_model=AIJobStatusResponse,
     summary="Cancel AI job",
-    responses={409: {"description": "The job already finished or was cancelled."}},
+    responses={
+        409: {"description": "The job already finished or was cancelled, or is a system job."}
+    },
 )
 async def cancel_ai_job(
     job_id: str,
@@ -385,7 +387,8 @@ async def cancel_ai_job(
     Cancel a running AI processing job. Returns the job after cancellation.
 
     Only pending or processing jobs can be cancelled. Any other state returns
-    409 with code JOB_NOT_CANCELLABLE.
+    409 with code JOB_NOT_CANCELLABLE. A system job (the media purge after a
+    tour delete) also returns 409 JOB_NOT_CANCELLABLE.
     """
     cancelled = await tour_ai.cancel_ai_job(
         db=db,
