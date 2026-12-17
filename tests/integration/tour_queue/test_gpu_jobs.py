@@ -24,6 +24,7 @@ from app.models.tours import AIJob, Tour
 from app.services.compute import gpu as compute_gpu
 from app.services.compute.contract import EVENT_SCHEMA, GpuEvent
 from app.services.compute.gpu import (
+    GpuBackendError,
     GpuPollStatus,
     LocalFakeGpuBackend,
     apply_gpu_event,
@@ -507,6 +508,79 @@ async def test_sweep_retries_a_lost_job_and_fails_without_backend(
     third = await _job(committed_session_factory, third_id)
     assert third.status == AIJobStatus.failed.value
     assert third.error_message == "GPU timeout: no GPU backend is configured"
+
+
+async def test_sweep_fails_an_expired_job_when_the_poll_fails(
+    committed_session_factory, committed_user, store, backend, gpu_env
+):
+    class Unreachable(LocalFakeGpuBackend):
+        async def poll(self, external_id):
+            raise GpuBackendError("GET /status: ConnectError")
+
+    job_id, external_id = await _dispatched(
+        committed_session_factory, committed_user, store, backend
+    )
+    lease_until = (await _job(committed_session_factory, job_id)).lease_until
+    down = Unreachable()
+
+    async with committed_session_factory() as db:
+        assert await sweep_gpu_jobs(db, down, now=lease_until - timedelta(seconds=1)) == 0
+    assert (await _job(committed_session_factory, job_id)).status == AIJobStatus.processing.value
+
+    async with committed_session_factory() as db:
+        assert await sweep_gpu_jobs(db, down, now=lease_until + timedelta(seconds=1)) == 1
+    job = await _job(committed_session_factory, job_id)
+    assert job.status == AIJobStatus.failed.value
+    assert job.error_message == "GPU timeout: the GPU backend did not answer"
+    assert down.cancelled == [external_id]
+    assert await _ledger(committed_session_factory, job_id) == [("reserve", -2), ("refund", 2)]
+
+
+async def test_sweep_goes_on_after_a_bad_event(
+    committed_session_factory, committed_user, store, backend, gpu_env, monkeypatch
+):
+    """A hook error or an event of another external job does not stop the batch,
+    and the row still ends at its deadline."""
+    hook_id, hook_external = await _dispatched(
+        committed_session_factory, committed_user, store, backend
+    )
+    other_id, other_external = await _dispatched(
+        committed_session_factory, committed_user, store, backend
+    )
+    running_id, running_external = await _dispatched(
+        committed_session_factory, committed_user, store, backend
+    )
+    backend.set_status(
+        hook_external,
+        GpuPollStatus(
+            state="completed", event=_event(hook_id, "completed", external_id=hook_external)
+        ),
+    )
+    backend.set_status(
+        other_external,
+        GpuPollStatus(
+            state="completed", event=_event(other_id, "completed", external_id="fc-another-run")
+        ),
+    )
+    backend.set_status(running_external, GpuPollStatus(state="running"))
+
+    async def broken_hook(db, job, event):
+        raise RuntimeError("hook failed")
+
+    monkeypatch.setitem(compute_gpu.GPU_COMPLETION_HOOKS, AIJobType.depth.value, broken_hook)
+    late = (await _job(committed_session_factory, running_id)).lease_until + timedelta(seconds=1)
+
+    async with committed_session_factory() as db:
+        assert await sweep_gpu_jobs(db, backend, now=late) == 3
+
+    for lost_id in (hook_id, other_id):
+        lost = await _job(committed_session_factory, lost_id)
+        assert lost.status == AIJobStatus.pending.value
+        assert lost.error_message == "GPU job lost (backend state completed)"
+    timed_out = await _job(committed_session_factory, running_id)
+    assert timed_out.status == AIJobStatus.failed.value
+    assert timed_out.error_message == "GPU timeout"
+    assert backend.cancelled == [running_external]
 
 
 async def test_worker_recover_includes_the_sweep(

@@ -702,6 +702,13 @@ async def apply_gpu_event(db: AsyncSession, event: GpuEvent) -> GpuEventOutcome:
     return await _outcome(db, job_id, completed is not None)
 
 
+async def _cancel_quietly(backend: GpuBackend, external_id: str) -> None:
+    try:
+        await backend.cancel(external_id)
+    except Exception:
+        logger.warning("GPU sweep: cancel of %s failed", external_id, exc_info=True)
+
+
 async def sweep_gpu_jobs(
     db: AsyncSession, backend: GpuBackend | None, *, now: datetime | None = None
 ) -> int:
@@ -716,8 +723,15 @@ async def sweep_gpu_jobs(
       with ``"GPU timeout"``, without retry (a retry would run as long again).
     - Past the deadline, failed or unknown without an event: fail with
       retry (``"GPU job lost"``).
+    - Past the deadline and the poll fails: cancel (best effort) and fail with
+      ``"GPU timeout: …"``, without retry. Before the deadline a poll error
+      skips the row until the next tick.
+    - An event that cannot be applied (another external job, a hook error) is
+      logged and counts as no event, so the row still times out.
     - ``backend`` is ``None`` (GPU not configured): rows past the deadline fail
       without retry, so no row waits for ever and the credits are refunded.
+
+    An error on one row never stops the batch.
     """
     if now is None:
         now = (await db.execute(select(func.now()))).scalar_one()
@@ -733,7 +747,7 @@ async def sweep_gpu_jobs(
                     AIJob.updated_at < now - timedelta(seconds=GPU_POLL_STALE_S),
                 ),
             )
-            .order_by(AIJob.lease_until)
+            .order_by(AIJob.lease_until.asc().nulls_first())
             .limit(SWEEP_BATCH_SIZE)
         )
     ).all()
@@ -759,23 +773,33 @@ async def sweep_gpu_jobs(
             logger.warning(
                 "GPU sweep: poll of %s (job %s) failed", external_id, job_id, exc_info=True
             )
+            if expired:
+                await _cancel_quietly(backend, external_id)
+                failed = await _fail_external(
+                    db,
+                    job_id,
+                    external_id,
+                    "GPU timeout: the GPU backend did not answer",
+                    retryable=False,
+                )
+                changed += failed is not None
             continue
         event = status.event
         if event is not None and event.event in ("completed", "failed") and event.job_id == job_id:
             try:
-                applied = (await apply_gpu_event(db, event)).applied
+                changed += (await apply_gpu_event(db, event)).applied
+                continue
             except (GpuEventMismatchError, GpuJobNotFoundError):
                 logger.warning("GPU sweep: event of %s does not match job %s", external_id, job_id)
-                continue
-            changed += applied
-            continue
+            except Exception:
+                await db.rollback()
+                logger.warning(
+                    "GPU sweep: event of %s (job %s) failed", external_id, job_id, exc_info=True
+                )
         if not expired:
             continue
         if status.state in ("queued", "running"):
-            try:
-                await backend.cancel(external_id)
-            except Exception:
-                logger.warning("GPU sweep: cancel of %s failed", external_id, exc_info=True)
+            await _cancel_quietly(backend, external_id)
             failed = await _fail_external(db, job_id, external_id, "GPU timeout", retryable=False)
         else:
             failed = await _fail_external(
