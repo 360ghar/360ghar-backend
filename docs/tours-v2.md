@@ -151,10 +151,12 @@ kind.
 
 `POST /api/v1/ai/jobs/{job_id}/cancel` calls `cancel_ai_job`:
 
-- A final job gives `false` (no change).
+- A final job (`completed`, `failed` or `cancelled`) gives 409
+  `JOB_NOT_CANCELLABLE`, and nothing changes.
 - A system job (`tour_media_purge`) gives 409 `JOB_NOT_CANCELLABLE`. A user
   cannot stop a DPDP purge.
-- Otherwise the row becomes `cancelled`, the credits come back, and a world
+- Otherwise the route returns 200 with the job. The row becomes
+  `cancelled`, the credits come back, and a world
   that the job builds becomes `failed`, in one transaction. After the commit,
   the `on_cancel` hook of the job type runs when the row has an `external_id`
   (GPU jobs: cancel at the GPU backend). The hook is best effort.
