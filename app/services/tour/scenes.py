@@ -67,17 +67,22 @@ async def get_scenes_page(
     limit: int,
     include_total: bool = False,
 ) -> tuple[list[Scene], dict[str, Any] | None, int | None]:
-    """One keyset page of a tour's scenes, in order_index order. total is set only with include_total."""
-    await get_tour(db, tour_id, user_id, include_scenes=False)
+    """One keyset page of a tour's scenes, in order_index order. total is set only with include_total.
 
+    A caller who is not the owner (or no caller) gets only ready scenes
+    (image_url not empty), in the page and in total.
+    """
+    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
+
+    conditions = [Scene.tour_id == tour_id]
+    if user_id is None or tour.user_id != user_id:
+        conditions.append(Scene.image_url != "")
     total: int | None = None
     if include_total:
         total = int(
-            (
-                await db.execute(select(func.count(Scene.id)).where(Scene.tour_id == tour_id))
-            ).scalar_one()
+            (await db.execute(select(func.count(Scene.id)).where(*conditions))).scalar_one()
         )
-    query = select(Scene).where(Scene.tour_id == tour_id)
+    query = select(Scene).where(*conditions)
     predicate = keyset_filter(Scene.order_index, Scene.id, cursor_payload, descending=False)
     if predicate is not None:
         query = query.where(predicate)

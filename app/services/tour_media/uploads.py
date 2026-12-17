@@ -36,6 +36,7 @@ from app.schemas.tour_uploads import (
 )
 from app.services.r2 import (
     MultipartUploadError,
+    ObjectInfo,
     ObjectStore,
     get_object_store,
     keys,
@@ -248,6 +249,34 @@ async def complete_upload(
     )
 
 
+async def require_stored_upload(
+    store: ObjectStore, tour: Tour, key: str, kind: TourUploadKind
+) -> ObjectInfo:
+    """The stored object of an upload of ``kind`` under this tour's prefix.
+
+    Complete writes nothing to the database, so a client can skip it. A caller
+    that uses an upload key therefore checks the key and the object again here:
+
+    - 404 ``UPLOAD_NOT_FOUND`` when the key is not an upload of ``kind`` of this tour;
+    - 409 ``UPLOAD_NOT_IN_STORAGE`` when the object is not in the private bucket;
+    - 422 ``UPLOAD_TYPE_NOT_ALLOWED`` or ``UPLOAD_LIMIT_EXCEEDED`` when the object
+      breaks the limits of ``kind``.
+    """
+    parsed = keys.parse_upload_key(key)
+    if parsed is None or tour.storage_prefix is None or parsed != (tour.storage_prefix, kind):
+        raise UploadNotFoundError()
+    info = await store.head(store.private_bucket, key)
+    if info is None:
+        raise UploadNotInStorageError()
+    content_type = normalize_content_type(info.content_type or "")
+    rule = UPLOAD_RULES[kind]
+    if content_type not in rule.content_types:
+        raise _type_not_allowed(kind, content_type)
+    if info.size_bytes > rule.max_bytes:
+        raise _limit_exceeded(kind, info.size_bytes)
+    return ObjectInfo(info.key, info.size_bytes, content_type, info.etag)
+
+
 async def abort_upload(
     db: AsyncSession, *, tour_id: str, user_id: int, data: TourUploadAbort
 ) -> None:
@@ -272,4 +301,5 @@ __all__ = [
     "create_upload_ticket",
     "get_owned_tour",
     "normalize_content_type",
+    "require_stored_upload",
 ]

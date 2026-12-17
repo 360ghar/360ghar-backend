@@ -67,7 +67,8 @@ def _get_frontend_base_url(request: Request) -> str:
 def _render_tour_share(tour: Tour, request: Request, redirect: str | None) -> HTMLResponse:
     """Render the OG/Twitter share preview HTML for an already-fetched tour."""
     tour_id = tour.id
-    scenes = list(getattr(tour, "scenes", []) or [])
+    # Ready scenes only: a scene from an uploaded original has image_url "" until it is derived.
+    scenes = [s for s in getattr(tour, "scenes", []) or [] if s.image_url]
     first_scene: Scene | None = scenes[0] if scenes else None
 
     title = tour.title or "Virtual Tour"

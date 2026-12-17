@@ -8,6 +8,8 @@ The runner writes progress and the final status itself with
 
 ``tour_media_purge`` (DPDP purge after a tour delete) runs
 ``app.services.tour_media.purge.purge_tour_media`` and returns its result.
+``pano_derive`` (web, VR and tiled assets of a panorama original) runs
+``app.services.tour_media.derive.run_pano_derive`` and returns its result.
 
 ``app/services/tour_ai/__init__.py`` imports this module, so the API process
 (which enqueues) and the worker (which runs) see the same specs.
@@ -28,6 +30,7 @@ from app.services.tour_ai.job_registry import (
     NonRetryableJobError,
     register_job,
 )
+from app.services.tour_media import derive as media_derive
 from app.services.tour_media import purge as media_purge
 
 # Seconds before the worker stops a handler and retries the job (JobSpec.timeout_s).
@@ -42,6 +45,9 @@ STITCH_TIMEOUT_S = 900.0
 # A purge lists and deletes every R2 object of a tour (tens of thousands of
 # tiles for a large tour) and every asset in its Cloudinary folder.
 MEDIA_PURGE_TIMEOUT_S = 1800.0
+# A derive of a 16384 px original encodes 680 tiles and uploads them with the
+# VR texture and the Cloudinary variants.
+PANO_DERIVE_TIMEOUT_S = 1800.0
 
 # Job type -> (module that holds the runner, runner name, timeout).
 RUNNERS: dict[AIJobType, tuple[Any, str, float]] = {
@@ -101,6 +107,11 @@ async def handle_tour_media_purge(ctx: JobContext) -> HandlerResult:
     return await media_purge.purge_tour_media(ctx)
 
 
+async def handle_pano_derive(ctx: JobContext) -> HandlerResult:
+    """Run ``run_pano_derive``. Read at call time, like the purge handler."""
+    return await media_derive.run_pano_derive(ctx)
+
+
 def _register_runner_specs() -> None:
     for job_type, (owner, runner_name, timeout_s) in RUNNERS.items():
         register_job(
@@ -121,6 +132,15 @@ def _register_media_specs() -> None:
             handler=handle_tour_media_purge,
             max_attempts=3,
             timeout_s=MEDIA_PURGE_TIMEOUT_S,
+        )
+    )
+    register_job(
+        JobSpec(
+            job_type=AIJobType.pano_derive,
+            queue=AIJobQueue.cpu,
+            handler=handle_pano_derive,
+            max_attempts=3,
+            timeout_s=PANO_DERIVE_TIMEOUT_S,
         )
     )
 

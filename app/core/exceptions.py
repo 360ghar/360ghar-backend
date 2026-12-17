@@ -78,6 +78,12 @@ class ConflictException(BaseAPIException):
     detail = "Resource conflict"
 
 
+class SceneNotReadyError(ConflictException):
+    """The scene has no image yet: its pano_derive job has not ended (HTTP 409)."""
+    error_code = "SCENE_NOT_READY"
+    detail = "The scene image is not ready yet. Try again when processing ends."
+
+
 class BadRequestException(BaseAPIException):
     """Bad request exception"""
     status_code = status.HTTP_400_BAD_REQUEST

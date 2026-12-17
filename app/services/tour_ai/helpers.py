@@ -10,6 +10,7 @@ the tour AI jobs (``app/services/tour_ai/handlers.py``); its
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +26,7 @@ from app.core.constants import DEFAULT_VISION_PROVIDER
 from app.core.exceptions import ServiceUnavailableException
 from app.core.logging import get_logger
 from app.models.enums import HotspotAutoSource, HotspotType
-from app.models.tours import Hotspot, Tour
+from app.models.tours import Hotspot, Scene, Tour
 from app.schemas.tour import ai_hotspot_position
 from app.services.ai import (
     AIMessage,
@@ -37,6 +38,20 @@ from app.services.ai import (
 )
 
 logger = get_logger(__name__)
+
+
+def scene_is_ready(scene: Scene) -> bool:
+    """True when the scene has an image.
+
+    A scene from an uploaded original (POST /tours/{id}/scenes/from-upload) has
+    image_url "" until its pano_derive job ends. AI jobs do not use it before then.
+    """
+    return bool(scene.image_url)
+
+
+def ready_scenes(scenes: Iterable[Scene] | None) -> list[Scene]:
+    """The scenes that have an image (``scene_is_ready``), in their given order."""
+    return [scene for scene in scenes or () if scene_is_ready(scene)]
 
 # Retry configuration — keep short to avoid 429 cascade storms on free-tier quota.
 MAX_RETRIES = 3
@@ -211,10 +226,13 @@ async def _ensure_navigation_hotspots(
     db: AsyncSession,
     tour: Tour,
 ) -> list[Hotspot]:
-    """Create basic navigation hotspots for scenes lacking them."""
+    """Create basic navigation hotspots for ready scenes lacking them.
+
+    The links go from each ready scene to the next ready scene by order_index.
+    """
     from uuid import uuid4
 
-    scenes = sorted(tour.scenes or [], key=lambda s: s.order_index)
+    scenes = sorted(ready_scenes(tour.scenes), key=lambda s: s.order_index)
     if len(scenes) < 2:
         return []
 

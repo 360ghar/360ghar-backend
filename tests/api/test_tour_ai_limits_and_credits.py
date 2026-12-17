@@ -16,11 +16,17 @@ from sqlalchemy import select
 from app.api.api_v1.dependencies.auth import get_current_active_user_short_session
 from app.api.api_v1.endpoints import ai as ai_endpoints
 from app.api.api_v1.endpoints import scenes as scenes_endpoints
+from app.api.api_v1.endpoints import tours as tours_endpoints
 from app.middleware.ai_limits import AILimit
 from app.models.enums import AIJobStatus, AIJobType, TourStatus, TourTier, TourVisibility
 from app.models.tour_credits import AICreditLedger, TourEntitlement
 from app.models.tours import AIJob, Tour
-from app.schemas.tour import AIJobBase, AIJobResponse, TourGenerationResponse
+from app.schemas.tour import (
+    AIJobBase,
+    AIJobResponse,
+    SceneDeriveResponse,
+    TourGenerationResponse,
+)
 from app.schemas.user import SelfUser
 from app.services.storage import storage_service
 from app.services.tour_credits import JOB_CREDIT_COSTS, current_period, period_reset_at
@@ -38,7 +44,11 @@ DETAIL_KEYS = {
     "resets_at",
 }
 
-ROUTERS = {"ai": ai_endpoints.router, "scenes": scenes_endpoints.router}
+ROUTERS = {
+    "ai": ai_endpoints.router,
+    "scenes": scenes_endpoints.router,
+    "tours": tours_endpoints.router,
+}
 # (router name, path) of every route that enqueues a tour AI job, and its limit.
 EXPECTED_LIMITS = {
     ("ai", "/tours/{tour_id}/analyze"): ("tours-ai:analyze", {60: 10}),
@@ -47,8 +57,9 @@ EXPECTED_LIMITS = {
     ("ai", "/scenes/{scene_id}/hotspots"): ("tours-ai:scene-hotspots", {60: 10}),
     ("ai", "/tours/{tour_id}/descriptions"): ("tours-ai:descriptions", {60: 10}),
     ("scenes", "/{scene_id}/stitch"): ("tours-ai:stitch", {60: 6}),
+    ("tours", "/{tour_id}/scenes/from-upload"): ("tours-media:derive", {60: 30}),
 }
-JOB_RESPONSE_MODELS = (AIJobResponse, TourGenerationResponse)
+JOB_RESPONSE_MODELS = (AIJobResponse, TourGenerationResponse, SceneDeriveResponse)
 # POST routes of ai.router that do not create a job.
 NON_JOB_POSTS = {"/jobs/{job_id}/cancel"}
 

@@ -57,6 +57,14 @@ JOB_ROUTE_RESPONSES: dict[int | str, dict[str, Any]] = {
     402: {"description": "Not enough tour credits for the job (code QUOTA_EXCEEDED)."},
     429: {"description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED)."},
 }
+# A single-scene job needs the scene image (image_url not empty).
+SCENE_JOB_ROUTE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **JOB_ROUTE_RESPONSES,
+    409: {
+        "description": "The scene image is not ready: its pano_derive job has not ended "
+        "(code SCENE_NOT_READY)."
+    },
+}
 
 
 # ====================
@@ -243,7 +251,7 @@ async def generate_tour(
     response_model=AIJobResponse,
     summary="Suggest scene hotspots",
     dependencies=[Depends(_scene_hotspots_limit)],
-    responses=JOB_ROUTE_RESPONSES,
+    responses=SCENE_JOB_ROUTE_RESPONSES,
 )
 async def suggest_scene_hotspots(
     scene_id: str,

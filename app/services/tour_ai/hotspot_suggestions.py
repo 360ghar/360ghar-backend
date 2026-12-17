@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_bg_session_factory
-from app.core.exceptions import BadRequestException, ForbiddenException
+from app.core.exceptions import BadRequestException, ForbiddenException, SceneNotReadyError
 from app.core.logging import get_logger
 from app.models.enums import AIJobType
 from app.models.tours import AIJob
@@ -26,6 +26,8 @@ from .helpers import (
     _complete_json_with_retry,
     _download_image_as_base64,
     _get_ai_provider_safe,
+    ready_scenes,
+    scene_is_ready,
 )
 from .jobs import enqueue_job, update_job_status
 
@@ -71,6 +73,8 @@ async def suggest_scene_hotspots(db: AsyncSession, scene_id: str, user_id: int) 
 
     if scene.tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
+    if not scene_is_ready(scene):
+        raise SceneNotReadyError()
 
     # Get all scenes in the tour for navigation suggestions
     await get_scenes(db, scene.tour_id, user_id)
@@ -94,8 +98,10 @@ async def suggest_tour_hotspots(db: AsyncSession, tour_id: str, user_id: int) ->
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    if not tour.scenes or len(tour.scenes) < 2:
-        raise BadRequestException(detail="Tour needs at least 2 scenes for hotspot suggestions")
+    if len(ready_scenes(tour.scenes)) < 2:
+        raise BadRequestException(
+            detail="Tour needs at least 2 ready scenes for hotspot suggestions"
+        )
 
     # The worker runs _run_tour_hotspot_suggestions(job.id, **payload).
     return await enqueue_job(
@@ -131,7 +137,8 @@ async def _run_hotspot_suggestions(job_id: str, scene_id: str, tour_id: str):
             scenes_result = await db.execute(
                 select(Scene).where(Scene.tour_id == tour_id).order_by(Scene.order_index)
             )
-            all_scenes = list(scenes_result.scalars().all())
+            # Ready scenes only: a scene without an image is no link target yet.
+            all_scenes = ready_scenes(scenes_result.scalars().all())
 
             provider = await _get_ai_provider_safe()
 
@@ -200,7 +207,8 @@ async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
             scenes_result = await db.execute(
                 select(Scene).where(Scene.tour_id == tour_id).order_by(Scene.order_index)
             )
-            scenes = list(scenes_result.scalars().all())
+            # Ready scenes only: a scene without an image waits for its derive job.
+            scenes = ready_scenes(scenes_result.scalars().all())
 
             all_hotspots = []
 

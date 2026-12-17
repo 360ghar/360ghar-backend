@@ -45,8 +45,13 @@ def test_publish_state_makes_a_private_tour_public():
 @pytest.mark.asyncio
 async def test_ai_navigation_hotspot_order_index_follows_the_last_hotspot():
     existing = SimpleNamespace(order_index=3, type=HotspotType.info, target_scene_id=None)
-    scene = SimpleNamespace(id="scene-a", order_index=0, title="A", hotspots=[existing])
-    next_scene = SimpleNamespace(id="scene-b", order_index=1, title="B", hotspots=[])
+    # Both scenes are ready (image_url set): the fallback links ready scenes only.
+    scene = SimpleNamespace(
+        id="scene-a", order_index=0, title="A", image_url="https://x/a.jpg", hotspots=[existing]
+    )
+    next_scene = SimpleNamespace(
+        id="scene-b", order_index=1, title="B", image_url="https://x/b.jpg", hotspots=[]
+    )
     tour = SimpleNamespace(scenes=[scene, next_scene])
     db = MagicMock()
     db.add = MagicMock()

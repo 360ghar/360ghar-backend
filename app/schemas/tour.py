@@ -54,7 +54,13 @@ from app.models.enums import (
     TourVisibility,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
-from app.schemas.tour_assets import CaptureMeta, PublicSceneAssets, SceneAssets, ScenePosition
+from app.schemas.tour_assets import (
+    CaptureMeta,
+    PublicSceneAssets,
+    SceneAssets,
+    ScenePosition,
+    TileLevel,
+)
 
 logger = get_logger(__name__)
 
@@ -733,6 +739,24 @@ class SceneUpdate(PatchModel):
     capture_meta: CaptureMeta | None = None
 
 
+class SceneFromUpload(WriteModel):
+    """Body of POST /tours/{tour_id}/scenes/from-upload: a scene from an R2 panorama original.
+
+    original_key is the key of a confirmed pano_original upload of this tour. The
+    server never guesses provenance: without it the scene stores null (unknown).
+    """
+
+    original_key: str = Field(..., min_length=1, max_length=500)
+    title: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    provenance: SceneProvenance | None = None
+    capture_meta: CaptureMeta | None = None
+    position_m: ScenePosition | None = None
+    heading_deg: float | None = Field(default=None, ge=0, lt=360)
+    floor_index: int | None = Field(default=None, ge=0, le=200)
+    room_key: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class SceneReorder(WriteModel):
     """Schema for reordering scenes."""
 
@@ -1101,6 +1125,16 @@ class AIJobResponse(BaseModel):
     job: AIJobBase
 
 
+class SceneDeriveResponse(BaseModel):
+    """202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its pano_derive job.
+
+    The scene has image_url "" and is_processed false until the job ends.
+    """
+
+    scene: Scene
+    job: AIJobBase
+
+
 class SceneFrameMetadata(WriteModel):
     """Per-frame capture metadata for the metadata-driven cloud stitcher.
 
@@ -1390,6 +1424,19 @@ class TourMediaPurgeResult(BaseModel):
     skipped_reason: str | None = None
 
 
+class PanoDeriveResult(BaseModel):
+    """ai_jobs.result for pano_derive (web, VR and tiled assets from an R2 original)."""
+
+    scene_id: str
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+    web_url: str
+    thumbnail_url: str
+    vr_url: str
+    tile_levels: list[TileLevel] = Field(default_factory=list)
+    tile_count: int = Field(default=0, ge=0)
+
+
 AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.generate_tour.value: TourGenerationResult,
     AIJobType.optimize_tour.value: OptimizeTourResult,
@@ -1403,6 +1450,7 @@ AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.generate_descriptions.value: DescriptionJobResult,
     AIJobType.panorama_stitch.value: StitchResult,
     AIJobType.tour_media_purge.value: TourMediaPurgeResult,
+    AIJobType.pano_derive.value: PanoDeriveResult,
 }
 
 
@@ -1450,6 +1498,7 @@ AIJobResultUnion = (
     | DescriptionJobResult
     | StitchResult
     | TourMediaPurgeResult
+    | PanoDeriveResult
 )
 
 

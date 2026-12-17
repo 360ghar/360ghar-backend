@@ -37,6 +37,7 @@ from .helpers import (
     _download_image_as_base64,
     _ensure_navigation_hotspots,
     _get_ai_provider_safe,
+    ready_scenes,
 )
 from .jobs import enqueue_job, get_ai_job, update_job_status
 from .spatial import analyze_and_build_scenes, graph_summary
@@ -267,7 +268,8 @@ async def _run_tour_generation(
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
             provider = await _get_ai_provider_safe()
 
-            scenes = tour.scenes or []
+            # Ready scenes only: a scene without an image waits for its derive job.
+            scenes = ready_scenes(tour.scenes)
             total_scenes = len(scenes)
             generated: list[dict[str, Any]] = []
             apply_to_scenes = bool(options.get("apply_to_scenes", True))
@@ -446,7 +448,7 @@ async def _apply_spatial_navigation(
     """
     from uuid import uuid4
 
-    scenes = sorted(tour.scenes or [], key=lambda s: s.order_index)
+    scenes = sorted(ready_scenes(tour.scenes), key=lambda s: s.order_index)
     if len(scenes) < 2:
         return [], {}
 
@@ -559,7 +561,7 @@ async def _apply_spatial_tour_plan(
     """Generate one tour.json-style plan and save it to the current DB tour."""
     from uuid import uuid4
 
-    scenes = sorted(tour.scenes or [], key=lambda s: s.order_index)
+    scenes = sorted(ready_scenes(tour.scenes), key=lambda s: s.order_index)
     if not scenes:
         return [], [], {}
 
@@ -815,7 +817,8 @@ async def _run_tour_optimization(
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
             provider = await _get_ai_provider_safe()
 
-            scenes = tour.scenes or []
+            # Ready scenes only: the download of an empty image_url would fail the job.
+            scenes = ready_scenes(tour.scenes)
             total_scenes = len(scenes)
             suggestions: list[dict[str, Any]] = []
             update_titles = bool(options.get("update_titles"))
@@ -1117,7 +1120,8 @@ async def _run_floor_plan_analysis(
             await update_job_status(db, job_id, "processing", 70)
 
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
-            markers = match_rooms_to_scenes(floor_plan_rooms, tour.scenes or [])
+            # Markers point at ready scenes only: the viewer cannot open the others yet.
+            markers = match_rooms_to_scenes(floor_plan_rooms, ready_scenes(tour.scenes))
 
             # Update floor plan markers
             if markers:

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_bg_session_factory
-from app.core.exceptions import BadRequestException, ForbiddenException
+from app.core.exceptions import BadRequestException, ForbiddenException, SceneNotReadyError
 from app.core.logging import get_logger
 from app.models.enums import AIJobType
 from app.models.tours import AIJob
@@ -23,6 +23,8 @@ from .helpers import (
     _complete_json_with_retry,
     _download_image_as_base64,
     _get_ai_provider_safe,
+    ready_scenes,
+    scene_is_ready,
 )
 from .jobs import enqueue_job, update_job_status
 
@@ -42,6 +44,8 @@ async def analyze_scene(db: AsyncSession, scene_id: str, user_id: int) -> AIJob:
 
     if scene.tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
+    if not scene_is_ready(scene):
+        raise SceneNotReadyError()
 
     # The worker runs _run_scene_analysis(job.id, **payload). The payload holds IDs, not ORM objects.
     return await enqueue_job(
@@ -62,8 +66,8 @@ async def analyze_tour_scenes(db: AsyncSession, tour_id: str, user_id: int) -> A
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    if not tour.scenes:
-        raise BadRequestException(detail="Tour has no scenes to analyze")
+    if not ready_scenes(tour.scenes):
+        raise BadRequestException(detail="Tour has no ready scenes to analyze")
 
     # The worker runs _run_tour_analysis(job.id, **payload).
     return await enqueue_job(
@@ -151,7 +155,8 @@ async def _run_tour_analysis(job_id: str, tour_id: str):
             scenes_result = await db.execute(
                 select(Scene).where(Scene.tour_id == tour_id).order_by(Scene.order_index)
             )
-            scenes = list(scenes_result.scalars().all())
+            # Ready scenes only: a scene without an image waits for its derive job.
+            scenes = ready_scenes(scenes_result.scalars().all())
 
             provider = await _get_ai_provider_safe()
 
@@ -210,6 +215,8 @@ async def generate_scene_description(
 
     if scene.tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
+    if not scene_is_ready(scene):
+        raise SceneNotReadyError()
 
     # The worker runs _run_description_generation(job.id, **payload).
     return await enqueue_job(
@@ -232,8 +239,8 @@ async def generate_tour_descriptions(
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    if not tour.scenes:
-        raise BadRequestException(detail="Tour has no scenes")
+    if not ready_scenes(tour.scenes):
+        raise BadRequestException(detail="Tour has no ready scenes")
 
     # The worker runs _run_tour_description_generation(job.id, **payload).
     return await enqueue_job(
@@ -333,7 +340,8 @@ async def _run_tour_description_generation(job_id: str, tour_id: str, options: d
             scenes_result = await db.execute(
                 select(Scene).where(Scene.tour_id == tour_id).order_by(Scene.order_index)
             )
-            scenes = list(scenes_result.scalars().all())
+            # Ready scenes only: a scene without an image waits for its derive job.
+            scenes = ready_scenes(scenes_result.scalars().all())
 
             descriptions = {}
 

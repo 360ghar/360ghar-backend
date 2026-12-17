@@ -466,7 +466,7 @@ async def attach_tour_links(
 
     One query for all listings. Only a public, published, non-deleted tour counts; with
     several, the most recently published wins. The cover is the image_url of that tour's
-    first scene by order_index. Runs after the cache reads, so a link change shows at once.
+    first ready scene (image_url not empty) by order_index. Runs after the cache reads, so a link change shows at once.
     Mutates schemas or list-row dicts in place.
     """
     found = [p for p in props if p is not None]
@@ -479,7 +479,8 @@ async def attach_tour_links(
         return
     cover_url = (
         select(Scene.image_url)
-        .where(Scene.tour_id == Tour.id)
+        # A scene from an uploaded original has image_url "" until its derive job ends.
+        .where(Scene.tour_id == Tour.id, Scene.image_url != "")
         .order_by(Scene.order_index, Scene.id)
         .limit(1)
         .correlate(Tour)

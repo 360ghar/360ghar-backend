@@ -199,9 +199,20 @@ def scene_for_non_owner(scene: SceneSchema) -> SceneSchema:
 
 
 def public_tour_view(tour: Tour) -> PublicTourWithScenes:
-    """The viewer shape of a tour: no user_id, and scenes with active hotspots only."""
+    """The viewer shape of a tour: no user_id, and ready scenes with active hotspots only.
+
+    A scene is ready when its image_url is not empty. A scene from an uploaded
+    original has no image until its pano_derive job ends, so viewers do not get
+    it. scene_count counts the ready scenes, and an initial_scene_id that names
+    a scene that is not ready becomes null (viewers then start at main_scene_id).
+    """
     view = PublicTourWithScenes.model_validate(tour)
-    return view.model_copy(update={"scenes": [active_hotspots_only(s) for s in view.scenes]})
+    scenes = [active_hotspots_only(s) for s in view.scenes if s.image_url]
+    update: dict[str, Any] = {"scenes": scenes, "scene_count": len(scenes)}
+    initial = view.settings.initial_scene_id if view.settings else None
+    if view.settings is not None and initial and initial not in {s.id for s in scenes}:
+        update["settings"] = view.settings.model_copy(update={"initial_scene_id": None})
+    return view.model_copy(update=update)
 
 
 def _apply_publish_state(tour: Tour) -> None:

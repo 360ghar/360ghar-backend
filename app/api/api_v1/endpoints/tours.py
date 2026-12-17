@@ -8,7 +8,7 @@ including CRUD operations, publishing, duplication, and analytics.
 from __future__ import annotations
 
 from datetime import date
-from typing import Protocol
+from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -17,12 +17,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.api_v1.dependencies.auth import get_current_active_user
 from app.core.database import get_db
 from app.core.logging import get_logger
+from app.middleware.ai_limits import ai_limit
 from app.models.enums import TourStatus, UserRole
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
+    AIJobBase,
     PublicTourWithScenes,
     Scene,
     SceneCreate,
+    SceneDeriveResponse,
+    SceneFromUpload,
     SceneReorder,
     Tour,
     TourAnalytics,
@@ -33,9 +37,27 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
+from app.services.tour_media import derive as derive_service
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+# Per-IP burst limit of the route that queues a pano_derive job.
+_derive_limit = ai_limit("tours-media:derive", per_minute=30)
+
+_FROM_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
+    404: {
+        "description": "Not a tour of the caller, or the key is not a panorama original "
+        "of this tour (code UPLOAD_NOT_FOUND)."
+    },
+    409: {"description": "The original is not in storage (code UPLOAD_NOT_IN_STORAGE)."},
+    422: {
+        "description": "The stored original breaks the pano_original limits "
+        "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
+    },
+    429: {"description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED)."},
+    503: {"description": "R2 storage is not configured (code R2_NOT_CONFIGURED)."},
+}
 
 
 @router.get(
@@ -299,6 +321,36 @@ async def create_scene(
         user_id=current_user.id,
         data=scene_data,
     )
+
+
+@router.post(
+    "/{tour_id}/scenes/from-upload",
+    response_model=SceneDeriveResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Create a scene from an uploaded panorama",
+    dependencies=[Depends(_derive_limit)],
+    responses=_FROM_UPLOAD_RESPONSES,
+)
+async def create_scene_from_upload(
+    tour_id: str,
+    body: SceneFromUpload,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> SceneDeriveResponse:
+    """
+    Add a scene from a panorama original that the owner uploaded to R2.
+
+    Upload the original first (POST /tours/{tour_id}/uploads, kind pano_original,
+    then /uploads/complete). The scene goes last. It has image_url "" and
+    is_processed false until its pano_derive job makes the 4096 px web image, the
+    thumbnail, the VR texture and the tiles. Follow the job on /ws/jobs/{job_id}.
+    Public views do not show the scene before then. Send the provenance that you
+    know; without it the scene stores null.
+    """
+    scene, job = await derive_service.create_scene_from_upload(
+        db, tour_id=tour_id, user_id=current_user.id, data=body
+    )
+    return SceneDeriveResponse(scene=Scene.model_validate(scene), job=AIJobBase.model_validate(job))
 
 
 @router.post(

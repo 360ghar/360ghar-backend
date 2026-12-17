@@ -22132,6 +22132,114 @@
         ]
       }
     },
+    "/api/v1/tours/{tour_id}/scenes/from-upload": {
+      "post": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Create a scene from an uploaded panorama",
+        "description": "Add a scene from a panorama original that the owner uploaded to R2.\n\nUpload the original first (POST /tours/{tour_id}/uploads, kind pano_original,\nthen /uploads/complete). The scene goes last. It has image_url \"\" and\nis_processed false until its pano_derive job makes the 4096 px web image, the\nthumbnail, the VR texture and the tiles. Follow the job on /ws/jobs/{job_id}.\nPublic views do not show the scene before then. Send the provenance that you\nknow; without it the scene stores null.",
+        "operationId": "create_scene_from_upload_api_v1_tours__tour_id__scenes_from_upload_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneFromUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneDeriveResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a tour of the caller, or the key is not a panorama original of this tour (code UPLOAD_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The original is not in storage (code UPLOAD_NOT_IN_STORAGE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "R2 storage is not configured (code R2_NOT_CONFIGURED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/tours/{tour_id}/scenes/reorder": {
       "post": {
         "tags": [
@@ -24879,6 +24987,16 @@
           },
           "429": {
             "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The scene image is not ready: its pano_derive job has not ended (code SCENE_NOT_READY).",
             "content": {
               "application/json": {
                 "schema": {
@@ -30799,6 +30917,9 @@
               },
               {
                 "$ref": "#/components/schemas/TourMediaPurgeResult"
+              },
+              {
+                "$ref": "#/components/schemas/PanoDeriveResult"
               },
               {
                 "type": "null"
@@ -55782,6 +55903,60 @@
         "type": "object",
         "title": "PageUpdate"
       },
+      "PanoDeriveResult": {
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "title": "Scene Id"
+          },
+          "width": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Height"
+          },
+          "web_url": {
+            "type": "string",
+            "title": "Web Url"
+          },
+          "thumbnail_url": {
+            "type": "string",
+            "title": "Thumbnail Url"
+          },
+          "vr_url": {
+            "type": "string",
+            "title": "Vr Url"
+          },
+          "tile_levels": {
+            "items": {
+              "$ref": "#/components/schemas/TileLevel"
+            },
+            "type": "array",
+            "title": "Tile Levels"
+          },
+          "tile_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tile Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene_id",
+          "width",
+          "height",
+          "web_url",
+          "thumbnail_url",
+          "vr_url"
+        ],
+        "title": "PanoDeriveResult",
+        "description": "ai_jobs.result for pano_derive (web, VR and tiled assets from an R2 original)."
+      },
       "PasswordChangedPayload": {
         "properties": {
           "user_id": {
@@ -64647,6 +64822,23 @@
         "title": "SceneCreate",
         "description": "Schema for creating a scene. order_index is server-owned: the new scene goes last."
       },
+      "SceneDeriveResponse": {
+        "properties": {
+          "scene": {
+            "$ref": "#/components/schemas/Scene"
+          },
+          "job": {
+            "$ref": "#/components/schemas/AIJobBase"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene",
+          "job"
+        ],
+        "title": "SceneDeriveResponse",
+        "description": "202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its pano_derive job.\n\nThe scene has image_url \"\" and is_processed false until the job ends."
+      },
       "SceneDimensions": {
         "properties": {
           "width": {
@@ -64723,6 +64915,118 @@
         ],
         "title": "SceneFrameMetadata",
         "description": "Per-frame capture metadata for the metadata-driven cloud stitcher.\n\nWhen omitted (legacy requests), the frame is assumed to carry no\norientation and the legacy OpenCV path is used."
+      },
+      "SceneFromUpload": {
+        "properties": {
+          "original_key": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Original Key"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Meta"
+          },
+          "position_m": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenePosition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heading_deg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 360.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Deg"
+          },
+          "floor_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Index"
+          },
+          "room_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "original_key"
+        ],
+        "title": "SceneFromUpload",
+        "description": "Body of POST /tours/{tour_id}/scenes/from-upload: a scene from an R2 panorama original.\n\noriginal_key is the key of a confirmed pano_original upload of this tour. The\nserver never guesses provenance: without it the scene stores null (unknown)."
       },
       "SceneGps": {
         "properties": {
