@@ -74,6 +74,7 @@ class CaptureSession(Base):
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Tours v2 P1. Client data: capture mode, lens, pose source (at most 16 KB).
+    # Not in the session API yet: P1 Task 5 (capture sessions to scenes) adds it.
     capture_meta: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
     # Tours v2 P1. Server data of complete: stitch items and skipped waypoints.
     processing: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
@@ -142,7 +143,8 @@ class CaptureFrame(Base):
     )
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Tours v2 P1: private R2 key of a capture_frame upload of the session's tour.
-    # The service accepts exactly one of media_file_id, image_url and r2_key.
+    # Column only: the frame API does not accept r2_key yet. P1 Task 5 (capture
+    # sessions to scenes) adds it and the "exactly one source" rule.
     r2_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Full capture metadata (pose, camera, quality) — see CaptureFrameMetadata schema
     frame_metadata: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
