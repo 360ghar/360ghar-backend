@@ -81,6 +81,12 @@ def test_parse_upload_key():
     assert keys.parse_upload_key(f"t/{PREFIX}/originals/xyz.jpg") is None
     assert keys.parse_upload_key(f"t/{PREFIX}/originals/../{UPLOAD_ID}.jpg") is None
     assert keys.parse_upload_key(f"t/{PREFIX}/originals/a/{UPLOAD_ID}.jpg") is None
+    # A capture log is always a zip (upload_key forces the extension).
+    assert keys.parse_upload_key(f"t/{PREFIX}/capture/{UPLOAD_ID}.zip") == (
+        PREFIX,
+        TourUploadKind.capture_log,
+    )
+    assert keys.parse_upload_key(f"t/{PREFIX}/capture/{UPLOAD_ID}.jpg") is None
 
 
 async def _tour(db_session, owner) -> Tour:

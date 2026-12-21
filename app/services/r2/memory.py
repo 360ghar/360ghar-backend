@@ -115,7 +115,10 @@ class InMemoryObjectStore:
         *,
         expires_s: int = PART_EXPIRES_S,
     ) -> str:
-        return f"memory://{bucket}/{key}?uploadId={upload_id}&partNumber={part_number}"
+        return (
+            f"memory://{bucket}/{key}?uploadId={upload_id}&partNumber={part_number}"
+            f"&expires={expires_s}"
+        )
 
     def presign_get(self, bucket: str, key: str, *, expires_s: int = GET_EXPIRES_S) -> str:
         return f"memory://{bucket}/{key}?op=get&expires={expires_s}"

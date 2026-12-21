@@ -123,6 +123,8 @@ async def test_presign_and_public_url():
     assert put.headers == {"Content-Type": "image/jpeg"}
     assert store.public_url("t/p/x.jpg") == "https://media.test/t/p/x.jpg"
     assert "t/p/a.jpg" in store.presign_get(store.private_bucket, "t/p/a.jpg")
+    part = store.presign_part(store.private_bucket, "t/p/a.jpg", "u1", 2, expires_s=77)
+    assert part.endswith("uploadId=u1&partNumber=2&expires=77")
 
 
 async def test_not_configured_raises_503_error(monkeypatch):

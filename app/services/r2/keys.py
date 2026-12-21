@@ -99,11 +99,16 @@ def parse_tour_key(key: str) -> tuple[str, str] | None:
 
 
 def parse_upload_key(key: str) -> tuple[str, TourUploadKind] | None:
-    """``(prefix, kind)`` of a client upload key, or ``None`` when the key is not one."""
+    """``(prefix, kind)`` of a client upload key, or ``None`` when the key is not one.
+
+    A capture log key must end in ``.zip``, as ``upload_key`` makes it.
+    """
     match = _UPLOAD_KEY_RE.fullmatch(key)
     if match is None:
         return None
     kind = _FOLDER_KINDS.get(match["folder"])
+    if kind is TourUploadKind.capture_log and not key.endswith(".zip"):
+        return None
     return (match["prefix"], kind) if kind is not None else None
 
 
