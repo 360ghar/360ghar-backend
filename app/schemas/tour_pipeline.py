@@ -117,8 +117,9 @@ class PanoStitchV3Result(BaseModel):
     """ai_jobs.result for pano_stitch_v3.
 
     A failed gate keeps the scene as it was: original_key, width, height and
-    next_job_id are then null. Clients follow next_job_id (pano_preprocess or
-    pano_derive) to know when the scene is ready.
+    next_job_id are then null. ``passed`` equals ``quality.passed`` (the final
+    gate). Clients follow next_job_id (pano_preprocess or pano_derive) to know
+    when the scene is ready.
     """
 
     scene_id: str
@@ -141,6 +142,8 @@ class PanoStitchV3Result(BaseModel):
             ]
             if kept:
                 raise ValueError(f"a failed gate needs null {', '.join(kept)}")
+        if self.quality.passed != self.passed:
+            raise ValueError("quality.passed must equal passed")
         return self
 
 

@@ -263,6 +263,7 @@ def test_failed_stitch_result_has_no_original() -> None:
 def test_failed_stitch_result_refuses_an_output(kept: str) -> None:
     failed = _stitch_result(
         passed=False,
+        quality={**_QUALITY, "passed": False},
         original_key=None,
         width=None,
         height=None,
@@ -272,6 +273,25 @@ def test_failed_stitch_result_refuses_an_output(kept: str) -> None:
     failed[kept] = _stitch_result()[kept]
     with pytest.raises(ValidationError, match=kept):
         PanoStitchV3Result.model_validate(failed)
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_stitch_result_gate_matches_the_quality_block(passed: bool) -> None:
+    """``quality.passed`` is the final gate that the handler writes, so both are equal."""
+    outputs: dict[str, Any] = (
+        {}
+        if passed
+        else {
+            "original_key": None,
+            "width": None,
+            "height": None,
+            "next_job_id": None,
+            "next_job_type": None,
+        }
+    )
+    body = _stitch_result(passed=passed, quality={**_QUALITY, "passed": not passed}, **outputs)
+    with pytest.raises(ValidationError, match="quality.passed"):
+        PanoStitchV3Result.model_validate(body)
 
 
 # -----------------------------------------------------------------------------
