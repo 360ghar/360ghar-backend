@@ -382,32 +382,31 @@ async def test_tour_deleted_during_derive_discards_the_new_files(
     assert (await _scene(db_session, scene.id)).image_url == ""
 
 
-async def test_upload_error_discards_the_files_of_this_revision(
+async def test_failed_retry_keeps_the_files_of_a_committed_attempt(
     db_session, test_user, store, cloudinary
 ):
-    """Cloudinary has the web image when the R2 upload fails. Both outputs go, and
-    the error stays retryable."""
-    tour, scene, _, ctx = await _setup(db_session, test_user, store)
-    upload_outputs = derive._upload_public_files
+    """Every attempt of one job writes the same revision folder. A retry that
+    fails after an earlier attempt wrote the scene must not delete the files
+    that the scene uses."""
+    _, scene, _, ctx = await _setup(db_session, test_user, store)
+    await derive.run_pano_derive(ctx)
+    written = await _scene(db_session, scene.id)
+    image_url = written.image_url
+    public_keys = store.keys(store.public_bucket)
+    assert image_url and public_keys
 
-    async def upload_then_fail(*args: Any, **kwargs: Any) -> Any:
-        await upload_outputs(*args, **kwargs)
+    async def fail_upload(*args: Any, **kwargs: Any) -> Any:
         raise OSError("R2 is down")
 
     with (
-        patch.object(derive, "_upload_public_files", upload_then_fail),
+        patch.object(derive, "_upload_public_files", fail_upload),
         pytest.raises(OSError, match="R2 is down"),
     ):
         await derive.run_pano_derive(ctx)
 
-    assert store.keys(store.public_bucket) == []
-    deleted_ids = {c.args[0] for c in cloudinary.delete_file.call_args_list}
-    folder = f"360ghar/tours/{tour.id}/scenes/{scene.id}"
-    assert deleted_ids == {
-        f"{folder}/web/{_rev(ctx.job_id)}_web",
-        f"{folder}/thumbnail/{_rev(ctx.job_id)}_thumb",
-    }
-    assert (await _scene(db_session, scene.id)).image_url == ""
+    assert store.keys(store.public_bucket) == public_keys
+    cloudinary.delete_file.assert_not_called()
+    assert (await _scene(db_session, scene.id)).image_url == image_url
 
 
 async def test_scene_deleted_before_derive_is_not_retried(db_session, test_user, store, cloudinary):

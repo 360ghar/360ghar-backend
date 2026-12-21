@@ -419,13 +419,6 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
         )
         await _report_progress(ctx, 40)
         public = await _upload_public_files(ctx, store, source.image, base)
-    except Exception:
-        # Delete what this revision wrote so far (a retry writes it again).
-        # No row refers to these files yet.
-        await _discard_outputs(
-            store, cloudinary, tour_id=tour_id, scene_id=scene_id, base=base, rev=rev
-        )
-        raise
     finally:
         source.image.close()
 
