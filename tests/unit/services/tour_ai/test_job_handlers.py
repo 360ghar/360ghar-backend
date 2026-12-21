@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
 from sqlalchemy import select
@@ -87,11 +87,19 @@ def test_handlers_module_is_loaded_with_the_package():
     assert package.handlers is handlers
 
 
+def _payload_for(runner: Callable[..., Awaitable[None]]) -> dict[str, Any]:
+    """A payload with every parameter of the runner after ``job_id``."""
+    params = list(inspect.signature(runner).parameters.values())[1:]
+    return {param.name: f"{param.name}-value" for param in params}
+
+
 @pytest.mark.parametrize("job_type", list(EXPECTED_RUNNERS), ids=lambda t: t.value)
 async def test_handler_calls_its_runner_with_the_payload(job_type: AIJobType):
     module, runner_name = EXPECTED_RUNNERS[job_type]
-    payload = {"tour_id": "tour-1", "options": {"language": "Hindi"}}
-    runner = AsyncMock(return_value=None)
+    real_runner = getattr(module, runner_name)
+    payload = _payload_for(real_runner)
+    # Autospec keeps the runner signature, so the handler's bind check runs for real.
+    runner = create_autospec(real_runner, return_value=None)
     spec = get_job_spec(job_type)
     assert spec is not None
 
