@@ -141,6 +141,21 @@ def test_worker_env_reads_the_env_file_of_the_settings(tmp_path):
     assert exported["DB_BG_POOL_SIZE"] == "2"  # the process env wins over the file
 
 
+def test_worker_env_reads_the_env_file_when_given_os_environ(monkeypatch):
+    """``apply_worker_env(os.environ)`` is the same call as ``apply_worker_env()``."""
+    from app.worker import env as env_module
+
+    monkeypatch.delenv("WORKER_CONCURRENCY", raising=False)
+    monkeypatch.setenv("DB_BG_POOL_SIZE", "0")  # monkeypatch restores it after the test
+    for key in (*WORKER_FORCED_ENV, *WORKER_DEFAULT_ENV):
+        monkeypatch.setenv(key, os.environ.get(key, "0"))
+    monkeypatch.setattr(env_module, "selected_env_file", lambda _env: {"WORKER_CONCURRENCY": "4"})
+
+    apply_worker_env(os.environ)
+
+    assert os.environ["DB_BG_POOL_SIZE"] == "5"  # from the file's WORKER_CONCURRENCY=4
+
+
 def test_worker_env_files_match_the_settings():
     assert dict(ENV_FILES) == config_module._ENV_FILE_MAP
 

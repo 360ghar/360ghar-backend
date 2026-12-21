@@ -104,7 +104,7 @@ def apply_worker_env(
     """
     env: MutableMapping[str, str] = os.environ if environ is None else environ
     if env_file is None:
-        env_file = selected_env_file(env) if environ is None else {}
+        env_file = selected_env_file(env) if env is os.environ else {}
     for key, value in WORKER_FORCED_ENV.items():
         env[key] = value
     concurrency = int(
