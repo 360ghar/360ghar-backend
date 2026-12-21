@@ -8,11 +8,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.core import config as config_module
 from app.core.config import Settings
 from app.worker.env import (
+    ENV_FILES,
     WORKER_DEFAULT_ENV,
     WORKER_FORCED_ENV,
     apply_worker_env,
+    selected_env_file,
     worker_bg_pool_size,
     worker_client_total,
 )
@@ -118,6 +121,28 @@ def test_worker_env_default_concurrency():
     assert env["DB_BG_POOL_SIZE"] == str(worker_bg_pool_size(2)) == "3"
     assert env["DB_RESERVED_CLIENT_SLOTS"] == "12"
     assert worker_client_total(2) == 5
+
+
+def test_worker_env_reads_the_env_file_of_the_settings(tmp_path):
+    (tmp_path / ".env.dev").write_text("WORKER_CONCURRENCY=4\nDB_RESERVED_CLIENT_SLOTS=24\n")
+    file_values = selected_env_file({}, base_dir=tmp_path)
+    assert file_values == {"WORKER_CONCURRENCY": "4", "DB_RESERVED_CLIENT_SLOTS": "24"}
+    assert selected_env_file({"ENVIRONMENT": "production"}, base_dir=tmp_path) == {}
+
+    env: dict[str, str] = {}
+    apply_worker_env(env, file_values)
+
+    assert env["DB_BG_POOL_SIZE"] == "5"  # from the file's WORKER_CONCURRENCY=4
+    assert "DB_RESERVED_CLIENT_SLOTS" not in env  # the file value stays in force
+    assert env["DB_REPLICA_COUNT"] == "1"
+
+    exported: dict[str, str] = {"WORKER_CONCURRENCY": "1"}
+    apply_worker_env(exported, file_values)
+    assert exported["DB_BG_POOL_SIZE"] == "2"  # the process env wins over the file
+
+
+def test_worker_env_files_match_the_settings():
+    assert dict(ENV_FILES) == config_module._ENV_FILE_MAP
 
 
 def test_main_module_imports_only_the_env_module_at_top_level():
