@@ -502,6 +502,9 @@ async def create_scene_from_upload(
     store = get_object_store()
     tour = await get_owned_tour(db, tour_id, user_id)
     info = await require_stored_upload(store, tour, data.original_key, TourUploadKind.pano_original)
+    # Lock the tour row, so parallel uploads to one tour get distinct order
+    # indexes. enqueue_job commits and releases it.
+    await db.execute(select(Tour.id).where(Tour.id == tour_id).with_for_update())
     max_order = (
         await db.execute(select(func.max(Scene.order_index)).where(Scene.tour_id == tour_id))
     ).scalar()

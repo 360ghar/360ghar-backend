@@ -9,6 +9,7 @@ check. Cloudinary is a mock and R2 is ``InMemoryObjectStore``.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import uuid
 from collections.abc import Iterator
@@ -156,3 +157,55 @@ async def test_worker_fails_a_non_equirect_original_without_retry(
     assert scene.is_processed is False
     assert "2:1" in (scene.processing_error or "")
     assert store.keys(store.public_bucket) == []
+
+
+async def test_parallel_uploads_to_one_tour_get_distinct_order_indexes(
+    committed_session_factory, committed_user, store
+):
+    """Both requests read the last order index after the other one passed its checks."""
+    tour_id = str(uuid.uuid4())
+    async with committed_session_factory() as db:
+        db.add(
+            Tour(
+                id=tour_id,
+                user_id=committed_user.id,
+                title="Parallel Upload Tour",
+                status=TourStatus.draft,
+                is_public=False,
+                visibility=TourVisibility.private,
+                storage_prefix=PREFIX,
+            )
+        )
+        await db.commit()
+    keys = []
+    for _ in range(2):
+        key = f"t/{PREFIX}/originals/{uuid.uuid4().hex}.jpg"
+        await store.put_bytes(store.private_bucket, key, _jpeg(64, 32), content_type="image/jpeg")
+        keys.append(key)
+
+    real_check = derive.require_stored_upload
+    arrived: list[str] = []
+    both_checked = asyncio.Event()
+
+    async def check_then_wait(*args, **kwargs):
+        info = await real_check(*args, **kwargs)
+        arrived.append(args[2])
+        if len(arrived) == 2:
+            both_checked.set()
+        await asyncio.wait_for(both_checked.wait(), timeout=10)
+        return info
+
+    async def upload(key: str) -> int:
+        async with committed_session_factory() as db:
+            scene, _ = await derive.create_scene_from_upload(
+                db,
+                tour_id=tour_id,
+                user_id=committed_user.id,
+                data=SceneFromUpload(original_key=key),
+            )
+            return scene.order_index
+
+    with patch.object(derive, "require_stored_upload", check_then_wait):
+        orders = await asyncio.gather(*(upload(key) for key in keys))
+
+    assert sorted(orders) == [0, 1]
