@@ -382,6 +382,34 @@ async def test_tour_deleted_during_derive_discards_the_new_files(
     assert (await _scene(db_session, scene.id)).image_url == ""
 
 
+async def test_upload_error_discards_the_files_of_this_revision(
+    db_session, test_user, store, cloudinary
+):
+    """Cloudinary has the web image when the R2 upload fails. Both outputs go, and
+    the error stays retryable."""
+    tour, scene, _, ctx = await _setup(db_session, test_user, store)
+    upload_outputs = derive._upload_public_files
+
+    async def upload_then_fail(*args: Any, **kwargs: Any) -> Any:
+        await upload_outputs(*args, **kwargs)
+        raise OSError("R2 is down")
+
+    with (
+        patch.object(derive, "_upload_public_files", upload_then_fail),
+        pytest.raises(OSError, match="R2 is down"),
+    ):
+        await derive.run_pano_derive(ctx)
+
+    assert store.keys(store.public_bucket) == []
+    deleted_ids = {c.args[0] for c in cloudinary.delete_file.call_args_list}
+    folder = f"360ghar/tours/{tour.id}/scenes/{scene.id}"
+    assert deleted_ids == {
+        f"{folder}/web/{_rev(ctx.job_id)}_web",
+        f"{folder}/thumbnail/{_rev(ctx.job_id)}_thumb",
+    }
+    assert (await _scene(db_session, scene.id)).image_url == ""
+
+
 async def test_scene_deleted_before_derive_is_not_retried(db_session, test_user, store, cloudinary):
     _, scene, _, ctx = await _setup(db_session, test_user, store)
     await db_session.delete(await _scene(db_session, scene.id))
