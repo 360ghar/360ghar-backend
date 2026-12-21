@@ -101,6 +101,19 @@ def test_completed_event_has_result_metrics_and_progress(job_request):
     ]
 
 
+def test_a_progress_send_error_does_not_stop_the_job(job_request):
+    def handler(req, report):
+        report(40)
+        return GpuResult(outputs={"world.sog": req.outputs[0].key})
+
+    def unreachable(event):
+        raise httpx.ConnectError("the API is down")
+
+    event = run_job(job_request, on_progress=unreachable, handlers={job_request.job_type: handler})
+
+    assert event.event == "completed"
+
+
 def test_job_failure_and_unexpected_errors(job_request):
     def expected(req, report):
         raise JobFailure("input_unavailable", "the video URL gave 403", retryable=True)

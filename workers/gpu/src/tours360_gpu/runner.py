@@ -127,7 +127,11 @@ def run_job(
         if on_progress is None:
             return
         value = max(0, min(99, int(progress)))
-        on_progress(make_event(request, "progress", external_id=external_id, progress=value))
+        event = make_event(request, "progress", external_id=external_id, progress=value)
+        try:
+            on_progress(event)
+        except Exception:  # noqa: BLE001 - progress is best effort; the final event and the sweep end the job
+            logger.warning("GPU job %s: progress %s not sent", request.job_id, value, exc_info=True)
 
     started = time.monotonic()
 
