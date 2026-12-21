@@ -259,6 +259,21 @@ def test_failed_stitch_result_has_no_original() -> None:
     )
 
 
+@pytest.mark.parametrize("kept", ["original_key", "width", "height", "next_job_id"])
+def test_failed_stitch_result_refuses_an_output(kept: str) -> None:
+    failed = _stitch_result(
+        passed=False,
+        original_key=None,
+        width=None,
+        height=None,
+        next_job_id=None,
+        next_job_type=None,
+    )
+    failed[kept] = _stitch_result()[kept]
+    with pytest.raises(ValidationError, match=kept):
+        PanoStitchV3Result.model_validate(failed)
+
+
 # -----------------------------------------------------------------------------
 # Preprocess result
 # -----------------------------------------------------------------------------
@@ -307,6 +322,14 @@ def test_partial_preprocess_result_skips_level_nadir_and_depth() -> None:
         )
     )
     assert partial.level is None and partial.nadir is None and partial.depth is None
+
+
+@pytest.mark.parametrize("ran", ["level", "nadir", "depth"])
+def test_partial_preprocess_result_refuses_level_nadir_and_depth(ran: str) -> None:
+    body = _preprocess_result(kind="partial", level=None, nadir=None, depth=None)
+    body[ran] = _preprocess_result()[ran]
+    with pytest.raises(ValidationError, match=ran):
+        PanoPreprocessResult.model_validate(body)
 
 
 def test_privacy_counts_follow_the_status() -> None:

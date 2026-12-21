@@ -131,6 +131,18 @@ class PanoStitchV3Result(BaseModel):
     next_job_id: str | None = None
     next_job_type: AIJobType | None = None
 
+    @model_validator(mode="after")
+    def _failed_gate_has_no_output(self) -> PanoStitchV3Result:
+        if not self.passed:
+            kept = [
+                name
+                for name in ("original_key", "width", "height", "next_job_id")
+                if getattr(self, name) is not None
+            ]
+            if kept:
+                raise ValueError(f"a failed gate needs null {', '.join(kept)}")
+        return self
+
 
 # ====================
 # pano_preprocess
@@ -241,6 +253,14 @@ class PanoPreprocessResult(BaseModel):
     nadir: PreprocessNadir | None = None
     depth: PreprocessDepth | None = None
     derive: PanoDeriveResult
+
+    @model_validator(mode="after")
+    def _partial_skips_level_nadir_and_depth(self) -> PanoPreprocessResult:
+        if self.kind == "partial":
+            ran = [name for name in ("level", "nadir", "depth") if getattr(self, name) is not None]
+            if ran:
+                raise ValueError(f"a partial scene needs null {', '.join(ran)}")
+        return self
 
 
 # ====================
