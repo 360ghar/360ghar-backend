@@ -5,6 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import httpx
+import pytest
+
+from tours360_gpu import cli
 from tours360_gpu.cli import main
 
 GOLDEN_JOB = Path(__file__).resolve().parents[1] / "contract" / "gpu-job-v1.example.json"
@@ -30,3 +34,15 @@ def test_bad_job_file(tmp_path, capsys):
     bad = tmp_path / "job.json"
     bad.write_text("{}")
     assert main(["run", str(bad), "--no-callback"]) == 2
+
+
+@pytest.mark.parametrize("status", [200, 202, 307, 404, 500])
+def test_only_a_2xx_callback_counts_as_delivered(monkeypatch, capsys, status):
+    monkeypatch.setenv("GPU_WEBHOOK_SECRET", "s3cret")
+    monkeypatch.setattr(
+        cli,
+        "post_event",
+        lambda *args, **kwargs: httpx.Response(status, request=httpx.Request("POST", "https://x")),
+    )
+    code = main(["run", str(GOLDEN_JOB)])
+    assert code == (1 if 200 <= status < 300 else 3)  # 1: the golden job fails not_implemented

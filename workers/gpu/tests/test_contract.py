@@ -86,7 +86,7 @@ def _event(**overrides: Any) -> dict[str, Any]:
         {"error": {"code": "internal", "message": "x", "retryable": True}},
         {"event": "progress", "progress": 10},
         {"progress": 101},
-        {"error": None, "event": "failed", "result": None, "extra": 1},
+        {"extra": 1},  # a valid completed event with one unknown key
     ],
 )
 def test_event_rules(overrides):

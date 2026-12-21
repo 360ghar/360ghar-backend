@@ -58,7 +58,7 @@ def _run(job_path: Path, *, callback: bool) -> int:
             except httpx.TransportError as exc:
                 print(f"The callback failed: {exc}", file=sys.stderr)
                 return 3
-        if response.is_error:
+        if not response.is_success:  # a 3xx is not followed: the event did not arrive
             print(f"The callback gave HTTP {response.status_code}.", file=sys.stderr)
             return 3
     return 0 if event.event == "completed" else 1

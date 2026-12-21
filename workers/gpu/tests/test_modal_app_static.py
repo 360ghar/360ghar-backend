@@ -83,5 +83,9 @@ def test_web_api_has_proxy_auth_and_the_adapter_paths(tree):
 
 def test_submit_checks_the_signature(tree):
     source = ast.unparse(_function(tree, "api"))
-    assert "verify_signature(" in source
     assert "SIGNATURE_HEADER" in source
+    guard = "if not verify_signature(secret, body, header, now=int(time.time())):"
+    assert guard in source
+    assert "raise HTTPException(status_code=401" in source.split(guard, 1)[1].split("\n", 2)[1]
+    # The job is spawned only after the check.
+    assert source.index(guard) < source.index("spawn.aio(")
