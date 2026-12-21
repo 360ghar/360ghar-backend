@@ -223,7 +223,7 @@ the GPU sweep. It never builds the FastAPI app or its lifespan. Code:
 | `WORKER_CONCURRENCY` | 2 | Jobs that run at the same time. |
 | `WORKER_POLL_INTERVAL_S` | 2.0 | Wait when no job is due. |
 | `WORKER_LEASE_S` | 120 | Lease of a claim. |
-| `WORKER_HEARTBEAT_S` | 30 | Heartbeat interval. |
+| `WORKER_HEARTBEAT_S` | 30 | Heartbeat interval. At most half of `WORKER_LEASE_S`, else the worker does not start. |
 | `WORKER_RECOVERY_INTERVAL_S` | 60 | Recovery and GPU sweep interval. |
 | `WORKER_SHUTDOWN_GRACE_S` | 25 | Wait after SIGTERM before release. |
 | `WORKER_SCHEMA_WAIT_MAX_S` | 60 | Longest wait between two schema checks. |

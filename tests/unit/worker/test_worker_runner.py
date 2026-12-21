@@ -38,6 +38,7 @@ from app.worker.runner import (
     NO_FINAL_STATUS_MESSAGE,
     NO_HANDLER_MESSAGE,
     Worker,
+    build_worker,
     make_worker_id,
     parse_queues,
 )
@@ -397,3 +398,22 @@ def test_parse_queues():
         parse_queues("cpu,tpu")
     with pytest.raises(ValueError):
         parse_queues(" , ")
+
+
+@pytest.mark.parametrize(("lease_s", "heartbeat_s"), [(120, 120), (120, 61), (60, 3600)])
+def test_build_worker_refuses_a_heartbeat_above_half_the_lease(monkeypatch, lease_s, heartbeat_s):
+    """A heartbeat at or after the lease end lets recovery reclaim a running job."""
+    monkeypatch.setattr(runner.settings, "WORKER_LEASE_S", lease_s)
+    monkeypatch.setattr(runner.settings, "WORKER_HEARTBEAT_S", heartbeat_s)
+
+    with pytest.raises(ValueError, match="WORKER_HEARTBEAT_S"):
+        build_worker()
+
+
+def test_build_worker_accepts_the_default_lease_settings(monkeypatch):
+    monkeypatch.setattr(runner.settings, "WORKER_LEASE_S", 120)
+    monkeypatch.setattr(runner.settings, "WORKER_HEARTBEAT_S", 60)
+
+    worker = build_worker()
+
+    assert (worker.lease_s, worker.heartbeat_s) == (120, 60)

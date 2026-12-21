@@ -87,6 +87,20 @@ def parse_queues(value: str) -> list[AIJobQueue]:
     return list(dict.fromkeys(queues))
 
 
+def check_lease_settings(lease_s: float, heartbeat_s: float) -> None:
+    """Refuse a heartbeat interval above half the lease (``ValueError``).
+
+    Recovery reclaims a row whose lease ran out. If the first heartbeat came
+    after the lease end, recovery could give a running job to a second worker.
+    Half the lease leaves room for one late heartbeat and database latency.
+    """
+    if heartbeat_s * 2 > lease_s:
+        raise ValueError(
+            f"WORKER_HEARTBEAT_S ({heartbeat_s:g}) must be at most half of "
+            f"WORKER_LEASE_S ({lease_s:g}), so a running job keeps its lease"
+        )
+
+
 class HandlerTimeoutError(Exception):
     """The handler ran longer than ``JobSpec.timeout_s``."""
 
@@ -491,6 +505,7 @@ def _init_sentry() -> None:
 
 def build_worker() -> Worker:
     """Build a worker from the settings."""
+    check_lease_settings(settings.WORKER_LEASE_S, settings.WORKER_HEARTBEAT_S)
     return Worker(
         worker_id=make_worker_id(),
         queues=parse_queues(settings.WORKER_QUEUES),
