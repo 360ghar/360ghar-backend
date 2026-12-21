@@ -96,9 +96,9 @@ class GpuOutput(_Model):
 
 class GpuLimits(_Model):
     timeout_s: int = Field(ge=1, le=MAX_TIMEOUT_S)
-    max_video_s: int = Field(default=MAX_VIDEO_S, ge=1)
-    max_input_bytes: int = Field(default=MAX_INPUT_BYTES, ge=1)
-    max_plan_rooms: int = Field(default=MAX_PLAN_ROOMS, ge=1)
+    max_video_s: int = Field(default=MAX_VIDEO_S, ge=1, le=MAX_VIDEO_S)
+    max_input_bytes: int = Field(default=MAX_INPUT_BYTES, ge=1, le=MAX_INPUT_BYTES)
+    max_plan_rooms: int = Field(default=MAX_PLAN_ROOMS, ge=1, le=MAX_PLAN_ROOMS)
 
 
 class GpuCallback(_Model):
@@ -194,7 +194,10 @@ class LimitViolation:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float
+        return None
     return number if math.isfinite(number) else None
 
 

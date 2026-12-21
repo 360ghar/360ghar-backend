@@ -49,3 +49,17 @@ def test_any_matching_v1_is_accepted():
 def test_sign_needs_a_secret():
     with pytest.raises(ValueError):
         sign_body("", b"{}", timestamp=1)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "t=1000,v1=\u00e9\u00e9",  # non-ASCII v1: compare_digest would raise TypeError
+        "t=\u00b2,v1=00",  # a digit for str.isdigit(), not for int()
+        "t=" + "9" * 5000 + ",v1=00",  # past int()'s digit limit
+        "t=1000,v1=ZZ",
+    ],
+    ids=["non_ascii_v1", "non_ascii_digit_t", "huge_t", "non_hex_v1"],
+)
+def test_malformed_header_parts_are_refused_without_an_error(header):
+    assert not verify_signature("s3cret", b"{}", header, now=1000)

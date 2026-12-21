@@ -46,6 +46,9 @@ def test_wire_key_is_schema_not_schema_id(golden_job):
         (("job_type",), "unknown_type"),
         (("schema",), "tours360.gpu-job/2"),
         (("limits", "timeout_s"), 14401),
+        (("limits", "max_video_s"), 601),
+        (("limits", "max_input_bytes"), MAX_INPUT_BYTES + 1),
+        (("limits", "max_plan_rooms"), 16),
         (("outputs", 0, "name"), "../escape"),
         (("callback", "url"), "ftp://example.com/x"),
         (("submitted_at",), "2026-12-17T10:00:00"),
@@ -114,6 +117,7 @@ LIMITS = GpuLimits(timeout_s=3600)
         ("video_to_world", {"video_duration_s": 601}, [], "max_video_s"),
         ("video_to_tour", {"video_duration_s": "long"}, [], "max_video_s"),
         ("video_to_tour", {"video_duration_s": True}, [], "max_video_s"),
+        ("video_to_tour", {"video_duration_s": 10**400}, [], "max_video_s"),  # float() overflows
         ("depth", {}, [MAX_INPUT_BYTES + 1], "max_input_bytes"),
         ("floorplan_build", {"plan": {"rooms": [{}] * 16}}, [], "max_plan_rooms"),
         ("floorplan_render", {"plan": {"rooms": [{}] * 16}}, [], "max_plan_rooms"),

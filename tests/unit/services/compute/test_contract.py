@@ -172,3 +172,33 @@ def test_limits():
     with pytest.raises(GpuLimitExceededError):
         check_gpu_limits("floorplan_render", rooms, [])
     check_gpu_limits("depth", {"video_duration_s": 9999}, [1024])  # video rule: video types only
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "t=1000,v1=\u00e9\u00e9",  # non-ASCII v1: compare_digest would raise TypeError
+        "t=\u00b2,v1=00",  # a digit for str.isdigit(), not for int()
+        "t=" + "9" * 5000 + ",v1=00",  # past int()'s digit limit
+    ],
+    ids=["non_ascii_v1", "non_ascii_digit_t", "huge_t"],
+)
+def test_malformed_header_parts_are_refused_without_an_error(header, worker_signing):
+    assert parse_signature_header(header) is None
+    assert not verify_signature("s3cret", b"{}", header, now=1000)
+    assert worker_signing.parse_signature_header(header) is None
+
+
+def test_limits_are_hard_caps_and_a_huge_duration_is_a_violation(worker_contract):
+    for field, value in (
+        ("max_video_s", 601),
+        ("max_input_bytes", 4 * 1024**3 + 1),
+        ("max_plan_rooms", 16),
+    ):
+        with pytest.raises(ValidationError):
+            GpuLimits(timeout_s=3600, **{field: value})
+    huge = {"video_duration_s": 10**400}  # float() overflows
+    violation = find_limit_violation("video_to_tour", huge, [], GpuLimits(timeout_s=3600))
+    assert violation is not None and violation.limit == "max_video_s"
+    with pytest.raises(GpuLimitExceededError):
+        check_gpu_limits("video_to_tour", huge, [])

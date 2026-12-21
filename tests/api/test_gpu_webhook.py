@@ -209,6 +209,16 @@ async def test_webhook_bad_signature_401(client, db_session, test_user):
     assert (await _stored(db_session, job_id)).status == AIJobStatus.processing.value
 
 
+async def test_webhook_non_ascii_signature_is_401_not_500(client):
+    body = _body(str(uuid.uuid4()))
+    for header in (f"t={int(time.time())},v1=\u00e9".encode(), "t=\u00b2,v1=00".encode()):
+        response = await client.post(
+            URL, content=body, headers={SIGNATURE_HEADER: header, "Content-Type": "application/json"}
+        )
+        assert response.status_code == 401, response.text
+        assert response.json()["error"]["code"] == "GPU_SIGNATURE_INVALID"
+
+
 async def test_webhook_checks_the_signature_before_the_body(client):
     unsigned = await client.post(URL, content=b"not json")
     signed = await _post(client, b"not json")

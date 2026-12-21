@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import math
+import re
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -95,9 +96,9 @@ class GpuOutput(_Model):
 
 class GpuLimits(_Model):
     timeout_s: int = Field(ge=1, le=MAX_TIMEOUT_S)
-    max_video_s: int = Field(default=MAX_VIDEO_S, ge=1)
-    max_input_bytes: int = Field(default=MAX_INPUT_BYTES, ge=1)
-    max_plan_rooms: int = Field(default=MAX_PLAN_ROOMS, ge=1)
+    max_video_s: int = Field(default=MAX_VIDEO_S, ge=1, le=MAX_VIDEO_S)
+    max_input_bytes: int = Field(default=MAX_INPUT_BYTES, ge=1, le=MAX_INPUT_BYTES)
+    max_plan_rooms: int = Field(default=MAX_PLAN_ROOMS, ge=1, le=MAX_PLAN_ROOMS)
 
 
 class GpuCallback(_Model):
@@ -193,7 +194,10 @@ class LimitViolation:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -245,6 +249,10 @@ def find_limit_violation(
 # -- Signature (copy of tours360_gpu/signing.py) ------------------------------
 
 DEFAULT_TOLERANCE_S = 300
+# ASCII only: str.isdigit() accepts other digits, which int() refuses, and
+# hmac.compare_digest() raises TypeError for a non-ASCII str.
+_TIMESTAMP_RE = re.compile(r"[0-9]{1,15}")
+_HEX_RE = re.compile(r"[0-9a-f]+")
 
 
 def _digest(secret: str, body: bytes, timestamp: int) -> str:
@@ -270,9 +278,9 @@ def parse_signature_header(header: str) -> tuple[int, list[str]] | None:
         key, sep, value = part.strip().partition("=")
         if not sep:
             continue
-        if key == "t" and value.isdigit():
+        if key == "t" and _TIMESTAMP_RE.fullmatch(value):
             timestamp = int(value)
-        elif key == "v1" and value:
+        elif key == "v1" and _HEX_RE.fullmatch(value):
             signatures.append(value)
     if timestamp is None or not signatures:
         return None

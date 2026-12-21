@@ -13,8 +13,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 
 DEFAULT_TOLERANCE_S = 300
+# ASCII only: str.isdigit() accepts other digits, which int() refuses, and
+# hmac.compare_digest() raises TypeError for a non-ASCII str.
+_TIMESTAMP_RE = re.compile(r"[0-9]{1,15}")
+_HEX_RE = re.compile(r"[0-9a-f]+")
 
 
 def _digest(secret: str, body: bytes, timestamp: int) -> str:
@@ -40,9 +45,9 @@ def parse_signature_header(header: str) -> tuple[int, list[str]] | None:
         key, sep, value = part.strip().partition("=")
         if not sep:
             continue
-        if key == "t" and value.isdigit():
+        if key == "t" and _TIMESTAMP_RE.fullmatch(value):
             timestamp = int(value)
-        elif key == "v1" and value:
+        elif key == "v1" and _HEX_RE.fullmatch(value):
             signatures.append(value)
     if timestamp is None or not signatures:
         return None
