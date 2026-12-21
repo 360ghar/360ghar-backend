@@ -551,6 +551,10 @@ class _InvalidGpuResult(ValueError):
     pass
 
 
+class _CompletionHookError(RuntimeError):
+    """A completion hook failed. Not a ``ValueError``: the job does not fail, the event is sent again."""
+
+
 async def _store_metrics(db: AsyncSession, job_id: str, external_id: str, event: GpuEvent) -> None:
     """Write the GPU time and cost of the event. Guarded: only the waiting row of this external job."""
     if event.metrics is None:
@@ -688,7 +692,10 @@ async def apply_gpu_event(db: AsyncSession, event: GpuEvent) -> GpuEventOutcome:
         result = await _job_result(db, job, event)
         hook = GPU_COMPLETION_HOOKS.get(job.job_type)
         if hook is not None:
-            await hook(db, job, event)
+            try:
+                await hook(db, job, event)
+            except ValueError as exc:
+                raise _CompletionHookError(f"completion hook of {job.job_type}: {exc}") from exc
         await _store_metrics(db, job_id, stored, event)
         completed = await complete_job(db, job_id, None, result, external_id=stored)
     except ValueError as exc:
@@ -755,59 +762,72 @@ async def sweep_gpu_jobs(
 
     changed = 0
     for job_id, external_id, lease_until in rows:
-        expired = lease_until is None or lease_until < now
-        if backend is None:
-            if expired:
-                failed = await _fail_external(
-                    db,
-                    job_id,
-                    external_id,
-                    "GPU timeout: no GPU backend is configured",
-                    retryable=False,
-                )
-                changed += failed is not None
-            continue
         try:
-            status = await backend.poll(external_id)
+            changed += await _sweep_row(db, backend, job_id, external_id, lease_until, now)
         except Exception:
-            logger.warning(
-                "GPU sweep: poll of %s (job %s) failed", external_id, job_id, exc_info=True
-            )
-            if expired:
-                await _cancel_quietly(backend, external_id)
-                failed = await _fail_external(
-                    db,
-                    job_id,
-                    external_id,
-                    "GPU timeout: the GPU backend did not answer",
-                    retryable=False,
-                )
-                changed += failed is not None
-            continue
-        event = status.event
-        if event is not None and event.event in ("completed", "failed") and event.job_id == job_id:
-            try:
-                changed += (await apply_gpu_event(db, event)).applied
-                continue
-            except (GpuEventMismatchError, GpuJobNotFoundError):
-                logger.warning("GPU sweep: event of %s does not match job %s", external_id, job_id)
-            except Exception:
-                await db.rollback()
-                logger.warning(
-                    "GPU sweep: event of %s (job %s) failed", external_id, job_id, exc_info=True
-                )
-        if not expired:
-            continue
-        if status.state in ("queued", "running"):
-            await _cancel_quietly(backend, external_id)
-            failed = await _fail_external(db, job_id, external_id, "GPU timeout", retryable=False)
-        else:
+            await db.rollback()
+            logger.warning("GPU sweep: job %s failed", job_id, exc_info=True)
+    return changed
+
+
+async def _sweep_row(
+    db: AsyncSession,
+    backend: GpuBackend | None,
+    job_id: str,
+    external_id: str,
+    lease_until: datetime | None,
+    now: datetime,
+) -> int:
+    """One row of ``sweep_gpu_jobs``. Returns 1 when it changed the row, else 0."""
+    expired = lease_until is None or lease_until < now
+    if backend is None:
+        if expired:
             failed = await _fail_external(
                 db,
                 job_id,
                 external_id,
-                f"GPU job lost (backend state {status.state})",
-                retryable=True,
+                "GPU timeout: no GPU backend is configured",
+                retryable=False,
             )
-        changed += failed is not None
-    return changed
+            return int(failed is not None)
+        return 0
+    try:
+        status = await backend.poll(external_id)
+    except Exception:
+        logger.warning("GPU sweep: poll of %s (job %s) failed", external_id, job_id, exc_info=True)
+        if expired:
+            await _cancel_quietly(backend, external_id)
+            failed = await _fail_external(
+                db,
+                job_id,
+                external_id,
+                "GPU timeout: the GPU backend did not answer",
+                retryable=False,
+            )
+            return int(failed is not None)
+        return 0
+    event = status.event
+    if event is not None and event.event in ("completed", "failed") and event.job_id == job_id:
+        try:
+            return int((await apply_gpu_event(db, event)).applied)
+        except (GpuEventMismatchError, GpuJobNotFoundError):
+            logger.warning("GPU sweep: event of %s does not match job %s", external_id, job_id)
+        except Exception:
+            await db.rollback()
+            logger.warning(
+                "GPU sweep: event of %s (job %s) failed", external_id, job_id, exc_info=True
+            )
+    if not expired:
+        return 0
+    if status.state in ("queued", "running"):
+        await _cancel_quietly(backend, external_id)
+        failed = await _fail_external(db, job_id, external_id, "GPU timeout", retryable=False)
+    else:
+        failed = await _fail_external(
+            db,
+            job_id,
+            external_id,
+            f"GPU job lost (backend state {status.state})",
+            retryable=True,
+        )
+    return int(failed is not None)

@@ -583,6 +583,61 @@ async def test_sweep_goes_on_after_a_bad_event(
     assert backend.cancelled == [running_external]
 
 
+async def test_a_hook_value_error_does_not_fail_the_job(
+    committed_session_factory, committed_user, store, backend, gpu_env, monkeypatch
+):
+    """A completion hook error raises (the event is sent again); only a bad result fails the job."""
+    job_id, external_id = await _dispatched(
+        committed_session_factory, committed_user, store, backend
+    )
+
+    async def hook_with_value_error(db, job, event):
+        raise ValueError("bad value in the hook")
+
+    monkeypatch.setitem(
+        compute_gpu.GPU_COMPLETION_HOOKS, AIJobType.depth.value, hook_with_value_error
+    )
+    event = _event(job_id, "completed", external_id=external_id)
+
+    async with committed_session_factory() as db:
+        with pytest.raises(compute_gpu._CompletionHookError):
+            await apply_gpu_event(db, event)
+
+    job = await _job(committed_session_factory, job_id)
+    assert job.status == AIJobStatus.processing.value
+    assert job.attempts == 1
+    assert job.error_message is None
+
+
+async def test_sweep_goes_on_after_a_row_error(
+    committed_session_factory, committed_user, store, backend, gpu_env, monkeypatch
+):
+    """An error in the fail write of one row does not stop the other rows."""
+    first_id, _ = await _dispatched(committed_session_factory, committed_user, store, backend)
+    second_id, _ = await _dispatched(committed_session_factory, committed_user, store, backend)
+    late = (await _job(committed_session_factory, second_id)).lease_until + timedelta(seconds=1)
+    real_fail = compute_gpu._fail_external
+    broken: list[str] = []
+
+    async def fail_once(db, job_id, *args, **kwargs):
+        if not broken:
+            broken.append(job_id)
+            raise RuntimeError("database write failed")
+        return await real_fail(db, job_id, *args, **kwargs)
+
+    monkeypatch.setattr(compute_gpu, "_fail_external", fail_once)
+
+    async with committed_session_factory() as db:
+        assert await sweep_gpu_jobs(db, None, now=late) == 1
+
+    [broken_id] = broken
+    [other_id] = {first_id, second_id} - {broken_id}
+    assert (await _job(committed_session_factory, broken_id)).status == "processing"
+    other = await _job(committed_session_factory, other_id)
+    assert other.status == AIJobStatus.failed.value
+    assert other.error_message == "GPU timeout: no GPU backend is configured"
+
+
 async def test_worker_recover_includes_the_sweep(
     committed_session_factory, committed_user, store, backend, gpu_env
 ):
