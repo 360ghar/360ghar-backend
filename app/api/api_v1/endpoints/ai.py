@@ -15,6 +15,7 @@ reserves the job's credits when it enqueues. Too few credits give 402
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -25,6 +26,7 @@ from app.api.api_v1.dependencies.auth import (
     get_current_active_user_short_session,
 )
 from app.core.database import get_bg_session_factory, get_db
+from app.core.exceptions import QuotaExceededError
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.models.enums import AIJobStatus, AIJobType
@@ -170,7 +172,9 @@ async def generate_tour(
     - Optionally suggest hotspot placements using spatial doorway detection
 
     The credits are checked before the upload. Too few credits give 402
-    QUOTA_EXCEEDED and nothing is uploaded.
+    QUOTA_EXCEEDED and nothing is uploaded. When a parallel request uses the
+    credits first, the 402 comes after the upload and the uploaded files are
+    deleted.
     """
     if not images:
         raise HTTPException(status_code=400, detail="At least one image is required")
@@ -201,11 +205,15 @@ async def generate_tour(
     # upload_batch returns one item per file: {index, filename, status, result?, error?}.
     # Only "uploaded" items carry result["public_url"].
     image_urls: list[str] = []
+    stored_paths: list[str] = []
     for item in upload_results:
         if item["status"] != "uploaded":
             logger.warning("Tour image upload failed: %s", item.get("error"))
             continue
-        url = (item.get("result") or {}).get("public_url")
+        result = item.get("result") or {}
+        if result.get("file_path"):
+            stored_paths.append(result["file_path"])
+        url = result.get("public_url")
         if url:
             image_urls.append(url)
         else:
@@ -232,13 +240,20 @@ async def generate_tour(
         language=language,
     )
 
-    async with session_factory() as db:
-        job, tour, scene_ids = await tour_ai.generate_tour(
-            db=db,
-            user_id=current_user.id,
-            data=payload,
-        )
-        return {"job": job, "tour_id": tour.id, "scene_ids": scene_ids}
+    try:
+        async with session_factory() as db:
+            job, tour, scene_ids = await tour_ai.generate_tour(
+                db=db,
+                user_id=current_user.id,
+                data=payload,
+            )
+            return {"job": job, "tour_id": tour.id, "scene_ids": scene_ids}
+    except QuotaExceededError:
+        # The check above is advisory: a parallel request can use the credits
+        # first. The enqueue then rolled back the tour, so delete the uploads.
+        for path in stored_paths:
+            await asyncio.to_thread(storage_service.delete_file, path)
+        raise
 
 
 # ====================

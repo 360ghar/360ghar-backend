@@ -26122,7 +26122,7 @@
           "ai"
         ],
         "summary": "Generate tour",
-        "description": "Generate a new tour from uploaded 360 images using AI.\n\nAccepts multipart/form-data with image files and tour options.\nImages are uploaded to storage and then processed by AI to:\n- Detect room types\n- Generate scene titles and descriptions\n- Optionally suggest hotspot placements using spatial doorway detection\n\nThe credits are checked before the upload. Too few credits give 402\nQUOTA_EXCEEDED and nothing is uploaded.",
+        "description": "Generate a new tour from uploaded 360 images using AI.\n\nAccepts multipart/form-data with image files and tour options.\nImages are uploaded to storage and then processed by AI to:\n- Detect room types\n- Generate scene titles and descriptions\n- Optionally suggest hotspot placements using spatial doorway detection\n\nThe credits are checked before the upload. Too few credits give 402\nQUOTA_EXCEEDED and nothing is uploaded. When a parallel request uses the\ncredits first, the 402 comes after the upload and the uploaded files are\ndeleted.",
         "operationId": "generate_tour_api_v1_ai_tours_generate_post",
         "requestBody": {
           "required": true,
