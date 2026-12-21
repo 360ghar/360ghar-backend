@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -41,7 +41,7 @@ from app.core.exceptions import BadRequestException, ConflictException, NotFound
 from app.core.logging import get_logger
 from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, WorldStatus
 from app.models.tour_v2 import TourWorld
-from app.models.tours import AIJob
+from app.models.tours import AIJob, Scene
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.tour import validate_ai_result
 from app.services.tour_ai.job_registry import get_job_spec
@@ -285,7 +285,10 @@ async def get_user_ai_jobs(
     if status_filter:
         stmt = stmt.where(AIJob.status == status_filter)
     if tour_id:
-        stmt = stmt.where(AIJob.tour_id == tour_id)
+        # Single-scene jobs (analyze_scene, generate_description, suggest_hotspots)
+        # store only scene_id, so a job of a scene of the tour counts too.
+        tour_scenes = select(Scene.id).where(Scene.tour_id == tour_id)
+        stmt = stmt.where(or_(AIJob.tour_id == tour_id, AIJob.scene_id.in_(tour_scenes)))
 
     count_total: int | None = None
     if with_total:

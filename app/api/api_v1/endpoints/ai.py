@@ -347,7 +347,9 @@ async def get_tour_credits(
 @router.get("/jobs", response_model=CursorPage[AIJobBase], summary="List AI jobs")
 async def list_ai_jobs(
     page: CursorParams = Depends(),
-    tour_id: str | None = Query(None, min_length=1, description="Filter by tour"),
+    tour_id: str | None = Query(
+        None, min_length=1, description="Filter by tour. Jobs of its scenes are included."
+    ),
     status_filter: AIJobStatus | None = Query(
         None, alias="status", description="Filter by job status"
     ),
