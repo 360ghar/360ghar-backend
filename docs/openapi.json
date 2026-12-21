@@ -22498,7 +22498,7 @@
           "tours"
         ],
         "summary": "Start a tour file upload",
-        "description": "Get presigned URLs to upload one file into the tour's private storage.\n\nA file of at most 100 MiB gets one PUT URL. A larger file gets a multipart\nupload with 64 MiB parts; all part URLs come in this response. Limits:\npano_original 200 MiB (JPEG, PNG, WebP; no HEIC), video 4 GiB (MP4,\nQuickTime), capture_log 500 MiB (ZIP), floor_plan 50 MiB (raster image or\nPDF), roomplan 200 MiB (JSON, USDZ).",
+        "description": "Get presigned URLs to upload one file into the tour's private storage.\n\nA file of at most 100 MiB gets one PUT URL. A larger file gets a multipart\nupload with 64 MiB parts; all part URLs come in this response. Limits:\npano_original 200 MiB (JPEG, PNG, WebP; no HEIC), video 4 GiB (MP4,\nQuickTime), capture_log 500 MiB (ZIP), floor_plan 50 MiB (raster image or\nPDF), roomplan 200 MiB (JSON, USDZ), capture_frame 50 MiB (JPEG; one frame\nof a capture session).",
         "operationId": "create_tour_upload_api_v1_tours__tour_id__uploads_post",
         "parameters": [
           {
@@ -23072,7 +23072,7 @@
             }
           },
           "404": {
-            "description": "No tour of the caller, or no plan (PLAN_MODEL_NOT_FOUND).",
+            "description": "Not a tour of the caller (code TOUR_NOT_FOUND), or the floor has no plan (code PLAN_MODEL_NOT_FOUND).",
             "content": {
               "application/json": {
                 "schema": {
@@ -23230,7 +23230,7 @@
             }
           },
           "404": {
-            "description": "No tour of the caller, or no plan (PLAN_MODEL_NOT_FOUND).",
+            "description": "Not a tour of the caller (code TOUR_NOT_FOUND), or the floor has no plan (code PLAN_MODEL_NOT_FOUND).",
             "content": {
               "application/json": {
                 "schema": {

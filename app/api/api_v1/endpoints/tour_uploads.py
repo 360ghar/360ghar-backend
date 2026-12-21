@@ -57,7 +57,8 @@ async def create_tour_upload(
     upload with 64 MiB parts; all part URLs come in this response. Limits:
     pano_original 200 MiB (JPEG, PNG, WebP; no HEIC), video 4 GiB (MP4,
     QuickTime), capture_log 500 MiB (ZIP), floor_plan 50 MiB (raster image or
-    PDF), roomplan 200 MiB (JSON, USDZ).
+    PDF), roomplan 200 MiB (JSON, USDZ), capture_frame 50 MiB (JPEG; one frame
+    of a capture session).
     """
     return await upload_service.create_upload_ticket(
         db, tour_id=tour_id, user_id=current_user.id, data=body

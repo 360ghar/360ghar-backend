@@ -25,6 +25,12 @@ router = APIRouter()
 _NOT_FOUND: dict[int | str, dict[str, Any]] = {
     404: {"description": "Not a tour of the caller (code TOUR_NOT_FOUND)."}
 }
+_PLAN_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {
+        "description": "Not a tour of the caller (code TOUR_NOT_FOUND), or the floor has "
+        "no plan (code PLAN_MODEL_NOT_FOUND)."
+    }
+}
 _FLOOR_INDEX = Query(0, ge=0, le=200, description="Floor of the plan model (0 = ground).")
 
 
@@ -110,7 +116,7 @@ async def delete_tour_world(
 @router.get(
     "/{tour_id}/plan-model",
     response_model=PlanModelResponse,
-    responses={404: {"description": "No tour of the caller, or no plan (PLAN_MODEL_NOT_FOUND)."}},
+    responses=_PLAN_NOT_FOUND,
     summary="Get the plan model of a floor",
 )
 async def get_plan_model(
@@ -154,7 +160,7 @@ async def put_plan_model(
 @router.post(
     "/{tour_id}/plan-model/confirm",
     response_model=PlanModelResponse,
-    responses={404: {"description": "No tour of the caller, or no plan (PLAN_MODEL_NOT_FOUND)."}},
+    responses=_PLAN_NOT_FOUND,
     summary="Confirm the plan model of a floor",
 )
 async def confirm_plan_model(
