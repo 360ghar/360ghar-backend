@@ -448,6 +448,9 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     # waits, so its media purge sees the copy's references; a delete that
     # committed first gives 404 here.
     await get_owned_live_tour(db, tour_id, user_id, lock=True)
+    # The lock query does not refresh the loaded object; read the moderation
+    # state of the locked row, so a flag that came first is seen.
+    await db.refresh(original, attribute_names=["moderation_status"])
     if not is_publicly_visible(original):
         status = getattr(original.moderation_status, "value", original.moderation_status)
         raise TourUnderModerationError(details={"moderation_status": status})

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
@@ -412,6 +413,36 @@ async def test_duplicate_refuses_a_flagged_or_rejected_tour(
     assert body["error"]["code"] == "TOUR_UNDER_MODERATION"
     assert body["error"]["details"] == {"moderation_status": moderation.value}
     assert (await db_session.execute(count)).scalar_one() == 1
+
+
+@pytest.mark.asyncio
+async def test_duplicate_sees_a_flag_that_came_before_its_lock(db_session, test_user) -> None:
+    """The tour is flagged after duplicate_tour loaded it and before it took the row
+    lock. The loaded object is stale, so the check must read the locked row."""
+    from sqlalchemy import update
+
+    from app.core.exceptions import TourUnderModerationError
+    from app.services.tour import tours as tour_service
+
+    tour = await _tour(db_session, test_user)
+    await _scene(db_session, tour)
+    real_lock = tour_service.get_owned_live_tour
+
+    async def flag_then_lock(db, tour_id, user_id, *, lock=False):
+        # Another request flags the tour; the identity-mapped object does not change.
+        await db.execute(
+            update(Tour)
+            .where(Tour.id == tour_id)
+            .values(moderation_status=TourModerationStatus.flagged, moderation_note="note")
+            .execution_options(synchronize_session=False)
+        )
+        return await real_lock(db, tour_id, user_id, lock=lock)
+
+    with (
+        patch.object(tour_service, "get_owned_live_tour", flag_then_lock),
+        pytest.raises(TourUnderModerationError),
+    ):
+        await tour_service.duplicate_tour(db_session, tour.id, test_user.id)
 
 
 @pytest.mark.asyncio
