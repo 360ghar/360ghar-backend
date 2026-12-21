@@ -204,8 +204,10 @@ the GPU sweep. It never builds the FastAPI app or its lifespan. Code:
     `DB_MAX_OVERFLOW=0`;
   - background pool (handlers): `DB_BG_POOL_SIZE = WORKER_CONCURRENCY + 1`,
     `DB_BG_MAX_OVERFLOW=0`.
+- It reads `WORKER_CONCURRENCY` from the service env first, then from the env
+  file that the settings load (`ENVIRONMENT` selects it). Default: 2.
 - It keeps `DB_REPLICA_COUNT` and `DB_RESERVED_CLIENT_SLOTS` from the service
-  env. When they are not set, it uses `1` and `12`.
+  env or that env file. When neither sets them, it uses `1` and `12`.
 - The worker refuses to start when the background pool is smaller than
   `WORKER_CONCURRENCY`, or when `WORKER_QUEUES` names an unknown queue.
 - At start the worker waits for the queue columns (`ai_jobs.queue`,
