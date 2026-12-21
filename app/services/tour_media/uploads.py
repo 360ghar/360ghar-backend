@@ -140,15 +140,19 @@ def check_upload(kind: TourUploadKind, content_type: str, size_bytes: int) -> tu
     return normalized, ext
 
 
-async def get_owned_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
-    """The caller's tour, not deleted. Any other tour is 404 (no existence leak)."""
-    tour = (
-        await db.execute(
-            select(Tour).where(
-                Tour.id == tour_id, Tour.user_id == user_id, Tour.deleted_at.is_(None)
-            )
-        )
-    ).scalar_one_or_none()
+async def get_owned_tour(
+    db: AsyncSession, tour_id: str, user_id: int, *, lock: bool = False
+) -> Tour:
+    """The caller's tour, not deleted. Any other tour is 404 (no existence leak).
+
+    ``lock=True`` takes ``FOR UPDATE`` on the tour row until the transaction ends.
+    """
+    query = select(Tour).where(
+        Tour.id == tour_id, Tour.user_id == user_id, Tour.deleted_at.is_(None)
+    )
+    if lock:
+        query = query.with_for_update()
+    tour = (await db.execute(query)).scalar_one_or_none()
     if tour is None:
         raise TourNotFoundException()
     return tour

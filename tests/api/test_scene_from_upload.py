@@ -93,6 +93,50 @@ async def _scenes(db_session, owner, tour: Tour) -> tuple[Scene, Scene, Scene]:
     return unready, ready, later
 
 
+async def test_from_upload_refuses_a_tour_deleted_during_the_storage_check(
+    db_session, test_user, store
+):
+    """The delete commits while the R2 HEAD runs. The lock must find no live tour."""
+    from datetime import UTC, datetime
+    from unittest.mock import patch
+
+    from sqlalchemy import func, update
+
+    from app.core.exceptions import TourNotFoundException
+    from app.schemas.tour import SceneFromUpload
+    from app.services.tour_media import derive
+
+    tour = await _tour(db_session, test_user)
+    key = await _original(store)
+    real_check = derive.require_stored_upload
+
+    async def check_then_delete(*args, **kwargs):
+        info = await real_check(*args, **kwargs)
+        await db_session.execute(
+            update(Tour)
+            .where(Tour.id == tour.id)
+            .values(deleted_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        return info
+
+    with (
+        patch.object(derive, "require_stored_upload", check_then_delete),
+        pytest.raises(TourNotFoundException),
+    ):
+        await derive.create_scene_from_upload(
+            db_session,
+            tour_id=tour.id,
+            user_id=test_user.id,
+            data=SceneFromUpload(original_key=key),
+        )
+
+    scenes = select(func.count()).select_from(Scene).where(Scene.tour_id == tour.id)
+    jobs = select(func.count()).select_from(AIJob).where(AIJob.tour_id == tour.id)
+    assert (await db_session.execute(scenes)).scalar_one() == 0
+    assert (await db_session.execute(jobs)).scalar_one() == 0
+
+
 async def test_from_upload_creates_pending_scene_and_job(user_client, db_session, test_user, store):
     tour = await _tour(db_session, test_user)
     db_session.add(Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=READY_URL, order_index=4))
