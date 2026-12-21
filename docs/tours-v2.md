@@ -897,7 +897,10 @@ Rules:
   uses the user of the purge job (the owner at delete time).
 - Cascade: after the deletes, the purge enqueues a purge for each
   soft-deleted tour of the same owner that this tour's media pointed at and
-  that a guard had skipped (for example the source of a duplicate).
+  that has no queued or running purge, when one of these is true: it has no
+  purge yet, a guard skipped a part of its last purge (for example the source
+  of a duplicate), or its last purge did not complete (`failed` after its
+  retries, or `cancelled`), so media can remain.
 - The user cannot cancel the purge, and `/ws/user` sends no notice for it.
   `GET /ai/jobs` lists it.
 
