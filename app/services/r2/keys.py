@@ -5,7 +5,7 @@ lowercase hex characters, stored on ``tours.storage_prefix`` on first use and
 never changed. A tour without a prefix has no R2 objects.
 
 Private bucket: ``originals/``, ``video/``, ``capture/``, ``plans/``,
-``roomplan/`` (client uploads) and ``jobs/{job_id}/`` (GPU job files).
+``roomplan/``, ``frames/`` (client uploads) and ``jobs/{job_id}/`` (GPU job files).
 Public bucket: ``scenes/{scene_id}/{rev}/`` (VR texture and tiles) and
 ``worlds/{world_id}/``.
 """
@@ -29,6 +29,7 @@ UPLOAD_FOLDERS: dict[TourUploadKind, str] = {
     TourUploadKind.capture_log: "capture",
     TourUploadKind.floor_plan: "plans",
     TourUploadKind.roomplan: "roomplan",
+    TourUploadKind.capture_frame: "frames",
 }
 _FOLDER_KINDS = {folder: kind for kind, folder in UPLOAD_FOLDERS.items()}
 

@@ -12,10 +12,19 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy.sql import func
+from sqlalchemy.sql import func, text
 
 from app.core.database import Base, db_enum
 from app.models.enums import CaptureSessionStatus
@@ -64,6 +73,14 @@ class CaptureSession(Base):
         nullable=True,
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Tours v2 P1. Client data: capture mode, lens, pose source (at most 16 KB).
+    capture_meta: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
+    # Tours v2 P1. Server data of complete: stitch items and skipped waypoints.
+    processing: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
+    # Tours v2 P1. True when the session made its own draft tour (cancel cleanup).
+    created_tour: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -124,6 +141,9 @@ class CaptureFrame(Base):
         nullable=True,
     )
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Tours v2 P1: private R2 key of a capture_frame upload of the session's tour.
+    # The service accepts exactly one of media_file_id, image_url and r2_key.
+    r2_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Full capture metadata (pose, camera, quality) — see CaptureFrameMetadata schema
     frame_metadata: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

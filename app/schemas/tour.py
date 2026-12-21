@@ -60,19 +60,26 @@ from app.models.enums import (
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
 from app.schemas.tour_assets import (
+    ALLOWED_FRAME_HOSTS,
     CaptureMeta,
     GeoAnchor,
     PlanModelData,
     PublicSceneAssets,
     SceneAssets,
     ScenePosition,
-    TileLevel,
+)
+from app.schemas.tour_pipeline import (
+    PanoDeriveResult,
+    PanoPreprocessResult,
+    TourAssemblyReport,
 )
 
 logger = get_logger(__name__)
 
-# Allowed hosts for user-supplied frame/scene image URLs (SSRF guard).
-ALLOWED_FRAME_HOSTS = {"res.cloudinary.com"}
+# ALLOWED_FRAME_HOSTS (the SSRF guard of user-supplied frame and scene image URLs)
+# lives in app.schemas.tour_assets. This module imports it and keeps the name, so
+# ``from app.schemas.tour import ALLOWED_FRAME_HOSTS`` still works.
+# PanoDeriveResult lives in app.schemas.tour_pipeline; this module re-exports it.
 
 # The one list of schemes a hotspot link may use. The client keeps its own copy.
 ALLOWED_LINK_SCHEMES = frozenset({"http", "https", "mailto", "tel"})
@@ -1424,6 +1431,8 @@ class TourGenerationResult(BaseModel):
     created_hotspots: list[str] = Field(default_factory=list)
     # Null when the run did no spatial linking, so the wizard shows no report.
     spatial_summary: SpatialGraphSummary | None = None
+    # Assembly v2 report (options.assembly="v2"). Null for a v1 run.
+    assembly: TourAssemblyReport | None = None
 
 
 class OptimizeTourResult(BaseModel):
@@ -1542,19 +1551,6 @@ class TourMediaPurgeResult(BaseModel):
     skipped_reason: str | None = None
 
 
-class PanoDeriveResult(BaseModel):
-    """ai_jobs.result for pano_derive (web, VR and tiled assets from an R2 original)."""
-
-    scene_id: str
-    width: int = Field(gt=0)
-    height: int = Field(gt=0)
-    web_url: str
-    thumbnail_url: str
-    vr_url: str
-    tile_levels: list[TileLevel] = Field(default_factory=list)
-    tile_count: int = Field(default=0, ge=0)
-
-
 class GpuJobResult(BaseModel):
     """ai_jobs.result of the GPU job types (pano_stitch_v3, floorplan_build,
     floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).
@@ -1609,6 +1605,7 @@ AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.panorama_stitch.value: StitchResult,
     AIJobType.tour_media_purge.value: TourMediaPurgeResult,
     AIJobType.pano_derive.value: PanoDeriveResult,
+    AIJobType.pano_preprocess.value: PanoPreprocessResult,
     **{job_type.value: GpuJobResult for job_type in GPU_RESULT_JOB_TYPES},
 }
 
@@ -1658,6 +1655,7 @@ AIJobResultUnion = (
     | StitchResult
     | TourMediaPurgeResult
     | PanoDeriveResult
+    | PanoPreprocessResult
     | GpuJobResult
 )
 

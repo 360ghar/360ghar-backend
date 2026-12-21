@@ -39,6 +39,8 @@ JOB_CREDIT_COSTS: Mapping[AIJobType, int] = MappingProxyType(
         AIJobType.depth: 2,
         AIJobType.blur: 2,
         AIJobType.inpaint: 3,
+        # P1 (provisional): privacy steps should not need credits.
+        AIJobType.pano_preprocess: 0,
     }
 )
 

@@ -4,16 +4,20 @@
 - Credits: a user's tier and monthly grant, and manual credit adjustments.
 - Moderation: the review queue of tours and the flag, approve and reject actions.
   A flagged or rejected tour gives 404 on every public path.
+
+Every user_id query or path value must be 1..PG_INT4_MAX (the INTEGER range of
+the user_id columns). Another value gives 422 VALIDATION_ERROR.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_admin
+from app.core.constants.limits import PG_INT4_MAX
 from app.core.database import get_db
 from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, TourModerationStatus
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
@@ -40,6 +44,8 @@ _USER_NOT_FOUND: dict[int | str, dict[str, Any]] = {
     **_ADMIN,
     404: {"description": "No such user (code USER_NOT_FOUND)."},
 }
+# INTEGER bound of the user_id columns: a larger value gives 422, not a DataError (500).
+AdminUserId = Annotated[int, Path(gt=0, le=PG_INT4_MAX, description="User id (1..2147483647).")]
 
 
 @router.get(
@@ -52,7 +58,9 @@ async def list_jobs(
     page: CursorParams = Depends(),
     status_filter: AIJobStatus | None = Query(None, alias="status", description="Job status."),
     job_type: AIJobType | None = Query(None, description="Job type."),
-    user_id: int | None = Query(None, gt=0, description="Owner of the job."),
+    user_id: int | None = Query(
+        None, gt=0, le=PG_INT4_MAX, description="Owner of the job (1..2147483647)."
+    ),
     queue: AIJobQueue | None = Query(None, description="cpu or gpu."),
     tour_id: str | None = Query(None, max_length=36, description="Tour of the job."),
     db: AsyncSession = Depends(get_db),
@@ -113,7 +121,7 @@ async def get_job(
     summary="Get a user's tour credits (admin)",
 )
 async def get_entitlement(
-    user_id: int,
+    user_id: AdminUserId,
     db: AsyncSession = Depends(get_db),
     _admin: UserSchema = Depends(get_current_admin),
 ):
@@ -129,7 +137,7 @@ async def get_entitlement(
     summary="Set a user's tour tier (admin)",
 )
 async def put_entitlement(
-    user_id: int,
+    user_id: AdminUserId,
     body: AdminEntitlementUpdate,
     db: AsyncSession = Depends(get_db),
     admin: UserSchema = Depends(get_current_admin),
@@ -159,7 +167,7 @@ async def put_entitlement(
     summary="Adjust a user's tour credits (admin)",
 )
 async def adjust_credits(
-    user_id: int,
+    user_id: AdminUserId,
     body: AdminCreditAdjust,
     db: AsyncSession = Depends(get_db),
     admin: UserSchema = Depends(get_current_admin),

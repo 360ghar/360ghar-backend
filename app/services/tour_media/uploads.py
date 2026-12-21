@@ -90,6 +90,8 @@ UPLOAD_RULES: dict[TourUploadKind, UploadRule] = {
     TourUploadKind.roomplan: UploadRule(
         200 * MIB, {"application/json": "json", "model/vnd.usdz+zip": "usdz"}
     ),
+    # One JPEG frame of a capture session (P1). The stitch decodes JPEG only.
+    TourUploadKind.capture_frame: UploadRule(50 * MIB, {"image/jpeg": "jpg"}),
 }
 
 

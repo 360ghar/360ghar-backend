@@ -554,6 +554,10 @@ class CaptureTrackingBackend(str, Enum):
     imu_pdr = "imu_pdr"
     arkit = "arkit"
     arcore = "arcore"
+    # Tours v2 P1 (capture log v1 names). JSON only (frame_metadata), no PG enum.
+    coremotion = "coremotion"
+    game_rotation_vector = "game_rotation_vector"
+    synthetic = "synthetic"
 
 
 class CaptureMode(str, Enum):
@@ -664,6 +668,8 @@ class PlanSource(str, Enum):
     image = "image"
     roomplan = "roomplan"
     video = "video"
+    # Tours v2 P1: a plan estimated from the panoramas of the tour (assembly v2).
+    panoramas = "panoramas"
 
 
 class TourUploadKind(str, Enum):
@@ -674,6 +680,19 @@ class TourUploadKind(str, Enum):
     capture_log = "capture_log"
     floor_plan = "floor_plan"
     roomplan = "roomplan"
+    # Tours v2 P1: one JPEG frame of a capture session (R2 folder frames).
+    capture_frame = "capture_frame"
+
+
+class TourLocationSource(str, Enum):
+    """Who wrote a tour location (tour_locations.source).
+
+    capture and exif fill only empty fields; owner always wins.
+    """
+
+    capture = "capture"
+    exif = "exif"
+    owner = "owner"
 
 
 # --------------------
@@ -847,6 +866,8 @@ class AIJobType(str, Enum):
     depth = "depth"
     blur = "blur"
     inpaint = "inpaint"
+    # Tours v2 (P1): level, privacy blur, nadir patch and depth, then derive.
+    pano_preprocess = "pano_preprocess"
 
 
 class AIJobQueue(str, Enum):

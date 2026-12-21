@@ -528,8 +528,9 @@ All code must pass `uv run ruff check app/` before commit. The CI pipeline (`lin
 - ExperienceLevel: beginner, intermediate, expert
 - `PG_FLATMATE_TYPES` constant: `{PropertyType.pg, PropertyType.flatmate}`
 - AIJobStatus: pending, processing, completed, failed, cancelled
-- AIJobType: analyze_scene, analyze_scenes, generate_description, generate_descriptions, generate_tour, optimize_tour, spatial_connect, analyze_floor_plan, suggest_hotspots, suggest_tour_hotspots, panorama_stitch, pano_derive, tour_media_purge, pano_stitch_v3, floorplan_build, floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint
-- Tours v2 enums (AIJobQueue, SceneProvenance, TourSourceMode, TourModerationStatus, WorldKind, WorldFormat, WorldStatus, WorldProvenance, PlanSource, HotspotAutoSource, TourTier, CreditLedgerReason): values in `docs/tours-v2.md`
+- AIJobType (22 values): analyze_scene, analyze_scenes, generate_description, generate_descriptions, generate_tour, optimize_tour, spatial_connect, analyze_floor_plan, suggest_hotspots, suggest_tour_hotspots, panorama_stitch, pano_derive, tour_media_purge, pano_stitch_v3, floorplan_build, floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint, pano_preprocess
+- Tours v2 enums (AIJobQueue, SceneProvenance, TourSourceMode, TourModerationStatus, WorldKind, WorldFormat, WorldStatus, WorldProvenance, PlanSource, HotspotAutoSource, TourTier, CreditLedgerReason, TourUploadKind): values in `docs/tours-v2.md`
+- Tours v2 P1 enums: TourLocationSource: capture, exif, owner (PG `tour_location_source`); PlanSource adds panoramas; TourUploadKind adds capture_frame (API only); CaptureTrackingBackend: none, imu_pdr, arkit, arcore, coremotion, game_rotation_vector, synthetic (JSON only)
 - CustomDomainVerificationStatus: pending, verified, failed
 - CustomDomainSSLStatus: none, pending, active, failed
 - AgentInteractionType: chat, call, email

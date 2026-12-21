@@ -4,7 +4,9 @@ These models describe JSON columns: scenes.position_m, scenes.assets, scenes.cap
 tour_worlds.geo_anchor and plan_models.plan. Unknown keys give 422 on write. On read,
 app.schemas.tour.read_json drops unknown top-level keys and turns a bad row into null.
 
-This module must not import app.schemas.tour (tour.py imports it).
+This module must not import app.schemas.tour (tour.py imports it). It holds
+ALLOWED_FRAME_HOSTS, so that tour.py, stitch_v3.py and tour_pipeline.py can all
+import the one set without an import cycle.
 """
 
 from __future__ import annotations
@@ -15,6 +17,10 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.models.enums import SceneProvenance
+
+# Allowed hosts for user-supplied frame/scene image URLs (SSRF guard).
+# app.schemas.tour imports this set and keeps the name.
+ALLOWED_FRAME_HOSTS = {"res.cloudinary.com"}
 
 # capture_meta is a free JSON object of at most 16 KB (compact UTF-8 JSON).
 CAPTURE_META_MAX_BYTES = 16 * 1024
@@ -102,14 +108,44 @@ class SceneVariant(_Shape):
     provenance: SceneProvenance
 
 
+class PanoCoverage(_Shape):
+    """The part of the sphere that a partial panorama covers, in degrees.
+
+    Yaw uses the panorama convention: yaw 0 is the centre column and positive
+    yaw turns right. A span over the ±180° seam has yaw_max_deg above 180.
+    estimated is true when the angles come from the aspect ratio, not from
+    GPano data. Clients build the PSV panoData from this block and the image size.
+    """
+
+    yaw_min_deg: float = Field(ge=-180, lt=180, allow_inf_nan=False)
+    yaw_max_deg: float = Field(gt=-180, lt=540, allow_inf_nan=False)
+    pitch_min_deg: float = Field(ge=-90, lt=90, allow_inf_nan=False)
+    pitch_max_deg: float = Field(gt=-90, le=90, allow_inf_nan=False)
+    estimated: bool
+
+    @model_validator(mode="after")
+    def _ordered_spans(self) -> PanoCoverage:
+        if self.yaw_max_deg <= self.yaw_min_deg:
+            raise ValueError("yaw_max_deg must be greater than yaw_min_deg")
+        if self.yaw_max_deg - self.yaw_min_deg > 360:
+            raise ValueError("the yaw span must be at most 360 degrees")
+        if self.pitch_max_deg <= self.pitch_min_deg:
+            raise ValueError("pitch_max_deg must be greater than pitch_min_deg")
+        return self
+
+
 class PublicSceneAssets(_Shape):
-    """Scene assets a viewer may see. There is no original."""
+    """Scene assets a viewer may see. There is no original.
+
+    coverage is null for a full sphere; a partial panorama sets it.
+    """
 
     web: AssetImage | None = None
     vr: AssetImage | None = None
     tiles: SceneTiles | None = None
     depth_url: str | None = Field(default=None, max_length=500)
     fill_mask_url: str | None = Field(default=None, max_length=500)
+    coverage: PanoCoverage | None = None
     variants: list[SceneVariant] = Field(default_factory=list)
 
 
@@ -223,12 +259,14 @@ class PlanModelData(_Shape):
 
 
 __all__ = [
+    "ALLOWED_FRAME_HOSTS",
     "CAPTURE_META_MAX_BYTES",
     "PLAN_MODEL_SCHEMA",
     "AssetImage",
     "AssetOriginal",
     "CaptureMeta",
     "GeoAnchor",
+    "PanoCoverage",
     "PlanModelData",
     "PlanOpening",
     "PlanRoom",

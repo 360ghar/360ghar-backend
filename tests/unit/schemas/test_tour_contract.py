@@ -395,8 +395,10 @@ def test_ai_job_type_enum_lists_the_written_types():
         "depth",
         "blur",
         "inpaint",
+        # Tours v2 (P1): the per-scene preprocess job.
+        "pano_preprocess",
     }
-    assert len(written) == 21
+    assert len(written) == 22
     assert {member.value for member in AIJobType} == written
 
 

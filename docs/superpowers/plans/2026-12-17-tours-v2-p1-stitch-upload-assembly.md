@@ -283,15 +283,15 @@
 **Interfaces:**
 - Produces: the tables, columns and enums of "Schema P1"; the result and option models; `PG_INT4_MAX`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_p1_enum_values` (exact lists of the changed enums); `test_capture_and_location_columns` (new columns, nullable and defaults).
   - `test_ai_job_type_enum_lists_the_written_types` lists 22 values; `test_pano_preprocess_costs_zero`; the updated `test_new_enum_values` (P0 pin, see Files).
   - `test_pano_coverage_rules` (span over the seam allowed, `yaw_max > yaw_min`, pitch order); `test_old_assets_without_coverage_validate`; `test_preprocess_options_logo_needs_url`; `test_preprocess_options_logo_url_host_allowlist`; `test_tour_generation_result_without_assembly_validates`; `test_allowed_frame_hosts_same_object_in_tour_and_tour_assets`.
   - In `tests/api/test_tours_admin.py`: `test_out_of_range_user_id_is_422` for `GET /admin/tours/jobs?user_id=9876543210`, `GET` and `PUT /admin/tours/entitlements/9876543210`, `POST /admin/tours/credits/9876543210/adjust`; each body is the envelope with code `VALIDATION_ERROR`.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/models/test_tour_v2_p1_models.py tests/unit/models/test_tour_v2_models.py tests/unit/schemas/test_tour_pipeline_schemas.py tests/unit/schemas/test_tour_contract.py tests/unit/services/test_tour_credits_costs.py tests/api/test_tours_admin.py tests/contract/test_enum_parity.py`, then `lint`, `types`, `drift`. After `drift`, run `CONTRACT_DRIFT_DATABASE_URL=postgresql://test_user:test_password@localhost:55432/drift_db_lane uv run python -m pytest -q tests/contract`. Regenerate `docs/openapi.json`.
-- [ ] **Step 5: Commit.** `feat(tours-v2): add P1 schema, enums and result models; bound admin user_id`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/unit/models/test_tour_v2_p1_models.py tests/unit/models/test_tour_v2_models.py tests/unit/schemas/test_tour_pipeline_schemas.py tests/unit/schemas/test_tour_contract.py tests/unit/services/test_tour_credits_costs.py tests/api/test_tours_admin.py tests/contract/test_enum_parity.py`, then `lint`, `types`, `drift`. After `drift`, run `CONTRACT_DRIFT_DATABASE_URL=postgresql://test_user:test_password@localhost:55432/drift_db_lane uv run python -m pytest -q tests/contract`. Regenerate `docs/openapi.json`.
+- [x] **Step 5: Commit.** `feat(tours-v2): add P1 schema, enums and result models; bound admin user_id`.
 
 ### Task 2: Stitch v3 pipeline (pure compute) and the inpaint provider
 
@@ -593,7 +593,7 @@
 
 ## Progress
 
-- [ ] Task 1: schema, enums, result models and admin `user_id` bounds.
+- [x] Task 1: schema, enums, result models and admin `user_id` bounds (2026-12-21).
 - [ ] Task 2: stitch v3 pipeline and the inpaint provider.
 - [ ] Task 3: `pano_stitch_v3` job and the v3 stitch route.
 - [ ] Task 4: map anchor.
@@ -629,6 +629,13 @@ Found in the plan review (2026-12-21):
 - **S16.** `tour_ai/stitch.py` reads stored legacy frame dicts with `.get(key, default)` (`yaw`, `pitch`, `roll`, `low_quality`) and `f["url"]`.
 - **S17.** `capture_sessions.tour_id` exists (nullable) and P0 `create_session` never sets it, so every session made before P1 has no tour.
 - **S18.** The P0 frame schemas give server defaults: `CaptureFrameMetadata.capture_mode = multi_yaw` (the P0 `CaptureMode`, a different notion from the client capture mode `arkit_main` …) and `CapturePose.tracking_backend = imu_pdr`. `add_frame` stores them (`exclude_none=True` keeps defaults).
+
+Found in Task 1 (2026-12-21):
+
+- **S19.** A FastAPI parameter `user_id: int = Path(...)` cannot come before the body parameter (Python gives "parameter without a default follows parameter with a default"). `tours_admin.py` uses the alias `AdminUserId = Annotated[int, Path(gt=0, le=PG_INT4_MAX, …)]`.
+- **S20.** `Field(default=STITCH_QUALITY_SCHEMA)` on a `Literal[...]` field is a new mypy error when the constant is a plain `str`. The constant is `Final`, so mypy sees the literal type.
+- **S21.** `PublicSceneAssets.coverage` (default null) adds `"coverage": null` to every scene `assets` body. The full suite (log `lanes/backend/p1/t1/full_suite.log`) found no test that compares the whole assets object.
+- **S22.** `ruff format --check` reports a diff in `app/models/enums.py` and `app/schemas/tour.py` that exists at HEAD (blank lines after class docstrings, one line in `tour.py`). Task 1 did not reformat those files.
 
 ## Decision Log
 
@@ -666,3 +673,11 @@ Plan review fixes (2026-12-21; all 16 critic issues were real, none was rejected
 - **D29 (wiki).** `AGENTS.md` "Documentation Maintenance Policy" names `.wiki/` pages for routes, services, models, settings, dependencies, background jobs and decisions. Task 10 updates them in one docs commit, as P0 did; all P1 commits go into one PR.
 - **D30 (stitch pixel error).** The design asks for a pixel-error limit in the ±2° case. The test resamples the source into the fitted gauge and checks MAE ≤ 12.0 (0–255) on covered pixels before the fill. The planning probe measured 8.78–8.99 (S13); 12 leaves room for the v3 compose copies (scaled K). Provisional; Task 2 records the measured values.
 - **D31 (compose mask).** `ComposeResult.mask` already exists (uint8, 255 = covered). Task 2 does not change `compose.py`; the pipeline uses `mask > 0`.
+
+Task 1 decisions (2026-12-21):
+
+- **D32 (nullable quality metrics).** `StitchV3Quality.pose_correction_deg`, `seam_residual_px_at_8192` and `overlap_diff_gray` are nullable, because `metrics.pose_correction_deg`, `metrics.seam_residual_px` and `ComposeResult.overlap_diff` return `None` when there is nothing to measure (as `replay.py` reports). `timings_s` steps default to 0. `flags` and `problems` stay open `list[str]`.
+- **D33 (coverage span).** `PanoCoverage` also refuses a yaw span over 360° (`yaw_max_deg − yaw_min_deg ≤ 360`). `estimated` has no default: the server always writes it.
+- **D34 (detection counts).** `PreprocessDetections {status, count}`: `blurred` needs `count ≥ 1`; `none_found` and `not_run` need `count = 0`. So a result cannot say `blurred` without a detection.
+- **D35 (report shapes).** `TourAssemblyReport.scenes` is the number of ready scenes that the assembly used (an `int`). `skipped_scenes[].reason` is `failed`, `not_ready` or `processing` (the last one for `skip_processing_scenes=true`). `ScenePreprocessOptions.any_step` is false when every step is off (Task 6 then queues `pano_derive`).
+- **D36 (admin bounds).** `user_id` of `/admin/tours/*` is bounded by `PG_INT4_MAX` (`app/core/constants/limits.py`) on the jobs filter and on the three path routes. OpenAPI shows `maximum: 2147483647`.

@@ -64,7 +64,8 @@ def test_new_enum_values() -> None:
         "ai_generated",
         "uploaded",
     ]
-    assert _values(PlanSource) == ["image", "roomplan", "video"]
+    # P1 adds panoramas (estimated plan from panoramas).
+    assert _values(PlanSource) == ["image", "roomplan", "video", "panoramas"]
     assert _values(HotspotAutoSource) == ["geometry", "llm", "manual"]
     assert _values(TourTier) == ["free", "agent", "builder", "team"]
     assert _values(CreditLedgerReason) == ["monthly_grant", "reserve", "refund", "adjust"]
@@ -74,8 +75,10 @@ def test_new_enum_values() -> None:
         "capture_log",
         "floor_plan",
         "roomplan",
+        "capture_frame",
     ]
-    assert _values(AIJobType)[-10:] == [
+    # P1 appends pano_preprocess as the last job type.
+    assert _values(AIJobType)[-11:] == [
         "pano_derive",
         "tour_media_purge",
         "pano_stitch_v3",
@@ -86,6 +89,7 @@ def test_new_enum_values() -> None:
         "depth",
         "blur",
         "inpaint",
+        "pano_preprocess",
     ]
 
 

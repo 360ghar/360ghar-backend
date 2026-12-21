@@ -259,6 +259,54 @@ async def test_admin_credit_routes_404_for_unknown_user(admin_client):
     ).status_code == 404
 
 
+# P0 carry-over: ai_jobs.user_id and tour_entitlements.user_id are INTEGER. A larger
+# user_id gave 500 (DataError). Each route now bounds user_id to 1..PG_INT4_MAX.
+_OUT_OF_RANGE_CALLS = [
+    ("get", "/api/v1/admin/tours/jobs", {"params": {"user_id": 9876543210}}),
+    ("get", "/api/v1/admin/tours/entitlements/9876543210", {}),
+    ("put", "/api/v1/admin/tours/entitlements/9876543210", {"json": {"tier": "agent"}}),
+    (
+        "post",
+        "/api/v1/admin/tours/credits/9876543210/adjust",
+        {"json": {"delta": 5, "note": "valid note"}},
+    ),
+]
+
+
+@pytest.mark.parametrize(("method", "url", "kwargs"), _OUT_OF_RANGE_CALLS)
+async def test_out_of_range_user_id_is_422(admin_client, method, url, kwargs):
+    response = await getattr(admin_client, method)(url, **kwargs)
+
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "user_id" in response.text
+
+
+async def test_user_id_bounds_are_the_int4_range(admin_client):
+    top = 2147483647
+    assert (
+        await admin_client.get("/api/v1/admin/tours/jobs", params={"user_id": top})
+    ).status_code == 200
+    assert (await admin_client.get(f"/api/v1/admin/tours/entitlements/{top}")).status_code == 404
+    for user_id in (top + 1, 0, -1):
+        jobs = await admin_client.get("/api/v1/admin/tours/jobs", params={"user_id": user_id})
+        assert jobs.status_code == 422, (user_id, jobs.text)
+        assert jobs.json()["error"]["code"] == "VALIDATION_ERROR"
+        for method, url, kwargs in (
+            ("get", f"/api/v1/admin/tours/entitlements/{user_id}", {}),
+            ("put", f"/api/v1/admin/tours/entitlements/{user_id}", {"json": {"tier": "agent"}}),
+            (
+                "post",
+                f"/api/v1/admin/tours/credits/{user_id}/adjust",
+                {"json": {"delta": 5, "note": "valid note"}},
+            ),
+        ):
+            response = await getattr(admin_client, method)(url, **kwargs)
+            assert response.status_code == 422, (url, response.text)
+            assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
 async def _tour(db_session, owner, moderation: TourModerationStatus, **fields) -> str:
     tour = Tour(
         id=str(uuid.uuid4()),

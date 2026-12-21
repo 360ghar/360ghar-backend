@@ -35,6 +35,7 @@ from app.models.enums import (
     HotspotAutoSource,
     HotspotType,
     SceneProvenance,
+    TourLocationSource,
     TourModerationStatus,
     TourSourceMode,
     TourStatus,
@@ -465,7 +466,14 @@ class TourLocation(Base):
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     timezone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     elevation: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Compass bearing (true north, clockwise, 0 <= h < 360) of plan +z.
     heading_deg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Tours v2 P1: who wrote the row, and the accuracy of the GPS fix and heading.
+    source: Mapped[TourLocationSource | None] = mapped_column(
+        db_enum(TourLocationSource, "tour_location_source"), nullable=True
+    )
+    accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    heading_accuracy_deg: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

@@ -40,6 +40,8 @@ PLAN_COSTS = {
     "depth": 2,
     "blur": 2,
     "inpaint": 3,
+    # P1 plan ("Job types"): privacy steps cost no credits (provisional).
+    "pano_preprocess": 0,
 }
 
 
@@ -50,6 +52,11 @@ def test_every_job_type_has_a_cost():
 
 def test_costs_match_the_plan_table():
     assert {job_type.value: cost for job_type, cost in JOB_CREDIT_COSTS.items()} == PLAN_COSTS
+
+
+def test_pano_preprocess_costs_zero():
+    assert JOB_CREDIT_COSTS[AIJobType.pano_preprocess] == 0
+    assert credit_cost("pano_preprocess") == 0
 
 
 def test_cost_table_is_read_only():
