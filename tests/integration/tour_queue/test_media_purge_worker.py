@@ -7,6 +7,7 @@ registered handler and writes the row, with real commits.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -16,11 +17,12 @@ import pytest
 from sqlalchemy import func, select, update
 
 from app.core.config import settings
+from app.core.exceptions import TourNotFoundException
 from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, TourStatus, TourVisibility
 from app.models.tour_credits import AICreditLedger
 from app.models.tours import AIJob, Tour
 from app.services.r2 import InMemoryObjectStore, set_object_store
-from app.services.tour.tours import delete_tour
+from app.services.tour.tours import delete_tour, duplicate_tour
 from app.services.tour_media import purge
 from app.worker.runner import Worker
 
@@ -163,3 +165,48 @@ async def test_worker_retries_then_fails_when_r2_is_not_configured(
             )
         ).scalar_one()
     assert ledger == 0
+
+
+async def test_duplicate_waits_for_a_delete_in_flight(committed_session_factory, committed_user):
+    """A copy made while the source is being deleted would hold media that the
+    purge cannot see. The copy waits for the delete and then gives 404."""
+    tour_id = str(uuid.uuid4())
+    async with committed_session_factory() as db:
+        db.add(
+            Tour(
+                id=tour_id,
+                user_id=committed_user.id,
+                title="Deleted While Copied",
+                status=TourStatus.draft,
+                is_public=False,
+                visibility=TourVisibility.private,
+            )
+        )
+        await db.commit()
+
+    async with committed_session_factory() as deleting:
+        # The delete has written the row but has not committed yet.
+        await deleting.execute(update(Tour).where(Tour.id == tour_id).values(deleted_at=func.now()))
+
+        async def copy() -> None:
+            async with committed_session_factory() as db:
+                await duplicate_tour(db, tour_id, committed_user.id)
+
+        task = asyncio.create_task(copy())
+        await asyncio.sleep(0.5)
+        assert not task.done(), "the copy did not wait for the row lock of the delete"
+        await deleting.commit()
+
+    with pytest.raises(TourNotFoundException):
+        await asyncio.wait_for(task, timeout=10)
+    async with committed_session_factory() as db:
+        copies = (
+            await db.execute(
+                select(func.count())
+                .select_from(Tour)
+                .where(
+                    Tour.user_id == committed_user.id, Tour.title == "Deleted While Copied (Copy)"
+                )
+            )
+        ).scalar_one()
+    assert copies == 0

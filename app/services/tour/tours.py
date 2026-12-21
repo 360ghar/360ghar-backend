@@ -45,6 +45,7 @@ from app.services.tour.helpers import (
     _ensure_tour_ownership,
     drop_keys,
     ensure_property_link_allowed,
+    get_owned_live_tour,
     merge_json,
 )
 from app.services.tour.moderation import is_publicly_visible
@@ -443,6 +444,10 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     """
     original = await get_tour(db, tour_id, user_id, include_scenes=True)
     _ensure_tour_ownership(original, user_id, "duplicate")
+    # Lock the source row until the copy commits. A delete of the source then
+    # waits, so its media purge sees the copy's references; a delete that
+    # committed first gives 404 here.
+    await get_owned_live_tour(db, tour_id, user_id, lock=True)
     if not is_publicly_visible(original):
         status = getattr(original.moderation_status, "value", original.moderation_status)
         raise TourUnderModerationError(details={"moderation_status": status})
