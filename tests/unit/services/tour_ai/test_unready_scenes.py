@@ -254,6 +254,7 @@ async def test_tour_jobs_need_ready_scenes(db_session, test_user):
     for call in (
         lambda: scene_analysis.analyze_tour_scenes(db_session, tour_id, test_user.id),
         lambda: scene_analysis.generate_tour_descriptions(db_session, tour_id, test_user.id),
+        lambda: background.optimize_tour(db_session, tour_id, test_user.id),
     ):
         with pytest.raises(BadRequestException):
             await call()

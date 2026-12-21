@@ -788,6 +788,9 @@ async def optimize_tour(
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
+    if not ready_scenes(tour.scenes):
+        raise BadRequestException(detail="Tour has no ready scenes to optimize")
+
     # The worker runs _run_tour_optimization(job.id, **payload).
     return await enqueue_job(
         db,
