@@ -13,13 +13,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import uuid4
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
     ConflictException,
     NotFoundException,
-    TourNotFoundException,
     ValidationException,
 )
 from app.core.logging import get_logger
@@ -146,16 +144,12 @@ async def get_owned_tour(
     """The caller's tour, not deleted. Any other tour is 404 (no existence leak).
 
     ``lock=True`` takes ``FOR UPDATE`` on the tour row until the transaction ends.
+    One rule for both packages: this calls ``get_owned_live_tour``.
     """
-    query = select(Tour).where(
-        Tour.id == tour_id, Tour.user_id == user_id, Tour.deleted_at.is_(None)
-    )
-    if lock:
-        query = query.with_for_update()
-    tour = (await db.execute(query)).scalar_one_or_none()
-    if tour is None:
-        raise TourNotFoundException()
-    return tour
+    # Imported here: app.services.tour imports tour_ai, which imports this module.
+    from app.services.tour.helpers import get_owned_live_tour
+
+    return await get_owned_live_tour(db, tour_id, user_id, lock=lock)
 
 
 async def create_upload_ticket(
