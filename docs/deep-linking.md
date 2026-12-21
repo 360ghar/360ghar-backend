@@ -98,9 +98,10 @@ Served at the root of a second Netlify site on `the360ghar.com`. Contents:
 
 ## 3. App Contracts
 
-All four apps share the canonical public domain **`the360ghar.com`**. The
-flagship 360 Ghar app lives at the domain root; the other three are namespaced
-under a path prefix.
+The four 360Ghar apps in the table share the canonical public domain
+**`the360ghar.com`**. The flagship 360 Ghar app lives at the domain root; the
+other three are namespaced under a path prefix. The 360 Tours app is the
+exception: it declares `api.360ghar.com` (§3.1).
 
 | App | Android package(s) | iOS bundle id | Custom scheme | App Link host(s) | Path prefix | Shareable entities | Canonical HTTPS link |
 |-----|--------------------|---------------|---------------|------------------|-------------|--------------------|----------------------|
@@ -115,8 +116,8 @@ Notes:
   `TourView` consumes a tour URL (not an id) and the only entry point
   for a tour is a badge on a property card. The dedicated Virtual Tours
   module on the web owns the `/tour/*` surface.
-- **All four apps** are flagged for `webcredentials` (password autofill /
-  Sign in with Apple association).
+- **All four apps in the table** are flagged for `webcredentials` (password
+  autofill / Sign in with Apple association). The 360 Tours app is not.
 - The registry's iOS bundle id for Stays uses the source default
   `com.the360ghar.stays_app` (the shipped value). The real App Store bundle id is
   unverified — do not change until confirmed (see §9).
@@ -437,7 +438,10 @@ comma-separated, to the app's `DEEPLINK_*_ANDROID_SHA256` setting.
 
 ## 7. Deployment / DNS (CRITICAL)
 
-The backend runs at **`api.360ghar.com`**, but every app declares
+This section applies to the four 360Ghar apps of §3. The 360 Tours app
+declares `api.360ghar.com` and needs no proxy (§3.1).
+
+The backend runs at **`api.360ghar.com`**, but the four 360Ghar apps declare
 **`the360ghar.com`** (plus `www.` / `app.`, per app). Android App Links and iOS
 Universal Links verify against the **exact host(s) declared in the app**, and
 the OS fetches the verification files from that host:
@@ -450,8 +454,8 @@ https://the360ghar.com/.well-known/apple-app-site-association
 Therefore those `.well-known` files **and** the claimed link paths
 (`/p/*`, `/property/*`, `/estate/*`, `/flatmates/*`, `/stays/*`) **must
 be served by this backend on `the360ghar.com`** (and the relevant subdomains).
-Serving them only on `api.360ghar.com` will not verify, because no app declares
-`api.360ghar.com`.
+Serving them only on `api.360ghar.com` will not verify for these apps, because
+none of them declares `api.360ghar.com`.
 
 There are two ways to satisfy this:
 

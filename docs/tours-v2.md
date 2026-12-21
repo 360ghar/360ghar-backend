@@ -180,7 +180,11 @@ when `app.services.tour_ai` is imported, so the API reads the queue and
 | `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint` | gpu | 2 | 300 s (submit only; GPU time limit is `GPU_JOB_TIMEOUT_S`) |
 
 The tour AI handlers call the existing runners with the payload as keyword
-arguments. A payload that does not fit the runner fails without retry.
+arguments. A payload that does not fit the runner fails without retry. A
+runner catches its own errors and writes `failed` itself (the "Returns `None`"
+row above), so for these types the attempts count only a handler timeout, a
+lost lease or a worker crash. The AI provider retries transient HTTP errors
+inside one attempt.
 
 ## Worker service (`python -m app.worker`)
 
@@ -460,6 +464,7 @@ t/{prefix}/video/{upload_id}.{ext}          video uploads
 t/{prefix}/capture/{upload_id}.zip          capture_log uploads
 t/{prefix}/plans/{upload_id}.{ext}          floor_plan uploads
 t/{prefix}/roomplan/{upload_id}.{ext}       roomplan uploads
+t/{prefix}/frames/{upload_id}.jpg           capture_frame uploads
 t/{prefix}/jobs/{job_id}/{name}             GPU job inputs and outputs
 ```
 
@@ -501,6 +506,7 @@ The API never handles the file bytes.
 | `capture_log` | 500 MiB | `application/zip`, `application/x-zip-compressed` |
 | `floor_plan` | 50 MiB | JPEG, PNG, WebP, GIF, HEIC, HEIF, AVIF, TIFF, BMP, PDF. No SVG. |
 | `roomplan` | 200 MiB | `application/json`, `model/vnd.usdz+zip` |
+| `capture_frame` | 50 MiB | `image/jpeg`. One frame of a phone capture session; the key is `t/{prefix}/frames/{upload_id}.jpg`. |
 
 Other types give 422 `UPLOAD_TYPE_NOT_ALLOWED`; larger files give 422
 `UPLOAD_LIMIT_EXCEEDED`.

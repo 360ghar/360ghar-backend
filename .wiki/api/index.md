@@ -43,10 +43,10 @@ All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter
 | `/pm/reports` | pm-reports | `pm_reports.py` | PM financial and occupancy reports. |
 | `/design-studio` | design-studio | `design_studio.py` | AI image generation (public, 10/min per IP). `POST /design-studio/stage` virtually stages a room photo: fixed room and style choices, a visible "Virtually staged" band, `staged: true`, 5/min per IP, body cap 7.2 MB. |
 | `/vastu` | vastu | `vastu.py` | Vastu checker (public). |
-| `/deeplinks` | deeplinks | `app/api/deeplinks.py` | Public deep-link fallback pages and well-known files (no auth), mounted at the root. Apps: 360 Ghar, Estate, FlatMates, Stays and 360 Tours (`/tours/create/{propertyId}`, `new` when there is no property). See `docs/deep-linking.md`. The JSON link-generation API was removed. |
+| (root) | deeplinks | `app/api/deeplinks.py` | Public deep-link fallback pages and well-known files (no auth), mounted at the root. Apps: 360 Ghar, Estate, FlatMates, Stays and 360 Tours (`/tours/create/{propertyId}`, `new` when there is no property). See `docs/deep-linking.md`. The JSON link-generation API was removed. |
 | `/tours` | tours | `tours.py` | Virtual tour CRUD. Includes `POST /tours/{tour_id}/generate-3d` (textured skybox mesh AIJob) and `POST /tours/{tour_id}/scenes/from-upload` (scene from an R2 original; queues `pano_derive`, 202). |
-| `/tours` | tour-uploads | `tour_uploads.py` | Presigned R2 uploads of tour originals, video, capture logs and plans: `POST /tours/{tour_id}/uploads`, `/uploads/complete`, `/uploads/abort` (owner). See `docs/tours-v2.md`. |
-| `/tours` | tour-worlds | `tour_worlds.py` | 3D worlds (`/tours/{tour_id}/worlds`) and the metric plan model (`/tours/{tour_id}/plan-model`, `/plan-model/confirm`), owner only. |
+| `/tours` | tours | `tour_uploads.py` | Presigned R2 uploads of tour originals, video, capture logs, plans and capture frames: `POST /tours/{tour_id}/uploads`, `/uploads/complete`, `/uploads/abort` (owner). See `docs/tours-v2.md`. |
+| `/tours` | tours | `tour_worlds.py` | 3D worlds (`/tours/{tour_id}/worlds`) and the metric plan model (`/tours/{tour_id}/plan-model`, `/plan-model/confirm`), owner only. |
 | `/admin/tours` | tours-admin | `tours_admin.py` | Admin: tour jobs with timing and GPU cost, entitlements, credit adjustments, and the moderation queue. |
 | `/scenes` | scenes | `scenes.py` | Tour scenes. Includes `POST /scenes/{scene_id}/stitch` (cloud panorama stitch AIJob). |
 | `/hotspots` | hotspots | `hotspots.py` | Scene hotspots. |
