@@ -564,6 +564,36 @@ async def test_cascade_skips_a_tour_with_a_pending_purge(db_session, test_user, 
     assert len(await _purge_jobs(db_session, source.id)) == 1
 
 
+@pytest.mark.parametrize("last_status", [AIJobStatus.failed, AIJobStatus.cancelled])
+async def test_cascade_retries_a_purge_that_did_not_complete(
+    db_session, test_user, store, cloudinary, last_status
+):
+    """A purge that failed after its retries (or was cancelled) can leave media.
+    The delete of a tour that used the media queues a new purge."""
+    source = await _tour(db_session, test_user, prefix=P_SOURCE, deleted=True)
+    copy = await _tour(db_session, test_user, deleted=True)
+    await _scene(db_session, copy, image_url=f"{CLOUD}/tours/{source.id}/a.jpg")
+    db_session.add(
+        AIJob(
+            id=str(uuid.uuid4()),
+            user_id=test_user.id,
+            tour_id=source.id,
+            job_type=AIJobType.tour_media_purge.value,
+            status=last_status.value,
+            payload={"tour_id": source.id, "storage_prefix": P_SOURCE},
+            error_message="cloudinary down",
+        )
+    )
+    await db_session.commit()
+
+    await purge_tour_media(_ctx(copy.id, None))
+
+    jobs = await _purge_jobs(db_session, source.id)
+    assert sorted(j.status for j in jobs) == sorted([last_status.value, "pending"])
+    pending = next(j for j in jobs if j.status == "pending")
+    assert pending.payload == {"tour_id": source.id, "storage_prefix": P_SOURCE}
+
+
 async def test_cascade_skips_live_tours(db_session, test_user, store, cloudinary):
     live = await _tour(db_session, test_user)
     copy = await _tour(db_session, test_user, deleted=True)

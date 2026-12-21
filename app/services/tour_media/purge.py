@@ -51,6 +51,8 @@ _TOUR_ID_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,35}")
 _CLOUDINARY_TOUR_RE = re.compile(r"/tours/([0-9A-Za-z-]{1,36})/")
 _R2_PREFIX_RE = re.compile(r"(?<![0-9A-Za-z_.-])t/([0-9a-f]{24})/")
 _ACTIVE_STATUSES = (AIJobStatus.pending.value, AIJobStatus.processing.value)
+# A purge that ended in these states did not delete all media.
+_UNFINISHED_STATUSES = (AIJobStatus.failed.value, AIJobStatus.cancelled.value)
 
 
 class R2MediaRemainsError(RuntimeError):
@@ -136,8 +138,11 @@ async def _needs_new_purge(db: AsyncSession, tour_id: str) -> bool:
     """True when a soft-deleted tour should be purged again.
 
     Not when a purge of it is queued or running. Otherwise only when it has no
-    purge yet, or its last finished purge skipped a part because a live tour
-    used the media. This stops a loop between tours that use each other's media.
+    purge yet, its last purge did not complete (it failed after its retries or
+    was cancelled, so media can remain), or its last completed purge skipped a
+    part because a live tour used the media. A completed purge that skipped
+    nothing is final. This stops a loop between tours that use each other's
+    media: a purge that fails raises before its cascade, so it queues nothing.
     """
     jobs = (
         await db.execute(
@@ -151,6 +156,8 @@ async def _needs_new_purge(db: AsyncSession, tour_id: str) -> bool:
     if not jobs:
         return True
     status, result = jobs[0]
+    if status in _UNFINISHED_STATUSES:
+        return True
     if status != AIJobStatus.completed.value or not isinstance(result, dict):
         return False
     return REFERENCED_BY_LIVE_TOUR in (
