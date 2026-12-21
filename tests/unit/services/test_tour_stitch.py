@@ -162,6 +162,7 @@ class TestRunSceneStitch:
             id="scene-1",
             tour_id="tour-1",
             image_url="https://old.example.com/p.jpg",
+            thumbnail_url="https://old.example.com/p-thumb.jpg",
             vr_url="https://media.example.com/t/x/scenes/scene-1/r/vr.jpg",
             assets={"vr": {"url": "https://media.example.com/t/x/vr.jpg", "width": 8192, "height": 4096}},
         )
@@ -191,6 +192,8 @@ class TestRunSceneStitch:
         assert scene.image_url == "https://cdn.example.com/s.jpg"
         assert scene.vr_url is None
         assert scene.assets is None
+        # The scene pipeline (mocked here) makes the new thumbnail; the old one goes.
+        assert scene.thumbnail_url is None
 
     @pytest.mark.asyncio
     async def test_slow_scene_refresh_does_not_time_out_the_stitch(self):

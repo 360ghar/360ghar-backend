@@ -589,9 +589,10 @@ A failed, cancelled or timed-out derive leaves `image_url = ""`. There is no
 re-derive route: delete the scene and call `from-upload` again with the same
 key. Existing scenes keep their URLs.
 
-A new image sets `assets` and `vr_url` to `null`, because they were made from
-the old image: a `PATCH /scenes/{scene_id}` that changes `image_url`, or a
-panorama stitch. A derive that ends after such a change writes nothing and
+A new image sets `thumbnail_url`, `assets` and `vr_url` to `null`, because
+they were made from the old image: a `PATCH /scenes/{scene_id}` that changes
+`image_url` (a `thumbnail_url` in the same body is kept), or a panorama stitch
+(its scene step then makes the new thumbnail). A derive that ends after such a change writes nothing and
 fails without retry (no `processing_error`); its files stay until the tour
 purge.
 

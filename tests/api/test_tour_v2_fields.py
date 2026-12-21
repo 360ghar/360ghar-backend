@@ -186,6 +186,8 @@ async def test_scene_patch_of_the_image_drops_the_old_derived_files(
     assert same.status_code == 200, same.text
     assert same.json()["vr_url"] == _DERIVED_ASSETS["vr"]["url"]
 
+    assert same.json()["thumbnail_url"] == _THUMB
+
     new_image = "https://res.cloudinary.com/demo/image/upload/new.jpg"
     replaced = await user_client.patch(f"/api/v1/scenes/{scene.id}", json={"image_url": new_image})
     assert replaced.status_code == 200, replaced.text
@@ -193,6 +195,16 @@ async def test_scene_patch_of_the_image_drops_the_old_derived_files(
     assert body["image_url"] == new_image
     assert body["vr_url"] is None
     assert body["assets"] is None
+    assert body["thumbnail_url"] is None  # the old thumbnail shows the old panorama
+
+    # A thumbnail sent with the new image is kept.
+    newer = "https://res.cloudinary.com/demo/image/upload/newer.jpg"
+    new_thumb = "https://res.cloudinary.com/demo/image/upload/newer-thumb.jpg"
+    both = await user_client.patch(
+        f"/api/v1/scenes/{scene.id}", json={"image_url": newer, "thumbnail_url": new_thumb}
+    )
+    assert both.status_code == 200, both.text
+    assert both.json()["thumbnail_url"] == new_thumb
 
 
 @pytest.mark.asyncio

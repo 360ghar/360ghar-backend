@@ -202,10 +202,12 @@ async def _live_scene_or_discard(db: AsyncSession, scene_id: str, image_url: str
 def _replace_scene_image(scene: Scene, image_url: str) -> None:
     """Point the scene at a new panorama.
 
-    ``assets`` (web, VR, tiles, original) and ``vr_url`` were made from the old
-    image, so they go; a viewer that prefers them would show the old panorama.
+    ``thumbnail_url``, ``assets`` (web, VR, tiles, original) and ``vr_url`` were
+    made from the old image, so they go; a client would show the old panorama.
+    The scene pipeline then makes the new thumbnail.
     """
     scene.image_url = image_url
+    scene.thumbnail_url = None
     scene.assets = None
     scene.vr_url = None
     scene.is_processed = False  # the scene pipeline (_refresh_scene_derivatives) flips it back
