@@ -41,11 +41,13 @@ async def list_tour_worlds(
     current_user: UserSchema = Depends(get_current_active_user),
 ):
     """List the 3D worlds of the caller's tour, oldest first, in any status."""
+    # The cursor is bound to the tour: a cursor of another tour is refused.
+    binding = {"tour_id": tour_id}
     items, next_payload, total = await world_service.list_worlds_page(
         db,
         tour_id,
         current_user.id,
-        page.decoded(),
+        page.decoded(binding),
         page.limit,
         include_total=page.include_total,
     )
@@ -54,6 +56,7 @@ async def list_tour_worlds(
         limit=page.limit,
         next_payload=next_payload,
         total=total,
+        filters=binding,
     )
 
 

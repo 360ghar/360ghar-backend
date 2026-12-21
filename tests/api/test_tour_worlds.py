@@ -201,6 +201,24 @@ async def test_world_list_pages_in_creation_order(act_as, db_session, test_user)
     assert second.json()["has_more"] is False
 
 
+async def test_world_list_cursor_is_bound_to_its_tour(act_as, db_session, test_user):
+    client, switch = act_as
+    first_tour = await _tour(db_session, test_user)
+    other_tour = await _tour(db_session, test_user)
+    switch(test_user)
+    for _ in range(3):
+        response = await client.post(f"/api/v1/tours/{first_tour}/worlds", json=_body())
+        assert response.status_code == 201, response.text
+    cursor = (
+        await client.get(f"/api/v1/tours/{first_tour}/worlds", params={"limit": 1})
+    ).json()["next_cursor"]
+
+    other = await client.get(f"/api/v1/tours/{other_tour}/worlds", params={"cursor": cursor})
+
+    assert other.status_code == 422, other.text
+    assert other.json()["error"]["code"] == "INVALID_CURSOR"
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
