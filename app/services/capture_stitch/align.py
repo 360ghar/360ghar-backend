@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import cast
 
 import cv2
 import numpy as np
@@ -68,7 +69,7 @@ def _centred_k(k: FloatArray, size: tuple[int, int]) -> FloatArray:
 
 
 def relative_rotation_from_homography(
-    h: FloatArray,
+    h: npt.ArrayLike,
     k_i: FloatArray,
     k_j: FloatArray,
     size_i: tuple[int, int],
@@ -148,7 +149,7 @@ def _make_adjuster() -> cv2.detail.BundleAdjusterBase:
     # Reproj, not Ray: BundleAdjusterRay refines focal length whatever the
     # refinement mask says, and the composer uses the logged intrinsics. A zero
     # mask keeps focal, aspect and principal point fixed; only rotations move.
-    adjuster = cv2.detail_BundleAdjusterReproj()
+    adjuster = cv2.detail.BundleAdjusterReproj()
     adjuster.setConfThresh(CONF_THRESH)
     adjuster.setRefinementMask(np.zeros((3, 3), dtype=np.uint8))
     return adjuster
@@ -215,10 +216,10 @@ def _adjust_component(
             else:
                 sub_matches.append(_copy_match(m, -1, -1))
     cameras = [_camera(intrinsics[g], seeds[g]) for g in comp]
-    ok, cameras = _make_adjuster().apply(sub_features, sub_matches, cameras)
+    ok, refined = _make_adjuster().apply(sub_features, sub_matches, cameras)
     if not ok:
         raise RuntimeError("bundle adjustment did not converge")
-    adjusted = [np.asarray(c.R, dtype=np.float64) for c in cameras]
+    adjusted = [np.asarray(c.R, dtype=np.float64) for c in refined]
     gauge = best_fit_rotation([seeds[g] for g in comp], adjusted)
     return [gauge @ r for r in adjusted]
 
@@ -237,7 +238,7 @@ def align_frames(
     sizes = [(img.shape[1], img.shape[0]) for img in images]
     cv2.setRNGSeed(RNG_SEED)
 
-    sift = cv2.SIFT_create(nfeatures=SIFT_FEATURES)
+    sift = cv2.SIFT.create(nfeatures=SIFT_FEATURES)
     features = []
     for i, img in enumerate(images):
         f = cv2.detail.computeImageFeatures2(sift, img)
@@ -246,8 +247,9 @@ def align_frames(
     usable = [len(f.keypoints) >= MIN_KEYPOINTS for f in features]
 
     mask = _pair_mask(seeds, intrinsics, sizes, usable)
-    matcher = cv2.detail_BestOf2NearestMatcher(False, MATCH_CONF)
-    matches = list(matcher.apply2(features, mask))
+    matcher = cv2.detail.BestOf2NearestMatcher(False, MATCH_CONF)
+    # The OpenCV 5.0 stubs type the mask as UMat only; the binding takes the NumPy array.
+    matches = list(matcher.apply2(features, cast("cv2.UMat", mask)))
     matcher.collectGarbage()
 
     kept, rejected = _gate_pairs(matches, intrinsics, seeds, sizes, gate_deg)

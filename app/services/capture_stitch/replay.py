@@ -9,6 +9,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+import numpy.typing as npt
 
 from app.services.capture_stitch.align import align_frames
 from app.services.capture_stitch.compose import compose_equirect
@@ -38,7 +39,7 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
     t0 = time.perf_counter()
     loaded = load_capture_log(capture)
     frames = loaded.log.frames
-    images = []
+    images: list[npt.NDArray[np.uint8]] = []
     for frame, path in zip(frames, loaded.frame_paths, strict=True):
         image = cv2.imread(str(path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         if image is None:
@@ -48,7 +49,8 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
                 f"{frame.file} is {image.shape[1]}x{image.shape[0]}, the log says "
                 f"{frame.resolution[0]}x{frame.resolution[1]}"
             )
-        images.append(image)
+        # IMREAD_COLOR always decodes to 8-bit, so this makes no copy.
+        images.append(np.asarray(image, dtype=np.uint8))
     intrinsics = [intrinsics_matrix(f.intrinsics) for f in frames]
     distorted = sum(1 for f in frames if f.distortion is not None)
     seeds = [arkit_to_cv(quat_to_matrix(f.pose.orientation_quat)) for f in frames]

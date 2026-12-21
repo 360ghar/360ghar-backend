@@ -13,7 +13,9 @@ frames at 4096 px), then applied to the full-resolution placements, which a
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any, cast
 
 import cv2
 import numpy as np
@@ -31,6 +33,21 @@ SEAM_WORK_WIDTH = 1024
 OVERLAP_WORK_WIDTH = 2048
 BLEND_BANDS = 5
 REMAP_ROW_CHUNK = 512
+_DILATE_KERNEL = np.ones((3, 3), np.uint8)
+
+
+def _umat(array: npt.NDArray[Any]) -> cv2.UMat:
+    """``cv2.UMat`` of a NumPy array."""
+    # The OpenCV 5.0 stubs list no UMat(ndarray) constructor; the binding has one.
+    umat: cv2.UMat = cv2.UMat(array)  # type: ignore[call-overload]
+    return umat
+
+
+def _as_umats(arrays: Sequence[npt.NDArray[Any]]) -> Sequence[cv2.UMat]:
+    """Static type only: the OpenCV 5.0 stubs type the image lists of the ``cv2.detail``
+    seam finder and exposure compensator as ``UMat``, but the binding also takes NumPy
+    arrays (it converts them). The arrays are passed as they are."""
+    return cast("Sequence[cv2.UMat]", arrays)
 
 
 @dataclass
@@ -192,14 +209,17 @@ def _downscale(placements: list[_Placement], scale: float) -> _Small:
 
 
 def _seam_masks(placements: list[_Placement], small: _Small) -> list[ImageArray]:
-    seam_finder = cv2.detail_GraphCutSeamFinder("COST_COLOR")
+    seam_finder = cv2.detail.GraphCutSeamFinder("COST_COLOR")
     found = seam_finder.find(
-        [img.astype(np.float32) for img in small.images], small.corners, [cv2.UMat(m) for m in small.masks]
+        _as_umats([img.astype(np.float32) for img in small.images]),
+        small.corners,
+        [_umat(m) for m in small.masks],
     )
     out = []
     for p, seam in zip(placements, found, strict=True):
         seam_np = seam.get() if isinstance(seam, cv2.UMat) else np.asarray(seam)
-        dilated = cv2.dilate(seam_np, None)
+        # The 3x3 rectangle is the kernel that cv2.dilate uses for an empty kernel.
+        dilated = cv2.dilate(seam_np, _DILATE_KERNEL)
         h, w = p.mask.shape
         full = cv2.resize(dilated, (w, h), interpolation=cv2.INTER_LINEAR_EXACT)
         out.append(np.asarray(cv2.bitwise_and(full, p.mask), dtype=np.uint8))
@@ -247,8 +267,10 @@ def compose_equirect(
     canvas_w = width + 2 * pad
     small = _downscale(placements, min(1.0, SEAM_WORK_WIDTH / canvas_w))
 
-    compensator = cv2.detail_BlocksGainCompensator()
-    compensator.feed(corners=small.corners, images=small.images, masks=small.masks)
+    compensator = cv2.detail.BlocksGainCompensator()
+    compensator.feed(
+        corners=small.corners, images=_as_umats(small.images), masks=_as_umats(small.masks)
+    )
     seams = _seam_masks(placements, small)
     for idx, p in enumerate(placements):
         # Blocks gains are per block; apply() resizes the gain map to the full-resolution placement.
@@ -256,11 +278,14 @@ def compose_equirect(
         p.image = np.asarray(compensated.get() if isinstance(compensated, cv2.UMat) else compensated, dtype=np.uint8)
     overlap_diff = _overlap_diff(placements, canvas_w)
 
-    blender = cv2.detail_MultiBandBlender(0, BLEND_BANDS)
+    blender = cv2.detail.MultiBandBlender(0, BLEND_BANDS)
     blender.prepare((0, 0, canvas_w, height))
     for p, seam in zip(placements, seams, strict=True):
-        blender.feed(cv2.UMat(p.image.astype(np.int16)), seam, p.corner)
-    result, result_mask = blender.blend(None, None)
+        # The stubs want the image and the mask of one type; the binding takes a UMat
+        # image with a NumPy mask.
+        blender.feed(_umat(p.image.astype(np.int16)), cast("cv2.UMat", seam), p.corner)
+    # The stubs type the two output arrays as required; None lets OpenCV allocate them.
+    result, result_mask = blender.blend(None, None)  # type: ignore[call-overload]
     result_np = result.get() if isinstance(result, cv2.UMat) else np.asarray(result)
     mask_np = result_mask.get() if isinstance(result_mask, cv2.UMat) else np.asarray(result_mask)
 
