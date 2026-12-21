@@ -217,6 +217,21 @@ async def test_webhook_checks_the_signature_before_the_body(client):
     assert signed.status_code == 422
 
 
+async def test_webhook_refuses_a_large_body_before_reading_it(client):
+    """The body is read before the signature check, so the route has a size cap."""
+    declared = await client.post(URL, content=b"x" * (256 * 1024 + 1))
+
+    async def chunks():
+        for _ in range(9):
+            yield b"x" * (32 * 1024)
+
+    chunked = await client.post(URL, content=chunks())
+
+    for response in (declared, chunked):
+        assert response.status_code == 413, response.text
+        assert response.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
 async def test_webhook_disabled_without_secret(client, monkeypatch):
     monkeypatch.setattr(settings, "GPU_WEBHOOK_SECRET", "")
 
