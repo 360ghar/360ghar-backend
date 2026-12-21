@@ -196,6 +196,54 @@ async def test_scene_patch_of_the_image_drops_the_old_derived_files(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_media_writes_check_the_tour_row_on_postgres(db_session, test_user, deleted) -> None:
+    """The stitch and thumbnail writes lock the tour row FOR SHARE (real SQL)."""
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.services.tour import scenes as scene_service
+    from app.services.tour_ai import stitch
+
+    tour = await _tour(db_session, test_user)
+    scene = await _scene(db_session, tour)
+    scene.thumbnail_url = None
+    if deleted:
+        tour.deleted_at = datetime.now(UTC)
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def _session():
+        yield db_session
+
+    storage = MagicMock()
+    storage.process_existing_scene_image = AsyncMock(
+        return_value={"thumbnail_url": "https://res.cloudinary.com/demo/t.jpg"}
+    )
+    with (
+        patch("app.core.database.get_bg_session_factory", return_value=_session),
+        patch("app.services.storage.storage_service", storage),
+    ):
+        await scene_service.process_scene_image_background(scene.id, tour.id, _IMG, test_user.id)
+        if deleted:
+            with pytest.raises(ValueError, match="deleted"):
+                await stitch._live_scene_or_discard(db_session, scene.id, "https://x/s.jpg")
+        else:
+            assert (
+                await stitch._live_scene_or_discard(db_session, scene.id, "https://x/s.jpg")
+            ) is scene
+
+    await db_session.refresh(scene)
+    if deleted:
+        assert scene.thumbnail_url is None
+        assert storage.delete_file.call_count == 2  # the thumbnail and the stitch upload
+    else:
+        assert scene.thumbnail_url == "https://res.cloudinary.com/demo/t.jpg"
+        storage.delete_file.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_capture_meta_over_16kb_rejected(user_client, db_session, test_user) -> None:
     tour = await _tour(db_session, test_user)
     big = {"note": "a" * CAPTURE_META_MAX_BYTES}

@@ -23,7 +23,7 @@ from app.core.exceptions import (
     client_input_error,
 )
 from app.core.logging import get_logger
-from app.models.tours import Hotspot, Scene
+from app.models.tours import Hotspot, Scene, Tour
 from app.schemas.pagination import (
     keyset_filter,
     trim_keyset_lookahead,
@@ -325,12 +325,25 @@ async def process_scene_image_background(
         # Create a new database session for the background task
         session_factory = get_bg_session_factory()
         async with session_factory() as db:
-            # Update the scene with the processed data
-            query = select(Scene).where(Scene.id == scene_id)
-            db_result = await db.execute(query)
-            scene = db_result.scalar_one_or_none()
+            # Update the scene with the processed data. FOR SHARE on the tour row:
+            # a tour delete and this write come one after the other.
+            row = (
+                await db.execute(
+                    select(Scene, Tour.deleted_at)
+                    .join(Tour, Tour.id == Scene.tour_id)
+                    .where(Scene.id == scene_id)
+                    .with_for_update(of=Tour, read=True)
+                )
+            ).one_or_none()
+            scene = row[0] if row is not None else None
 
-            if scene and scene.image_url != image_url:
+            if row is not None and row[1] is not None:
+                # The tour was deleted first, so its purge may have run already.
+                logger.info("Tour of scene %s was deleted; new thumbnail dropped", scene_id)
+                if result.get("thumbnail_url"):
+                    await asyncio.to_thread(storage_service.delete_file, result["thumbnail_url"])
+                await db.commit()
+            elif scene and scene.image_url != image_url:
                 # A later image (a new stitch or an edit) replaced this one.
                 # Do not write the thumbnail and metadata of the old image; only
                 # end the processing state, as before.

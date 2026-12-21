@@ -7,6 +7,7 @@ Stitcher for deterministic success/failure), and the background runner.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import cv2
@@ -26,13 +27,17 @@ def _jpeg(width: int, height: int, seed: int = 0) -> bytes:
     return encoded.tobytes()
 
 
-def _bg_db(scalar) -> tuple[MagicMock, MagicMock]:
-    """Mock bg session factory returning a session whose execute() yields scalar."""
+def _bg_db(scalar, deleted_at=None) -> tuple[MagicMock, MagicMock]:
+    """Mock bg session factory returning a session whose execute() yields scalar.
+
+    A row query (scene, tour deleted_at) yields ``(scalar, deleted_at)``.
+    """
     db = MagicMock(spec=AsyncSession)
     db.commit = AsyncMock()
     db.rollback = AsyncMock()
     result = MagicMock()
     result.scalar_one_or_none.return_value = scalar
+    result.one_or_none.return_value = None if scalar is None else (scalar, deleted_at)
     db.execute = AsyncMock(return_value=result)
     factory_cm = MagicMock()
     factory_cm.__aenter__ = AsyncMock(return_value=db)
@@ -495,3 +500,76 @@ class TestSceneProcessingKeepsTheCurrentImage:
 
         assert scene.processing_error is None
         assert scene.is_processed is True
+
+
+class TestMediaOfADeletedTour:
+    """A tour deleted while its media is made: the purge may have run already, so
+    the new files go and nothing is written."""
+
+    DELETED_AT = datetime(2026, 12, 22, tzinfo=UTC)
+
+    async def test_stitch_deletes_its_upload_when_the_tour_was_deleted(self):
+        scene = Scene(id="scene-1", tour_id="tour-1", image_url="https://old.example.com/p.jpg")
+        db, factory = _bg_db(scene, deleted_at=self.DELETED_AT)
+        fake_cloudinary = MagicMock()
+        fake_cloudinary.upload_file.return_value = {"secure_url": "https://cdn.example.com/s.jpg"}
+        fake_storage = MagicMock()
+
+        with (
+            patch("app.services.tour_ai.stitch.get_bg_session_factory", return_value=factory),
+            patch(
+                "app.services.tour_ai.stitch._download_image_bytes",
+                new_callable=AsyncMock,
+                return_value=b"frame-bytes",
+            ),
+            patch(
+                "app.services.tour_ai.stitch._stitch_frames",
+                return_value=(b"jpeg-bytes", 800, 400),
+            ),
+            patch(
+                "app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock
+            ) as mock_update,
+            patch("app.services.cloudinary.get_cloudinary_service", return_value=fake_cloudinary),
+            patch("app.services.storage.storage_service", fake_storage),
+            patch(
+                "app.services.tour.process_scene_image_background", new_callable=AsyncMock
+            ) as mock_process,
+        ):
+            await stitch._run_scene_stitch(
+                "job-1", "tour-1", "scene-1", 1, ["https://cdn.example.com/f1.jpg"]
+            )
+
+        assert scene.image_url == "https://old.example.com/p.jpg"
+        fake_storage.delete_file.assert_called_once_with("https://cdn.example.com/s.jpg")
+        mock_process.assert_not_awaited()
+        final_call = mock_update.await_args_list[-1]
+        assert final_call.args[2] == "failed"
+        assert "deleted" in final_call.kwargs["error_message"]
+
+    async def test_thumbnail_is_deleted_when_the_tour_was_deleted(self):
+        from app.services.tour import scenes as scene_service
+
+        scene = Scene(
+            id="scene-1",
+            tour_id="tour-1",
+            image_url="https://cdn.example.com/a.jpg",
+            thumbnail_url=None,
+            is_processed=False,
+        )
+        db, factory = _bg_db(scene, deleted_at=self.DELETED_AT)
+        fake_storage = MagicMock()
+        fake_storage.process_existing_scene_image = AsyncMock(
+            return_value={"thumbnail_url": "https://cdn.example.com/a-thumb.jpg"}
+        )
+
+        with (
+            patch("app.core.database.get_bg_session_factory", return_value=factory),
+            patch("app.services.storage.storage_service", fake_storage),
+        ):
+            await scene_service.process_scene_image_background(
+                "scene-1", "tour-1", "https://cdn.example.com/a.jpg", 1
+            )
+
+        assert scene.thumbnail_url is None
+        assert scene.is_processed is False
+        fake_storage.delete_file.assert_called_once_with("https://cdn.example.com/a-thumb.jpg")

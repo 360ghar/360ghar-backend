@@ -922,6 +922,11 @@ Rules:
   retries, or `cancelled`), so media can remain.
 - The user cannot cancel the purge, and `/ws/user` sends no notice for it.
   `GET /ai/jobs` lists it.
+- Media jobs that are still running: `pano_derive` checks the tour before
+  and when it writes the scene. A panorama stitch and the scene thumbnail
+  step lock the tour row (`FOR SHARE`) when they write the scene. When the
+  tour was deleted first, they delete their new file and write nothing; when
+  they write first, the delete waits and the purge then deletes their file.
 
 Limits (open items in the plan):
 

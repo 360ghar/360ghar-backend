@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_bg_session_factory
 from app.core.logging import get_logger
 from app.models.enums import AIJobType
-from app.models.tours import AIJob, Scene
+from app.models.tours import AIJob, Scene, Tour
 
 from . import panorama
 from .helpers import _download_image_bytes
@@ -175,6 +175,30 @@ def _stitch_frames(frames: list[bytes]) -> tuple[bytes, int, int]:
     return encoded.tobytes(), canvas_width, canvas_height
 
 
+async def _live_scene_or_discard(db: AsyncSession, scene_id: str, image_url: str) -> Scene:
+    """The scene, with ``FOR SHARE`` on its tour row until the caller commits.
+
+    A tour delete and this write then come one after the other. When the scene
+    or its tour was deleted first, the purge may have run already: the new
+    upload is deleted here (best effort) and the stitch fails.
+    """
+    row = (
+        await db.execute(
+            select(Scene, Tour.deleted_at)
+            .join(Tour, Tour.id == Scene.tour_id)
+            .where(Scene.id == scene_id)
+            .with_for_update(of=Tour, read=True)
+        )
+    ).one_or_none()
+    if row is None or row[1] is not None:
+        from app.services.storage import storage_service
+
+        await asyncio.to_thread(storage_service.delete_file, image_url)
+        raise ValueError("The scene or its tour was deleted while stitching")
+    scene: Scene = row[0]
+    return scene
+
+
 def _replace_scene_image(scene: Scene, image_url: str) -> None:
     """Point the scene at a new panorama.
 
@@ -231,9 +255,7 @@ async def _stitch_and_store(
     )
     image_url: str = upload_result["secure_url"]
 
-    scene = (await db.execute(select(Scene).where(Scene.id == scene_id))).scalar_one_or_none()
-    if scene is None:
-        raise ValueError("Scene was deleted while stitching")
+    scene = await _live_scene_or_discard(db, scene_id, image_url)
     _replace_scene_image(scene, image_url)
     await db.commit()
 
@@ -342,11 +364,7 @@ async def _blend_and_store(
     )
     image_url: str = upload_result["secure_url"]
 
-    scene = (
-        await db.execute(select(Scene).where(Scene.id == scene_id))
-    ).scalar_one_or_none()
-    if scene is None:
-        raise ValueError("Scene was deleted while stitching")
+    scene = await _live_scene_or_discard(db, scene_id, image_url)
     _replace_scene_image(scene, image_url)
     await db.commit()
 
