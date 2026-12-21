@@ -486,9 +486,15 @@ async def test_purge_cascades_to_deleted_source_tour(db_session, test_user, stor
     second = await _run_queued_purge(db_session, copy_id)
     assert second["r2_skipped_reason"] == "no_storage_prefix"
     jobs = await _purge_jobs(db_session, source_id)
-    assert [j.status for j in jobs] == [AIJobStatus.completed.value, AIJobStatus.pending.value]
-    assert jobs[1].cost_credits == 0
-    assert jobs[1].queue == AIJobQueue.cpu
+    # Both jobs have the same created_at (one test transaction), so the row
+    # order is not fixed. Find the new job by its status.
+    assert sorted(j.status for j in jobs) == [
+        AIJobStatus.completed.value,
+        AIJobStatus.pending.value,
+    ]
+    queued = next(j for j in jobs if j.status == AIJobStatus.pending.value)
+    assert queued.cost_credits == 0
+    assert queued.queue == AIJobQueue.cpu
 
     # 3. The second purge of the original deletes everything.
     third = await _run_queued_purge(db_session, source_id)
