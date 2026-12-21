@@ -319,6 +319,23 @@ def _merged_assets(stored: Any, new: dict[str, Any]) -> dict[str, Any]:
         return SceneAssets.model_validate(new).model_dump(mode="json")
 
 
+class _SceneImageReplacedError(NonRetryableJobError):
+    """The scene got another image while the derive ran. The result is not written."""
+
+
+def _shows_a_derived_image(scene: Scene) -> bool:
+    """True when the scene has no image yet, or shows the web image of a derive.
+
+    A PATCH of ``image_url`` or a panorama stitch gives the scene another image
+    (and drops ``assets``). A derive must not write the old original over it.
+    A retry of this job finds the web image of its earlier attempt and goes on.
+    """
+    if not scene.image_url:
+        return True
+    web = scene.assets.get("web") if isinstance(scene.assets, dict) else None
+    return isinstance(web, dict) and web.get("url") == scene.image_url
+
+
 async def _write_scene(
     *,
     scene_id: str,
@@ -342,6 +359,11 @@ async def _write_scene(
             await db.commit()
             return False
         scene: Scene = row[0]
+        if not _shows_a_derived_image(scene):
+            await db.commit()
+            raise _SceneImageReplacedError(
+                "The scene image was replaced while the panorama was processed."
+            )
         tiles_json = (
             SceneTiles(
                 base_url=f"{base_url}/tiles",
@@ -469,6 +491,8 @@ async def run_pano_derive(ctx: JobContext) -> dict[str, Any]:
             return await _derive(ctx, scene_id, original_key)
     except AIJobCancelledError:
         raise
+    except _SceneImageReplacedError:
+        raise  # the scene has a newer image, so it gets no derive error
     except NonRetryableJobError as exc:
         await _record_failure(scene_id, str(exc))
         raise

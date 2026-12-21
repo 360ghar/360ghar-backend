@@ -409,6 +409,32 @@ async def test_failed_retry_keeps_the_files_of_a_committed_attempt(
     assert (await _scene(db_session, scene.id)).image_url == image_url
 
 
+async def test_image_replaced_during_derive_is_kept(db_session, test_user, store, cloudinary):
+    """A PATCH of image_url (or a stitch) while the derive runs gives the scene a new
+    image. The derive must not write the old original over it."""
+    _, scene, _, ctx = await _setup(db_session, test_user, store)
+    new_image = "https://res.cloudinary.com/demo/image/upload/new.jpg"
+    upload_outputs = derive._upload_public_files
+
+    async def upload_then_replace(*args: Any, **kwargs: Any) -> Any:
+        uploaded = await upload_outputs(*args, **kwargs)
+        row = await _scene(db_session, scene.id)
+        row.image_url = new_image
+        await db_session.commit()
+        return uploaded
+
+    with (
+        patch.object(derive, "_upload_public_files", upload_then_replace),
+        pytest.raises(NonRetryableJobError, match="replaced"),
+    ):
+        await derive.run_pano_derive(ctx)
+
+    stored = await _scene(db_session, scene.id)
+    assert stored.image_url == new_image
+    assert stored.vr_url is None and stored.assets is None
+    assert stored.processing_error is None  # the scene has a good image; no derive error
+
+
 async def test_scene_deleted_before_derive_is_not_retried(db_session, test_user, store, cloudinary):
     _, scene, _, ctx = await _setup(db_session, test_user, store)
     await db_session.delete(await _scene(db_session, scene.id))

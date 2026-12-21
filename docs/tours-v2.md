@@ -591,7 +591,9 @@ key. Existing scenes keep their URLs.
 
 A new image sets `assets` and `vr_url` to `null`, because they were made from
 the old image: a `PATCH /scenes/{scene_id}` that changes `image_url`, or a
-panorama stitch.
+panorama stitch. A derive that ends after such a change writes nothing and
+fails without retry (no `processing_error`); its files stay until the tour
+purge.
 
 **2048 px fix.** A 2:1 image in a panorama folder (`TOUR_ORIGINAL`,
 `SCENE_ORIGINAL`, `SCENE_WEB`, `GENERIC_UPLOAD`) is now cut to 4096 px, not
