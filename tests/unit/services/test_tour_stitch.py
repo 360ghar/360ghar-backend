@@ -432,8 +432,8 @@ class TestSceneProcessingKeepsTheCurrentImage:
             db.commit.assert_awaited()
         else:  # stale: a newer image b replaced a
             assert scene.thumbnail_url == "https://cdn.example.com/old-thumb.jpg"
-            assert scene.is_processed is False
-            db.commit.assert_not_awaited()
+            assert scene.scene_metadata is None
+            assert scene.is_processed is True  # the processing state ends, as before
 
     async def test_error_of_an_older_image_does_not_mark_the_scene(self):
         from app.services.tour import scenes as scene_service
@@ -457,5 +457,4 @@ class TestSceneProcessingKeepsTheCurrentImage:
             )
 
         assert scene.processing_error is None
-        assert scene.is_processed is False
-        db.commit.assert_not_awaited()
+        assert scene.is_processed is True

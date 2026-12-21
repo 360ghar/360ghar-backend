@@ -327,8 +327,11 @@ async def process_scene_image_background(
 
             if scene and scene.image_url != image_url:
                 # A later image (a new stitch or an edit) replaced this one.
-                # Do not write the thumbnail and metadata of the old image.
+                # Do not write the thumbnail and metadata of the old image; only
+                # end the processing state, as before.
                 logger.info("Scene %s has a new image; stale processing result dropped", scene_id)
+                scene.is_processed = True
+                await db.commit()
             elif scene:
                 if result.get("thumbnail_url"):
                     scene.thumbnail_url = result["thumbnail_url"]
@@ -364,9 +367,10 @@ async def process_scene_image_background(
                 query = select(Scene).where(Scene.id == scene_id)
                 db_result = await db.execute(query)
                 scene = db_result.scalar_one_or_none()
-                if scene and scene.image_url == image_url:
+                if scene:
                     scene.is_processed = True
-                    scene.processing_error = str(e)[:500]  # column is VARCHAR(500)
+                    if scene.image_url == image_url:  # not the error of a replaced image
+                        scene.processing_error = str(e)[:500]  # column is VARCHAR(500)
                     await db.commit()
         except Exception as inner_e:
             logger.error("Failed to update scene processing error: %s", inner_e)
