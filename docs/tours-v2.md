@@ -186,6 +186,11 @@ row above), so for these types the attempts count only a handler timeout, a
 lost lease or a worker crash. The AI provider retries transient HTTP errors
 inside one attempt.
 
+`pano_derive` and `tour_media_purge` do not use runners. Their handlers raise
+the error, and the worker records it and retries the job up to the attempts
+above. `NonRetryableJobError` (for example a bad payload or a deleted tour)
+fails the job without retry.
+
 ## Worker service (`python -m app.worker`)
 
 The worker is a second process from the same image as the API. It claims
