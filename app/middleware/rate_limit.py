@@ -116,6 +116,15 @@ class RateLimitMiddleware:
         if path in sse_paths:
             return True
 
+        # Routes with their own per-IP limiter that is higher than the global one.
+        # The GPU worker sends every job event from a few egress IPs; its route
+        # allows 600 calls a minute (app/api/api_v1/endpoints/webhooks/gpu.py).
+        own_limit_paths = {
+            "/api/v1/webhooks/gpu/events",
+        }
+        if path in own_limit_paths:
+            return True
+
         return False
 
     def _get_client_id_from_scope(self, scope: Scope) -> str:

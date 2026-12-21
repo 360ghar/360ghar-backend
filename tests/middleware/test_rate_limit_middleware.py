@@ -38,6 +38,8 @@ class TestRateLimitMiddleware:
             "/openapi.json",
             "/api/v1/agent/chat",
             "/api/v1/agent/chat-public",
+            # Own limiter of 600 calls a minute; the global 500 would cap it first.
+            "/api/v1/webhooks/gpu/events",
         ]
         for path in exempt_paths:
             assert middleware._is_exempt_path(path) is True
