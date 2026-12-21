@@ -34,7 +34,7 @@ From top to bottom:
 - `app/api/` — REST controllers under `api_v1/endpoints/` plus shared auth dependencies under `api_v1/dependencies/`. Endpoints validate input, enforce auth, and delegate to services.
 - `app/services/` — the largest layer. Async-first service classes that hold business rules. Includes domain packages (`flatmates/`, `data_hub/`, `ai/`, `ai_agent/`, `blog_service/`, `notifications/`, `tour/`, `tour_ai/`, `property/`, `pm_*`).
 - `app/repositories/` — complex queries factored out of services (`BaseRepository`, `PropertyRepository`, `PropertyQueryBuilder`).
-- `app/models/` — 68 ORM tables across 18 model files, plus 50+ enums in `enums.py`.
+- `app/models/` — 96 ORM tables across 22 model files, plus 100 enums in `enums.py`.
 - `app/core/` — cross-cutting: `config.py`, `auth.py`, `database.py`, `cache/`, `http.py`, `sse.py`, `logging.py`, `db_resilience.py`, `websocket.py`, `exceptions.py`, `utils.py`.
 - `app/vector/` — pgvector embedding store, sync scheduler, and backfill.
 - `app/mcp/` — MCP servers and shared tool logic (see below).

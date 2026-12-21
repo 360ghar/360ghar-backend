@@ -762,14 +762,18 @@ has the `WorldProvider` protocol, `SelfHostedProvider` and `AtlasProvider`.
 ## Schema v2
 
 Migrations: `supabase/migrations/20261216000000_tours_v2_schema.sql` and
-`20261216000100_tours_v2_queue_and_credits.sql`. All changes are additive.
+`20261216000100_tours_v2_queue_and_credits.sql`; for P1,
+`20261217000000_plan_model_source_panoramas.sql` and
+`20261217000100_tours_v2_p1_capture_and_location.sql`. All changes are additive.
 
 | Table | New columns or table |
 |---|---|
 | `scenes` | `position_m` (JSON `{x, y, z, estimated}`, metres, +y up, origin at the first scene), `heading_deg` (0 ≤ x < 360), `floor_index` (0..200), `room_key` (≤ 64), `assets` (JSON, server-written), `provenance`, `capture_meta` (JSON object, at most 16 KB). `vr_url` already existed. |
 | `tours` | `source_mode`, `storage_prefix`, `moderation_status` (default `none`), `moderation_note`, `moderated_by`, `moderated_at` |
 | `hotspots` | `auto_source` |
-| `tour_locations` | `heading_deg` |
+| `tour_locations` | `heading_deg`. P1: `source` (`TourLocationSource`), `accuracy_m`, `heading_accuracy_deg`. There is no unique index on `tour_id`; the service keeps one row per tour. |
+| `capture_sessions` (P1) | `capture_meta` (JSON client data, at most 16 KB), `processing` (JSON server data of complete), `created_tour` (default `false`). The session API does not return `capture_meta` yet (P1 Task 5). |
+| `capture_frames` (P1) | `r2_key` (private R2 key of a `capture_frame` upload). The frame API does not accept it yet (P1 Task 5). |
 | `tour_worlds` (new) | `kind`, `format`, `url`, `transform_4x4` (16 numbers, row-major), `geo_anchor`, `splat_count`, `provenance`, `status`, `job_id` |
 | `plan_models` (new) | `floor_index`, `floor_plan_id`, `source`, `plan` (JSON `tours360.plan-model/1`), `verified`, `verified_by`, `verified_at`; one row per tour and floor |
 | `ai_jobs` | the [queue columns](#queue-columns) |
@@ -786,12 +790,16 @@ Enums (`app/models/enums.py`):
 | `WorldFormat` | `sog`, `spz`, `rad`, `glb` |
 | `WorldStatus` | `pending`, `processing`, `ready`, `failed` |
 | `WorldProvenance` | `video_capture`, `rendered_from_plan`, `map_data`, `ai_generated`, `uploaded` |
-| `PlanSource` | `image`, `roomplan`, `video` |
+| `PlanSource` | `image`, `roomplan`, `video`, `panoramas` (P1) |
+| `TourLocationSource` (P1) | `capture`, `exif`, `owner`. `capture` and `exif` fill only empty fields; `owner` always wins. |
+| `CaptureTrackingBackend` (new values) | `coremotion`, `game_rotation_vector`, `synthetic` |
+| `TourModerationAction` (API only, not stored) | `flag`, `approve`, `reject` |
+| `TourUploadKind` (API only, not stored) | `pano_original`, `video`, `capture_log`, `floor_plan`, `roomplan`, `capture_frame` |
 | `HotspotAutoSource` | `geometry`, `llm`, `manual` |
 | `AIJobQueue` | `cpu`, `gpu` |
 | `TourTier` | `free`, `agent`, `builder`, `team` |
 | `CreditLedgerReason` | `monthly_grant`, `reserve`, `refund`, `adjust` |
-| `AIJobType` (new values) | `pano_derive`, `tour_media_purge`, `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint` |
+| `AIJobType` (new values) | `pano_derive`, `tour_media_purge`, `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint`, `pano_preprocess` (P1) |
 
 Response rules:
 

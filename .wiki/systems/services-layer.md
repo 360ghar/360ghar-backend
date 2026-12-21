@@ -23,7 +23,9 @@ app/services/
 ├── blog_auto_publish.py            # Auto-publish pipeline
 ├── blog_auto_publish_scheduler.py  # Blog cron registration
 ├── blog_service/                   # Blog content generator
+├── capture_stitch/                 # Tours v2: capture-log parsing, pose-seeded alignment, equirect composition
 ├── cloudinary/                     # Cloudinary media service
+├── compute/                        # Tours v2: GPU job adapter (send jobs, apply GPU worker events)
 ├── content/                        # AI content engine: facts, prompts, validator, dedupe, runner
 ├── media/                          # Media helpers
 ├── core.py
@@ -49,11 +51,14 @@ app/services/
 ├── oauth_token_store.py            # OAuth token/code storage via CacheManager
 ├── pm_*.py                         # 12 PM service modules (leases, rent, maintenance, etc.)
 ├── push_notification.py            # FCM push dispatch
+├── r2/                             # Tours v2: R2 object storage for full-resolution tour media (+ in-memory store for tests)
 ├── sms.py
 ├── storage/                        # Storage service package
 ├── storage_paths.py                # Upload path generation + sanitization
-├── tour/                           # Tour service package (+ floorplan_layout.py schematic plan renderer)
-├── tour_ai/                        # Tour AI processing (+ stitch.py panorama stitching, world3d.py skybox-mesh GLB, daytona_service.py sandbox tour generation, spatial.py navigation graph, floor_plan_ai.py)
+├── tour/                           # Tour service package (+ floorplan_layout.py schematic plan renderer; tours v2 moderation.py, worlds.py, plan_models.py)
+├── tour_ai/                        # Tour AI processing (+ stitch.py panorama stitching, world3d.py skybox-mesh GLB, daytona_service.py sandbox tour generation, spatial.py navigation graph, floor_plan_ai.py; tours v2 jobs.py queue, job_registry.py, handlers.py, world_providers/)
+├── tour_credits/                   # Tours v2: entitlements, monthly grant, credit ledger, job costs
+├── tour_media/                     # Tours v2: presigned R2 uploads, pano_derive, tiles, DPDP media purge
 ├── tour_reel/
 ├── vector_sync_scheduler.py        # Vector sync cron registration
 └── ai/                             # AI provider factory + providers + vastu + image_gen
@@ -88,6 +93,8 @@ graph TD
     ToolBridge --> ToolOps
 ```
 
+Tour AI and media jobs do not run in the API process. The API enqueues an `ai_jobs` row through `app/services/tour_ai/jobs.py` (`enqueue_job`), which also reserves the credits of a chargeable job (`app/services/tour_credits/`). The worker process (`python -m app.worker`) claims the row and runs the handler that `app/services/tour_ai/job_registry.py` names. `docs/tours-v2.md` describes the queue, the handlers, the credits, R2 and the GPU contract.
+
 Services own the unit of work: they begin queries on the injected session, commit on success, and roll back on error. Flatmates user-visible state changes queue Supabase Realtime broadcasts via `queue_flatmates_realtime_event`, which publishes only after commit. List endpoints follow the recent cursor pagination refactor (June 2026): property list, search, recommendations, users, agents, bookings, visits, and blog all return `(items, next_cursor, has_more)` tuples.
 
 ## Integration points
@@ -119,6 +126,16 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/pm_authz.py` | PM authorization helpers |
 | `app/services/notification_config.py` | `NOTIFICATION_TYPES` registry |
 | `app/services/ai/` | AI provider factory, Gemini, GLM, vastu, image gen |
+| `app/services/tour_ai/jobs.py` | Tours v2 durable job queue: enqueue (with the credit reserve), claim, lease, results, cancel, job list |
+| `app/services/tour_ai/job_registry.py` | Handler registry for the tour job queue; the worker reads it |
+| `app/services/tour_credits/service.py` | Tour entitlements, the monthly grant, reserve and refund on `ai_credit_ledger` |
+| `app/services/tour_media/uploads.py` | Presigned R2 uploads of tour media and the upload kinds |
+| `app/services/tour_media/derive.py` | `pano_derive`: web variant, VR texture and tiles of an uploaded panorama |
+| `app/services/tour_media/purge.py` | DPDP media purge of a deleted tour (R2 and Cloudinary) |
+| `app/services/tour/moderation.py` | Tour moderation: visibility rule, flag, admin actions, review queue |
+| `app/services/tour/worlds.py`, `app/services/tour/plan_models.py` | Tours v2 3D worlds and metric plan models |
+| `app/services/r2/service.py` | R2 object store for full-resolution tour media |
+| `app/services/compute/gpu.py` | GPU job adapter and GPU worker events |
 | `app/services/data_hub/provenance.py` | Data Hub source metadata, assertions, revisions, public-safe summaries |
 | `app/services/data_hub/developer_dossier.py` | Five-pillar developer score (delivery, regulatory, complaints, financials, market reception) |
 | `app/services/data_hub/market_pulse.py` | Daily per-city snapshot: registrations, complaints, sentiment. The mean price and the 90-day move are carried in the row but are always null — no register publishes a rate per square foot (see [data-hub](features/data-hub.md)) |
