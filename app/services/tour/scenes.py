@@ -189,6 +189,11 @@ async def update_scene(db: AsyncSession, scene_id: str, user_id: int, data: Scen
     _ensure_scene_ownership(scene, user_id, "update")
 
     update_data = data.model_dump(exclude_unset=True)
+    # assets and vr_url were made from the old image; a viewer that prefers them
+    # would show the old panorama.
+    if "image_url" in update_data and update_data["image_url"] != scene.image_url:
+        scene.assets = None
+        scene.vr_url = None
     for field, value in update_data.items():
         if (
             field in ("image_url", "thumbnail_url")

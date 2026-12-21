@@ -175,6 +175,18 @@ def _stitch_frames(frames: list[bytes]) -> tuple[bytes, int, int]:
     return encoded.tobytes(), canvas_width, canvas_height
 
 
+def _replace_scene_image(scene: Scene, image_url: str) -> None:
+    """Point the scene at a new panorama.
+
+    ``assets`` (web, VR, tiles, original) and ``vr_url`` were made from the old
+    image, so they go; a viewer that prefers them would show the old panorama.
+    """
+    scene.image_url = image_url
+    scene.assets = None
+    scene.vr_url = None
+    scene.is_processed = False  # the scene pipeline (_refresh_scene_derivatives) flips it back
+
+
 async def _stitch_and_store(
     db: AsyncSession,
     job_id: str,
@@ -222,8 +234,7 @@ async def _stitch_and_store(
     scene = (await db.execute(select(Scene).where(Scene.id == scene_id))).scalar_one_or_none()
     if scene is None:
         raise ValueError("Scene was deleted while stitching")
-    scene.image_url = image_url
-    scene.is_processed = False  # the scene pipeline (_refresh_scene_derivatives) flips it back
+    _replace_scene_image(scene, image_url)
     await db.commit()
 
     logger.info("Panorama stitched for scene %s (%dx%d)", scene_id, width, height)
@@ -336,8 +347,7 @@ async def _blend_and_store(
     ).scalar_one_or_none()
     if scene is None:
         raise ValueError("Scene was deleted while stitching")
-    scene.image_url = image_url
-    scene.is_processed = False  # the scene pipeline (_refresh_scene_derivatives) flips it back
+    _replace_scene_image(scene, image_url)
     await db.commit()
 
     logger.info(

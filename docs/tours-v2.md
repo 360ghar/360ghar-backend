@@ -589,6 +589,10 @@ A failed, cancelled or timed-out derive leaves `image_url = ""`. There is no
 re-derive route: delete the scene and call `from-upload` again with the same
 key. Existing scenes keep their URLs.
 
+A new image sets `assets` and `vr_url` to `null`, because they were made from
+the old image: a `PATCH /scenes/{scene_id}` that changes `image_url`, or a
+panorama stitch.
+
 **2048 px fix.** A 2:1 image in a panorama folder (`TOUR_ORIGINAL`,
 `SCENE_ORIGINAL`, `SCENE_WEB`, `GENERIC_UPLOAD`) is now cut to 4096 px, not
 2048 px. Other folders keep their bound.

@@ -156,6 +156,45 @@ async def test_scene_v2_patch_updates_and_clears(user_client, db_session, test_u
     assert rejected.status_code == 422, rejected.text
 
 
+_DERIVED_ASSETS = {
+    "original": {"key": "t/0123456789abcdef01234567/originals/a.jpg", "size_bytes": 10},
+    "web": {
+        "url": "https://res.cloudinary.com/demo/image/upload/web.webp",
+        "width": 4096,
+        "height": 2048,
+    },
+    "vr": {"url": "https://media.example.com/t/x/scenes/s/r/vr.jpg", "width": 8192, "height": 4096},
+}
+
+
+@pytest.mark.asyncio
+async def test_scene_patch_of_the_image_drops_the_old_derived_files(
+    user_client, db_session, test_user
+) -> None:
+    """The derived files show the old panorama (the VR client prefers vr_url)."""
+    tour = await _tour(db_session, test_user)
+    scene = await _scene(
+        db_session, tour, assets=_DERIVED_ASSETS, vr_url=_DERIVED_ASSETS["vr"]["url"]
+    )
+
+    kept = await user_client.patch(f"/api/v1/scenes/{scene.id}", json={"title": "Hall 2"})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["vr_url"] == _DERIVED_ASSETS["vr"]["url"]
+    assert kept.json()["assets"]["web"] is not None
+
+    same = await user_client.patch(f"/api/v1/scenes/{scene.id}", json={"image_url": _IMG})
+    assert same.status_code == 200, same.text
+    assert same.json()["vr_url"] == _DERIVED_ASSETS["vr"]["url"]
+
+    new_image = "https://res.cloudinary.com/demo/image/upload/new.jpg"
+    replaced = await user_client.patch(f"/api/v1/scenes/{scene.id}", json={"image_url": new_image})
+    assert replaced.status_code == 200, replaced.text
+    body = replaced.json()
+    assert body["image_url"] == new_image
+    assert body["vr_url"] is None
+    assert body["assets"] is None
+
+
 @pytest.mark.asyncio
 async def test_capture_meta_over_16kb_rejected(user_client, db_session, test_user) -> None:
     tour = await _tour(db_session, test_user)

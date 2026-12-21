@@ -151,6 +151,43 @@ class TestRunSceneStitch:
         }
 
     @pytest.mark.asyncio
+    async def test_stitch_drops_the_derived_files_of_the_old_image(self):
+        """assets and vr_url show the old panorama, so the new image clears them."""
+        scene = Scene(
+            id="scene-1",
+            tour_id="tour-1",
+            image_url="https://old.example.com/p.jpg",
+            vr_url="https://media.example.com/t/x/scenes/scene-1/r/vr.jpg",
+            assets={"vr": {"url": "https://media.example.com/t/x/vr.jpg", "width": 8192, "height": 4096}},
+        )
+        db, factory = _bg_db(scene)
+        fake_cloudinary = MagicMock()
+        fake_cloudinary.upload_file.return_value = {"secure_url": "https://cdn.example.com/s.jpg"}
+
+        with (
+            patch("app.services.tour_ai.stitch.get_bg_session_factory", return_value=factory),
+            patch(
+                "app.services.tour_ai.stitch._download_image_bytes",
+                new_callable=AsyncMock,
+                return_value=b"frame-bytes",
+            ),
+            patch(
+                "app.services.tour_ai.stitch._stitch_frames",
+                return_value=(b"jpeg-bytes", 800, 400),
+            ),
+            patch("app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock),
+            patch("app.services.cloudinary.get_cloudinary_service", return_value=fake_cloudinary),
+            patch("app.services.tour.process_scene_image_background", new_callable=AsyncMock),
+        ):
+            await stitch._run_scene_stitch(
+                "job-1", "tour-1", "scene-1", 1, ["https://cdn.example.com/f1.jpg"]
+            )
+
+        assert scene.image_url == "https://cdn.example.com/s.jpg"
+        assert scene.vr_url is None
+        assert scene.assets is None
+
+    @pytest.mark.asyncio
     async def test_slow_scene_refresh_does_not_time_out_the_stitch(self):
         """The scene already has the new panorama, so the refresh runs after the stitch limit."""
         import asyncio
