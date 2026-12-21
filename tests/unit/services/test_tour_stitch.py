@@ -394,3 +394,68 @@ class TestMetadataBlendPath:
         assert final_call.args[2] == "failed"
         assert "quality validation" in final_call.kwargs["error_message"]
         assert final_call.kwargs["result"]["quality"]["coverage_percent"] == 20.0
+
+
+class TestSceneProcessingKeepsTheCurrentImage:
+    """A slow thumbnail step of an older image must not write over a newer image."""
+
+    @pytest.mark.parametrize(
+        "current", ["https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"]
+    )
+    async def test_result_is_written_only_for_the_current_image(self, current):
+        from app.services.tour import scenes as scene_service
+
+        scene = Scene(
+            id="scene-1",
+            tour_id="tour-1",
+            image_url=current,
+            thumbnail_url="https://cdn.example.com/old-thumb.jpg",
+            is_processed=False,
+        )
+        db, factory = _bg_db(scene)
+        fake_storage = MagicMock()
+        fake_storage.process_existing_scene_image = AsyncMock(
+            return_value={"thumbnail_url": "https://cdn.example.com/a-thumb.jpg"}
+        )
+
+        with (
+            patch("app.core.database.get_bg_session_factory", return_value=factory),
+            patch("app.services.storage.storage_service", fake_storage),
+        ):
+            await scene_service.process_scene_image_background(
+                "scene-1", "tour-1", "https://cdn.example.com/a.jpg", 1
+            )
+
+        if current.endswith("a.jpg"):
+            assert scene.thumbnail_url == "https://cdn.example.com/a-thumb.jpg"
+            assert scene.is_processed is True
+            db.commit.assert_awaited()
+        else:  # stale: a newer image b replaced a
+            assert scene.thumbnail_url == "https://cdn.example.com/old-thumb.jpg"
+            assert scene.is_processed is False
+            db.commit.assert_not_awaited()
+
+    async def test_error_of_an_older_image_does_not_mark_the_scene(self):
+        from app.services.tour import scenes as scene_service
+
+        scene = Scene(
+            id="scene-1",
+            tour_id="tour-1",
+            image_url="https://cdn.example.com/b.jpg",
+            is_processed=False,
+        )
+        db, factory = _bg_db(scene)
+        fake_storage = MagicMock()
+        fake_storage.process_existing_scene_image = AsyncMock(side_effect=RuntimeError("cdn down"))
+
+        with (
+            patch("app.core.database.get_bg_session_factory", return_value=factory),
+            patch("app.services.storage.storage_service", fake_storage),
+        ):
+            await scene_service.process_scene_image_background(
+                "scene-1", "tour-1", "https://cdn.example.com/a.jpg", 1
+            )
+
+        assert scene.processing_error is None
+        assert scene.is_processed is False
+        db.commit.assert_not_awaited()
