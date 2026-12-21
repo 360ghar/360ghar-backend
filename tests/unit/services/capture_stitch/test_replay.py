@@ -124,3 +124,58 @@ def test_cli_bad_log_exit_code(tmp_path: Path) -> None:
     )
     assert proc.returncode == 2
     assert "schema" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "truth",
+    ['{"frames": [{"orientation_quat": {"w": 1}}]}', "not json", '{"frames": []}'],
+    ids=["bad_quat", "not_json", "wrong_count"],
+)
+def test_bad_truth_file_is_a_capture_log_error(capture_dir: Path, tmp_path: Path, truth: str) -> None:
+    session = tmp_path / "session"
+    shutil.copytree(capture_dir, session)
+    (session / "truth.json").write_text(truth)
+    with pytest.raises(CaptureLogError, match="truth.json"):
+        replay_capture(session, tmp_path / "out", width=512)
+
+
+def test_failed_panorama_write_raises(capture_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cv2, "imwrite", lambda *args, **kwargs: False)
+    with pytest.raises(OSError, match="pano.jpg"):
+        replay_capture(capture_dir, tmp_path / "out", width=512)
+    assert not (tmp_path / "out" / "report.json").exists()
+
+
+@pytest.mark.parametrize("width", ["63", "7", "1023"])
+def test_cli_refuses_a_bad_width(tmp_path: Path, width: str) -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(BACKEND_ROOT / "scripts" / "replay_capture.py"),
+            str(tmp_path),
+            "--out",
+            str(tmp_path / "o"),
+            "--width",
+            width,
+        ],
+        capture_output=True,
+        text=True,
+        cwd=BACKEND_ROOT,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert "--width" in proc.stderr
+
+
+def test_eval_cli_refuses_a_negative_limit(tmp_path: Path) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(BACKEND_ROOT / "scripts" / "eval_capture_stitch.py"), "--limit", "-1", "--out", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        cwd=BACKEND_ROOT,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert "--limit" in proc.stderr

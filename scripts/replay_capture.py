@@ -27,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--width", type=int, default=8192)
     args = parser.parse_args(argv)
+    if args.width < 64 or args.width % 2:
+        parser.error("--width must be an even number >= 64")
     try:
         report = replay_capture(args.capture, args.out, width=args.width)
     except CaptureLogError as exc:

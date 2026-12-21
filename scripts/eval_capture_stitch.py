@@ -104,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--camera", choices=sorted(CAMERAS), default="main")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.limit < 1:
+        parser.error("--limit must be at least 1")
 
     if not args.seed_dir.is_dir():
         print(f"seed directory not found: {args.seed_dir} (seed panoramas are git-ignored); nothing to evaluate")

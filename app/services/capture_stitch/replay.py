@@ -34,6 +34,18 @@ def _pair(values: tuple[float, float] | None, first: str, second: str) -> dict[s
     return {first: round(values[0], 4), second: round(values[1], 4)}
 
 
+def _load_truth(path: Path, count: int) -> list[npt.NDArray[np.float64]]:
+    """Truth rotations (OpenCV frame) of ``truth.json``. A bad file raises ``CaptureLogError``."""
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))["frames"]
+        quats = [Quat.model_validate(row["orientation_quat"]) for row in rows]
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise CaptureLogError(f"{TRUTH_FILE} is not valid: {exc}") from exc
+    if len(quats) != count:
+        raise CaptureLogError(f"{TRUTH_FILE} has {len(quats)} frames, the log has {count}")
+    return [arkit_to_cv(quat_to_matrix(q)) for q in quats]
+
+
 def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str, Any]:
     """Process one capture log (directory or zip) and return the report written to ``out_dir``."""
     t0 = time.perf_counter()
@@ -54,6 +66,8 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
     intrinsics = [intrinsics_matrix(f.intrinsics) for f in frames]
     distorted = sum(1 for f in frames if f.distortion is not None)
     seeds = [arkit_to_cv(quat_to_matrix(f.pose.orientation_quat)) for f in frames]
+    truth_file = loaded.root / TRUTH_FILE
+    truth = _load_truth(truth_file, len(frames)) if truth_file.is_file() else None
     t_load = time.perf_counter()
 
     alignment = align_frames(images, intrinsics, seeds)
@@ -67,10 +81,7 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
     if distorted:
         warnings.append(f"distortion ignored for {distorted} frame(s): frames are treated as pinhole")
     truth_error = None
-    truth_file = loaded.root / TRUTH_FILE
-    if truth_file.is_file():
-        rows = json.loads(truth_file.read_text(encoding="utf-8"))["frames"]
-        truth = [arkit_to_cv(quat_to_matrix(Quat(**row["orientation_quat"]))) for row in rows]
+    if truth is not None:
         truth_error = _pair(truth_error_deg(alignment.rotations_cv, truth, main_component), "mean", "max_main")
 
     timestamps = [f.timestamp_s for f in frames]
@@ -101,6 +112,8 @@ def replay_capture(capture: Path, out_dir: Path, width: int = 8192) -> dict[str,
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(out_dir / PANO_FILE), np.ascontiguousarray(composed.pano), [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+    pano_path = out_dir / PANO_FILE
+    if not cv2.imwrite(str(pano_path), np.ascontiguousarray(composed.pano), [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]):
+        raise OSError(f"cannot write {pano_path}")
     (out_dir / REPORT_FILE).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

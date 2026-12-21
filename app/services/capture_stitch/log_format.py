@@ -71,7 +71,7 @@ class FramePose(_Model):
     @classmethod
     def _unit_quaternion(cls, q: Quat) -> Quat:
         norm = math.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
-        if abs(norm - 1.0) > _QUAT_TOLERANCE:
+        if not math.isfinite(norm) or abs(norm - 1.0) > _QUAT_TOLERANCE:
             raise ValueError(f"orientation_quat must be a unit quaternion (norm {norm:.6f})")
         return q
 
@@ -120,7 +120,7 @@ class CaptureLog(_Model):
     created_at: str
     mode: Literal["arkit_main", "motion_ultrawide", "tripod_reference", "synthetic"]
     device: DeviceInfo
-    frames: list[CaptureFrame]
+    frames: list[CaptureFrame] = Field(min_length=1)
 
 
 @dataclass(frozen=True)
@@ -142,12 +142,15 @@ def _format_validation_error(err: ValidationError) -> str:
 
 def _extract_zip(path: Path) -> Path:
     target = Path(tempfile.mkdtemp(prefix="capture_log_"))
-    with zipfile.ZipFile(path) as zf:
-        for member in zf.namelist():
-            resolved = (target / member).resolve()
-            if not resolved.is_relative_to(target.resolve()):
-                raise CaptureLogError(f"zip entry escapes the archive: {member}")
-        zf.extractall(target)
+    try:
+        with zipfile.ZipFile(path) as zf:
+            for member in zf.namelist():
+                resolved = (target / member).resolve()
+                if not resolved.is_relative_to(target.resolve()):
+                    raise CaptureLogError(f"zip entry escapes the archive: {member}")
+            zf.extractall(target)
+    except zipfile.BadZipFile as exc:
+        raise CaptureLogError(f"{path.name} is not a valid zip: {exc}") from exc
     matches = sorted(target.rglob(SESSION_FILE), key=lambda p: len(p.parts))
     if not matches:
         raise CaptureLogError(f"{SESSION_FILE} not found in {path.name}")
@@ -162,8 +165,8 @@ def load_capture_log(path: Path) -> LoadedCapture:
         raise CaptureLogError(f"{SESSION_FILE} not found in {root}")
     try:
         raw = json.loads(session_file.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise CaptureLogError(f"{SESSION_FILE} is not valid JSON: {exc}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CaptureLogError(f"{SESSION_FILE} is not valid UTF-8 JSON: {exc}") from exc
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA_ID:
         found = raw.get("schema") if isinstance(raw, dict) else None
         raise CaptureLogError(f"schema must be {SCHEMA_ID!r}, found {found!r}")

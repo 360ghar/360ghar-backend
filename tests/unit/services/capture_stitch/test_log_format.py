@@ -97,3 +97,49 @@ def test_unknown_key_rejected(tmp_path: Path) -> None:
 def test_missing_session_json(tmp_path: Path) -> None:
     with pytest.raises(CaptureLogError, match="session.json"):
         load_capture_log(tmp_path)
+
+
+def test_non_finite_quaternion_rejected(tmp_path: Path) -> None:
+    payload = _payload()
+    payload["frames"][0]["pose"]["orientation_quat"] = {"w": float("nan"), "x": 0.0, "y": 0.0, "z": 0.0}
+    with pytest.raises(CaptureLogError, match="orientation_quat"):
+        load_capture_log(_session_dir(tmp_path, payload))
+
+
+def test_empty_frame_list_rejected(tmp_path: Path) -> None:
+    payload = _payload()
+    payload["frames"] = []
+    with pytest.raises(CaptureLogError, match="frames"):
+        load_capture_log(_session_dir(tmp_path, payload, frames=()))
+
+
+def test_invalid_utf8_session_rejected(tmp_path: Path) -> None:
+    root = _session_dir(tmp_path)
+    (root / "session.json").write_bytes(b"\xff\xfe{}")
+    with pytest.raises(CaptureLogError, match="session.json"):
+        load_capture_log(root)
+
+
+def test_corrupt_zip_rejected(tmp_path: Path) -> None:
+    archive = tmp_path / "capture.zip"
+    archive.write_bytes(b"not a zip")
+    with pytest.raises(CaptureLogError, match="capture.zip"):
+        load_capture_log(archive)
+
+
+def test_zip_entry_outside_the_archive_rejected(tmp_path: Path) -> None:
+    archive = tmp_path / "capture.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("session/session.json", FIXTURE.read_text())
+        zf.writestr("../evil.json", "{}")
+    with pytest.raises(CaptureLogError, match="escapes the archive"):
+        load_capture_log(archive)
+
+
+def test_frame_file_outside_the_session_rejected(tmp_path: Path) -> None:
+    payload = _payload()
+    payload["frames"][0]["file"] = "../x.jpg"
+    root = _session_dir(tmp_path, payload)
+    (root.parent / "x.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    with pytest.raises(CaptureLogError, match="escapes the session directory"):
+        load_capture_log(root)
