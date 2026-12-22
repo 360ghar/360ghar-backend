@@ -500,6 +500,12 @@ open item; it needs project access and was not run.
 
 ### Deploy order
 
+Before a backend merge, run
+`uv run python scripts/run_supabase_migrations.py --dry-run --env .env.dev`
+from the review branch. Check the list of pending files against the diff.
+The preview uses a read-only transaction. A new database keeps its empty
+schema. A database with users and no baseline record still fails the check.
+
 After the queue change, the API only enqueues tour AI jobs. No job runs until
 the worker service exists.
 

@@ -118,7 +118,9 @@ def _ensure_safe_migration_start(
         )
 
 
-def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env_file: str | None = None) -> None:
+def run_migrations(
+    *, dry_run: bool = False, target_file: str | None = None, env_file: str | None = None
+) -> None:
     """Connect to the database and apply pending migrations."""
     import psycopg
 
@@ -166,11 +168,17 @@ def run_migrations(*, dry_run: bool = False, target_file: str | None = None, env
 
     with psycopg.connect(database_url) as conn:
         conn.autocommit = False
+        if dry_run:
+            conn.read_only = True
 
         with conn.cursor() as cur:
-            cur.execute(_CREATE_MIGRATIONS_TABLE)
-
-            applied = _get_applied_versions(cur)
+            if dry_run:
+                # Even CREATE IF NOT EXISTS requires write privileges on a fresh database.
+                cur.execute("SELECT to_regclass('schema_migrations')")
+                applied = _get_applied_versions(cur) if cur.fetchone()[0] is not None else set()
+            else:
+                cur.execute(_CREATE_MIGRATIONS_TABLE)
+                applied = _get_applied_versions(cur)
             _ensure_safe_migration_start(cur, applied, sql_files, baseline_files=all_sql_files)
             pending = [f for f in sql_files if f.stem not in applied]
 
