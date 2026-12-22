@@ -127,3 +127,14 @@ class StoredScenePosition(BaseModel):
 
 class ScenePositionsResponse(BaseModel):
     items: list[StoredScenePosition]
+
+
+class TourPropertyLinkPut(WriteModel):
+    """Use an explicit null to unlink."""
+
+    property_id: Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)] | None
+
+
+class TourPropertyLinkResponse(BaseModel):
+    tour_id: str
+    property_id: int | None

@@ -568,13 +568,13 @@ pixel convention in the inverse map from a filled cube face.
 - Ground truth (D11): the room type is `truth_room_type(scene.id)` (strip a trailing `_<digits>`, then `ROOM_ALIASES` to the `ROOM_TYPES` words; for example `master_bedroom`, `kids_bedroom`, `guest_bedroom` → `bedroom`; `foyer`, `entry` → `entrance`; `drawing_room`, `lounge` → `living_room`; `study`, `office` → `home_office`; `utility` → `laundry_room`). An id with no alias is "unlabelled" and is left out of the accuracy. Links are the undirected pairs of `navigation` hotspots with a `target_scene_id`. The image is the file at the scene's `image_url`; the file name is never sent to the model (`filename_hint=None`).
 - Script: `uv run python scripts/eval_tour_assembly.py [--seed-dir seed_data/hardcoded/properties] [--limit N] [--provider fake|agnes] --out <dir>`. It writes `summary.json` (`{properties, scenes_labelled, room_type_accuracy, link_precision, link_recall, link_f1, provider, pose_provider, created_at}`) and `rows.jsonl`. It exits 0 with a message when the seed folder does not exist. `--provider agnes` calls the live provider: NOT-RUN in this lane.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - Link: `test_owner_links_own_property`, `test_owner_cannot_link_other_users_property_403`, `test_admin_links_any_tour_to_any_property`, `test_unlink_with_null`, `test_non_owner_non_admin_404`, `test_missing_property_404`, `test_deleted_tour_404`.
   - Evaluation: `test_room_type_truth_from_scene_id`, `test_links_truth_undirected`, `test_scores_perfect_fake`, `test_scores_known_errors` (exact precision and recall), `test_script_runs_offline_with_fake` (subprocess on the fixture folder; exit 0; `summary.json` keys), `test_script_missing_seed_dir_exits_0`.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/api/test_tour_property_link_route.py tests/api/test_tour_property_link.py tests/unit/services/tour_ai/test_assembly_eval.py tests/unit/app/test_app_composition.py`, then `lint`, `types`. Run the script once on the local seed set with `--provider fake --limit 20` and write the output under the scratch path; record the numbers as a smoke check only (the fake provider does not measure accuracy). Baseline; OpenAPI.
-- [ ] **Step 5: Commit.** `feat(tours-v2): add the tour-to-property link route and the assembly evaluation harness`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/api/test_tour_property_link_route.py tests/api/test_tour_property_link.py tests/unit/services/tour_ai/test_assembly_eval.py tests/unit/app/test_app_composition.py`, then `lint`, `types`. Run the script once on the local seed set with `--provider fake --limit 20` and write the output under the scratch path; record the numbers as a smoke check only (the fake provider does not measure accuracy). Baseline; OpenAPI.
+- [x] **Step 5: Commit.** `feat(tours-v2): add the tour-to-property link route and the assembly evaluation harness`.
 
 ### Task 10: Docs, wiki, OpenAPI, repo contract and full lane gates
 
@@ -654,10 +654,12 @@ pixel convention in the inverse map from a filled cube face.
 - [x] Task 6: 360-photo intake.
 - [x] Task 7: per-scene preprocess job.
 - [x] Task 8: tour assembly v2 and the position routes.
-- [ ] Task 9: property link route and the evaluation harness.
+- [x] Task 9: property link route and the evaluation harness.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T9, 22 December 2026. The property route locks the live tour and the property before it checks ownership. Only explicit null unlinks a property. The task checks passed 66 tests and a fresh Python 3.12 type check. Lint, formatting, docs and OpenAPI (327 paths) passed. The 111 property folders are unavailable. The normal offline command returned NOT-RUN. The same command with `--provider fake --limit 20` on two synthetic local folders read eight scenes and seven labels. The fixed prediction matched 3/7 room types and 4/7 links for both precision and recall. These figures check the script only. The live Agnes evaluation is NOT-RUN.
 
 - T8, 22 December 2026. Assembly v2 runs under the existing `generate_tour` job. Two simultaneous retries produced one 10-credit reserve. The worker reads the web image and optional public depth only. It checks the job lease, owner, current images and confirmed geometry again before commit. Both the legacy relink and v2 preserve manual and legacy navigation. The fake pose path anchored the plan to owner corrections. The fallback used the existing doorway graph with a mock provider. A test found a different north angle for old duplicate location rows. The plan now reads the same first row as the map. The task checks passed 420 cases, then 44 after the north correction. A seeded sweep passed 192 layouts from 2 to 200 cameras. OpenAPI has 326 paths. Ruff, cold imports, docs and fresh Python 3.12 mypy passed. No live model call ran.
 

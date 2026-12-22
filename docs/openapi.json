@@ -22774,6 +22774,74 @@
         ]
       }
     },
+    "/api/v1/tours/{tour_id}/property": {
+      "put": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Link a tour to a property or remove the link",
+        "description": "The caller must own both the tour and the property or be an administrator.",
+        "operationId": "put_tour_property_api_v1_tours__tour_id__property_put",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TourPropertyLinkPut"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TourPropertyLinkResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/tours/{tour_id}/scenes/from-uploads": {
       "post": {
         "tags": [
@@ -74190,6 +74258,55 @@
         ],
         "title": "TourModerationStatus",
         "description": "Moderation state of a tour. flagged and rejected tours are hidden on public paths."
+      },
+      "TourPropertyLinkPut": {
+        "properties": {
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.223372036854776e+18,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "property_id"
+        ],
+        "title": "TourPropertyLinkPut",
+        "description": "Use an explicit null to unlink."
+      },
+      "TourPropertyLinkResponse": {
+        "properties": {
+          "tour_id": {
+            "type": "string",
+            "title": "Tour Id"
+          },
+          "property_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tour_id",
+          "property_id"
+        ],
+        "title": "TourPropertyLinkResponse"
       },
       "TourSettings": {
         "properties": {

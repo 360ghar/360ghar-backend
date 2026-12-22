@@ -1,0 +1,93 @@
+{
+  "id": "p2",
+  "scenes": [
+    {
+      "id": "foyer",
+      "image_url": "equirectangular_images/0.jpg",
+      "hotspots": [
+        {
+          "type": "navigation",
+          "target_scene_id": "kitchen",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "info",
+          "title": "Room"
+        }
+      ]
+    },
+    {
+      "id": "kitchen",
+      "image_url": "equirectangular_images/1.jpg",
+      "hotspots": [
+        {
+          "type": "navigation",
+          "target_scene_id": "foyer",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "navigation",
+          "target_scene_id": "office_3",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "info",
+          "title": "Room"
+        }
+      ]
+    },
+    {
+      "id": "office_3",
+      "image_url": "equirectangular_images/2.jpg",
+      "hotspots": [
+        {
+          "type": "navigation",
+          "target_scene_id": "kitchen",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "navigation",
+          "target_scene_id": "unlabelled",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "info",
+          "title": "Room"
+        }
+      ]
+    },
+    {
+      "id": "unlabelled",
+      "image_url": "equirectangular_images/3.jpg",
+      "hotspots": [
+        {
+          "type": "navigation",
+          "target_scene_id": "office_3",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "info",
+          "title": "Room"
+        }
+      ]
+    }
+  ]
+}

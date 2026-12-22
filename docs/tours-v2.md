@@ -28,6 +28,7 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 | POST | `/tours/{tour_id}/scenes/from-uploads` | Owner | 202 `SceneBatchDeriveResponse` (1–50 items) |
 | POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its media job) |
 | POST | `/scenes/{scene_id}/preprocess` | Owner | Repeat processing of the stored original |
+| PUT | `/tours/{tour_id}/property` | Owner or admin | `TourPropertyLinkResponse` |
 | POST | `/ai/tours/{tour_id}/assemble` | Owner | 202 `AIJobResponse`, `generate_tour` v2 |
 | PUT | `/tours/{tour_id}/scene-positions` | Owner | Correct positions and update geometry links |
 | POST | `/tours/{tour_id}/scene-positions/confirm` | Owner | Confirm selected positions or all estimates |
@@ -745,6 +746,31 @@ other sources. Show estimates for review. The owner can correct up to
 Set `recompute_hotspots=false` to leave geometry links in place. Send
 `scene_ids` to the confirmation route or omit the field to confirm all
 positions. Confirm the plan separately.
+
+## Link a property
+
+Send `PUT /tours/{tour_id}/property` with `{"property_id":123}`. An
+owner must own both records. An administrator can link any live tour
+to any existing property. Send `{"property_id":null}` to unlink.
+A missing or foreign tour gives 404 `TOUR_NOT_FOUND`. A missing property
+gives 404 `PROPERTY_NOT_FOUND`. A different property owner gives
+403 `PROPERTY_OWNERSHIP_REQUIRED`. The P1 route sets `tours.property_id`.
+
+## Evaluate assembly
+
+Use `uv run python scripts/eval_tour_assembly.py --provider fake --out /tmp/tour-eval`
+for a local smoke check. Supply `--seed-dir` to use a folder other than
+`seed_data/hardcoded/properties`. `--limit 20` uses the first 20 properties
+in path order. A missing folder produces a `NOT-RUN` message. The script
+writes `summary.json` and one line per property in `rows.jsonl`.
+
+The script gets labels from scene ids in `tour.json`. It omits unknown
+ids from room accuracy. It counts a navigation link once in either
+direction. Scores use total correct labels and links across all evaluated
+properties. A zero denominator gives null. The fixed local provider and
+fake poses only test the pipeline. `--provider agnes` sends web images
+to the configured model and checks the doorway graph. Get approval and
+check image consent before a live run.
 
 ## Tiles layout and Photo Sphere Viewer mapping
 

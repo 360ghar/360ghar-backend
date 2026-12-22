@@ -263,6 +263,7 @@
   "/api/v1/tours/{tour_id}/location",
   "/api/v1/tours/{tour_id}/plan-model",
   "/api/v1/tours/{tour_id}/plan-model/confirm",
+  "/api/v1/tours/{tour_id}/property",
   "/api/v1/tours/{tour_id}/publish",
   "/api/v1/tours/{tour_id}/qr-code",
   "/api/v1/tours/{tour_id}/scene-positions",
