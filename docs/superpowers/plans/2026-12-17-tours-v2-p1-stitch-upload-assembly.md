@@ -12,6 +12,59 @@
 - the tour-to-property link route;
 - the P0 carry-over: INTEGER bounds on the admin `user_id` parameters.
 
+## Contract updates after the Phase 0 merge
+
+The backend plan review is complete. Start at T2 on `f69831f`. These changes
+apply to the tasks below. They follow the review of the two client plans.
+
+1. **Retry identity (T5 and T8).** Accept an optional `Idempotency-Key` header
+   on tour creation, capture creation and assembly. Use the same owner, scope,
+   request and key to return the original resource. Return 409 on a changed
+   request. Serialize concurrent requests in Postgres. Check the live target
+   and current owner on replay. Use the existing frame identity on register.
+   One capture attempt creates at most one draft, and one assembly attempt
+   reserves 10 credits once. Test response loss and simultaneous requests.
+2. **Media (T3, T6 and T7).** Capture the expected scene image when queueing,
+   propagate it to the chained job and check it again at the locked write.
+   A late job cannot restore an old image, asset or VR URL. Protect the
+   source of an attached upload against abort. Replay a batch item by original
+   key under the tour lock and return the original scene and job. Renew
+   multipart URLs through an owner-only `POST /tours/{tour_id}/uploads/refresh`
+   with the key, multipart upload ID, MIME type and total bytes. Retain part
+   numbers and ETags. Never store signed URLs on the client after a restart.
+   Apply the default privacy step before the first public image. Include a
+   CPU fallback for faces and plates and report the actual detector status.
+3. **Duplicate (T6 and T7).** The owner chose to copy each unfinished scene
+   and queue its derivation. Use only the authorized source. Preserve privacy
+   processing. A stitch that still has no original must provide it to the
+   copy when it finishes. Record any terminal failure on the copy.
+4. **Geometry (T8).** Preserve manual and legacy navigation links on all
+   spatial reruns, even if an older spatial marker remains in custom data.
+   Test title-only edits, retargeting and confirmed links after relinking.
+5. **Public world input (T4, F31).** Accept an omitted status or `ready`
+   on manual world creation. Return 422 for a job state. This endpoint
+   creates no build job. Workers still own every build state. Test the enum
+   in OpenAPI and the internal status transitions separately.
+6. **Validation (T10).** Use the local CI equivalents on this Linux machine.
+   Run Python 3.13 for the worker and the full suite. Use a separate 3.12
+   environment for the CI shards and mypy. Run test and drift databases
+   separately. Keep both hosted services and physical device checks out
+   of the automated tests.
+
+### Baseline corrections
+
+The Python 3.12 integration check exposed test order dependence in
+`tests/pm/test_pm_contract_wave2.py`. The lazy Cloudinary service reads
+the empty CI settings on first use. In a test fixture, initialize it
+before setting dummy SDK fields and restore each field at teardown.
+Keep signing and access assertions and make no external calls.
+
+The Phase 0 replay on this host gave a lower mean error at each seed
+when resizing from pixel centres. For OpenCV resize only, use
+`(c + 0.5) * scale - 0.5` for each principal point. Preserve the
+input calibration when the image size is unchanged. Use the same
+pixel convention in the inverse map from a filled cube face.
+
 **Architecture:**
 
 - **Stitch.** The pure-compute package `app/services/capture_stitch/` (replay harness, M1.0) gets undistortion, a v3 pipeline and a nadir fill. A queue handler in `app/services/tour_media/stitch_v3.py` reads frames, runs the pipeline, applies the quality gate, writes the 8192×4096 original to R2 and queues the next job. The handler does not import FastAPI or the GPU adapter, so the GPU worker can run the same code later.
@@ -20,15 +73,15 @@
 - **Models.** Depth (DA-2), pose (PanoVGGT), inpaint (LaMa) and privacy (EgoBlur) sit behind provider interfaces in `app/services/tour_media/providers/`. Each has a deterministic fake for tests and a slot class for the real model. The real models are NOT-RUN. OpenCV inpaint and a YuNet face detector (weights from a configured path) are the CPU fallbacks.
 - **Assembly.** `generate_tour` gets a v2 branch (`options.assembly = "v2"`). It reads room types through `get_ai_provider` (Agnes), estimates positions through the pose provider, makes geometry hotspots, and writes an estimated plan model. Without poses, it falls back to the LLM doorway graph of `spatial.py`. AI geometry stays "estimated" until the owner confirms it through new position routes.
 
-**Tech Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x async, Pydantic v2, PostgreSQL 15 (PostGIS, pgvector), OpenCV 5.0 headless (`cv2.detail`), NumPy 2.4, Pillow 12, boto3 (R2), pi-heif (HEIC decode, new). GPU worker (`workers/gpu/`, Python 3.13): unchanged except its README.
+**Tech Stack:** Python 3.13 (3.12 for CI), FastAPI, SQLAlchemy 2.x async, Pydantic v2, PostgreSQL 15 (PostGIS, pgvector), OpenCV 5.0 headless (`cv2.detail`), NumPy 2.4, Pillow 12, boto3 (R2), pi-heif (HEIC decode, new). GPU worker (`workers/gpu/`, Python 3.13): unchanged except its README.
 
 **Spec:** `360-tours/docs/design/2026-12-15-tours-v2-design.md`: WS1 M1.3–M1.5, WS2 items 1–3 and 5, WS3 "Link rule", WS5b item 1, design calls 13 and 16, "Verification → Stitch"; research Appendix E and F. The shared build brief (`…/tours-v2/brief-p1.md`) governs git, safety and gates. Base: the WS0 plan `docs/superpowers/plans/2026-12-16-tours-v2-ws0-foundations.md` and the replay-harness plan `docs/superpowers/plans/2026-12-15-capture-replay-harness.md`.
 
 ## Global Constraints
 
-- **Branch and commits.** Work in place on `refactor/untangle-2026-12-15`. No branch, worktree, stash, checkout, rebase, reset, amend, revert, cherry-pick, push, pull or fetch. Before each commit, check that `git config user.email` prints `saksham1991999@gmail.com`. If it does not, stop and report. Run `git add <new paths>` and then `git commit -m "<conventional msg>" -- <every path of the task>`. Never use `git add -A`, `git add .` or `git commit -a`. If `index.lock` blocks a commit, wait 5 s and retry, up to 10 times. Never delete `index.lock`.
+- **Branch and commits.** Work in place on `tours-v2`. No branch, worktree, stash, checkout, rebase, reset, amend, revert, cherry-pick, push, pull or fetch. Before each commit, check that `git config user.email` prints `saksham1991999@gmail.com`. If it does not, stop and report. Run `git add <new paths>` and then `git commit -m "<conventional msg>" -- <every path of the task>`. Never use `git add -A`, `git add .` or `git commit -a`. If `index.lock` blocks a commit, wait 5 s and retry, up to 10 times. Never delete `index.lock`.
 - **Resume rule.** Before a task changes code, run `git log --oneline -20` and `git status --short`. If commits or files of the task exist, check them and continue from that state.
-- **Paths.** Quote them. The workspace folder `Personal ` ends with a space. Repo: `/Users/sakshammittal/Documents/Personal /360ghar/360ghar/360ghar-backend`.
+- **Paths.** Quote all paths. Repo: `/workspace/360ghar-backend`.
 - **Migrations.** Only timestamps `20261217000000`–`20261217235959`. Additive only. Mirror every column, index and enum in the models. `ALTER TYPE … ADD VALUE` goes in its own file (see `20261024025000_market_sentiment_unknown_value.sql`). New PG enums use the `DO $$ … EXCEPTION WHEN duplicate_object` pattern. Keep `drift` green with no new allowlist line.
 - **Enums.** Every new enum value goes in `app/models/enums.py`. Native PG enums use `db_enum(EnumCls, "pg_type_name")`. Schemas import these enums (`tests/contract/test_enum_parity.py`).
 - **Python style.** Every new `.py` file starts with `from __future__ import annotations` (after a module docstring). Use `X | None`, `list[X]`, `zip(..., strict=True)` and `raise … from e`. Imports at the top, except the function-local imports that "Import order" names. Endpoints validate and delegate; services hold the logic. Keep new files under about 500 lines; split a file that grows past that.
@@ -40,10 +93,10 @@
 - **Capture mode.** It stays a client parameter (`capture_meta.capture_mode`, for example `arkit_main` or `motion_ultrawide`). The server never fills a default. Never record a default-mode decision. Never fill the M5 gate table.
 - **A person confirms AI geometry.** AI never overwrites a position with `estimated=false`, a `manual` or `NULL` hotspot, or a `verified=true` plan model.
 - **Model weights.** Never commit model weights or binaries over 1 MB. Test fixtures stay small; make images at test time where you can.
-- **Gate script.** `G=/Users/sakshammittal/.claude-personal/projects/-Users-sakshammittal-Documents-Personal--360ghar-360ghar/97b1365b-cb9c-42d8-bb52-8c93438da179/tours-v2/bin/backend_gates.sh`. Always prefix `GATES_DB=test_db_lane DRIFT_DB=drift_db_lane`. For `types`, also set `MYPY_CACHE_DIR` to a new folder under the scratch path (WS0 S4). Scratch files (logs, probes) go under `/Users/sakshammittal/.claude-personal/projects/-Users-sakshammittal-Documents-Personal--360ghar-360ghar/97b1365b-cb9c-42d8-bb52-8c93438da179/tours-v2/lanes/backend/p1/`, never inside the repo.
+- **Gate script.** `G=/workspace/scratch/gates/backend_gates.sh`. Always prefix `GATES_DB=test_db_lane DRIFT_DB=drift_db_lane`. For `types`, also set `MYPY_CACHE_DIR` to a new folder under the scratch path (WS0 S4). Scratch files (logs, probes) go under `/workspace/scratch/logs/`, never inside the repo.
 - **Per-task gates.** Each task runs, from the repo root:
   - `GATES_DB=test_db_lane DRIFT_DB=drift_db_lane "$G" tests <task test paths>`;
-  - the same script with `lint`, then `types` (baseline: 13 errors in 7 files, see the brief; add none), then `drift` when models or migrations change;
+  - the same script with `lint`, then `types` (Python 3.12, mypy 1.20.2, zero errors), then `drift` when models or migrations change;
   - `uv run python scripts/validate_docs_contracts.py`;
   - `uv run ruff format --check <files you wrote>` (advisory; report a diff, do not reformat files you did not write).
 - **R2 tests.** Prefix `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000` and pass `-rs`; check that the moto tests ran and did not skip.
@@ -95,7 +148,7 @@
 | `TOUR_DEPTH_PROVIDER` | `disabled` | `disabled`, `fake`, `da2` (slot) |
 | `TOUR_POSE_PROVIDER` | `disabled` | `disabled`, `fake`, `panovggt` (slot) |
 | `TOUR_PRIVACY_DETECTOR` | `cpu` | `cpu`, `egoblur` (slot), `fake`, `disabled` |
-| `TOUR_FACE_DETECTOR_MODEL_PATH` | `""` | Path of the YuNet ONNX file for the CPU face detector. Empty: faces are `not_run`. |
+| `TOUR_FACE_DETECTOR_MODEL_PATH` | `""` | Path of the YuNet ONNX file for the CPU face detector. The worker image sets this to the checked YuNet file. A missing file stops a job that requires blur. |
 | `TOUR_CAMERA_HEIGHT_M` | 1.5 | Camera height for depth scale |
 
 ### Job types
@@ -167,7 +220,7 @@
 - Options: `{level: bool = true, blur: bool = true, nadir: "none"|"inpaint"|"logo" = "none", nadir_radius_deg: 5..45 = 20, nadir_logo_url: https URL on ALLOWED_FRAME_HOSTS | null (required for "logo"), depth: bool = true}`. When every step is off, `from-upload` queues `pano_derive` instead.
 - Order: decode → classify → level → blur → nadir → depth → derive core (in the same job, same revision folder).
 - `level`: GPano `PosePitchDegrees`/`PoseRollDegrees` when present; else the vertical-line estimator. Apply when the tilt is 0.3°–15° and (GPano, or confidence ≥ 0.6). Result `{applied, source: gpano|lines|none, pitch_deg, roll_deg, confidence}`.
-- `privacy`: `{detector, faces: {status: blurred|none_found|not_run, count}, plates: {status, count}, reason?}`. The CPU detector finds faces with YuNet only when `TOUR_FACE_DETECTOR_MODEL_PATH` is set; else faces are `not_run`. Plates are `not_run` on the CPU (no licence-safe CPU plate detector; EgoBlur slot). `blur=false` gives `not_run` with reason `disabled by owner`. The result never says `blurred` when no detector ran.
+- `privacy`: `{detector, faces: {status: blurred|none_found|not_run, count}, plates: {status, count}, reason?}`. The CPU detector finds faces with YuNet only when `TOUR_FACE_DETECTOR_MODEL_PATH` is set; a missing required detector stops delivery before any public write. Use a CPU plate detector on the same views by default. `blur=false` gives `not_run` with reason `disabled by owner`. The result never says `blurred` when no detector ran.
 - `nadir`: `{mode, applied, radius_deg, fill_fraction}`; writes `assets.fill_mask_url`.
 - `depth`: `{status: written|not_run, reason?}`; writes `assets.depth_url`.
 - `PanoPreprocessResult {scene_id, kind: full|partial, level|None, privacy, nadir|None, depth|None, derive: PanoDeriveResult}`.
@@ -178,7 +231,7 @@
 - `inpaint.py`: `InpaintProvider(Protocol) {name; inpaint(image_bgr, mask_u8) -> image_bgr}`; `OpenCvInpaintProvider` (`cv2.inpaint`, TELEA, radius 5); `LamaInpaintProvider` (slot: raises `ProviderUnavailableError`). A caller that gets the error falls back to OpenCV and adds the `inpaint_fallback` flag.
 - `depth.py`: `DepthProvider(Protocol) {name; estimate(equirect_bgr) -> DepthResult(depth_m: float32 H×W, metric: bool)}`; `FakeDepthProvider` (analytic depth of a box room around the camera: half sizes 2.0 × 1.5 m, floor 1.5 m below, ceiling 1.3 m above; metric); `Da2DepthProvider` (slot).
 - `pose.py`: `PoseProvider(Protocol) {name; estimate(inputs: list[PosePanoInput]) -> PoseEstimate | None}`; `PosePanoInput {scene_id, image_bgr (1024×512), depth_m | None}`; `PoseEstimate {method, positions: {scene_id: (x, y, z)} (any scale, +y up), headings_deg: {scene_id: plan bearing of yaw 0}, camera_height: {scene_id: float} | None (pose units), confidence}`; `FakePoseProvider(layout | None, scale = 0.37)`; `PanoVggtPoseProvider` (slot).
-- `privacy.py`: `PrivacyDetector(Protocol) {name; detect(image_bgr) -> list[Detection(kind: face|plate, box: (x, y, w, h), score)]}`; `CpuPrivacyDetector(model_path)` (YuNet through `cv2.FaceDetectorYN`, score ≥ 0.7, faces only); `FakePrivacyDetector(boxes)`; `EgoBlurDetector` (slot). The preprocess code runs the detector on 6 cube faces and 8 horizon views (90° FOV, 1024 px) and maps boxes back to the equirect.
+- `privacy.py`: `PrivacyDetector(Protocol) {name; detect(image_bgr) -> list[Detection(kind: face|plate, box: (x, y, w, h), score)]}`; `CpuPrivacyDetector(model_path)` (YuNet through `cv2.FaceDetectorYN`, score ≥ 0.7 for faces, and an OpenCV plate detector); `FakePrivacyDetector(boxes)`; `EgoBlurDetector` (slot). The preprocess code runs the detector on 6 cube faces and 8 horizon views (90° FOV, 1024 px) and maps boxes back to the equirect.
 
 ### Location rules (`app/services/tour/locations.py`)
 
@@ -461,13 +514,13 @@
 - Test: `tests/unit/services/tour_media/_room.py` (helper: ray-cast a box room equirect with vertical stripes and a known tilt), `tests/unit/services/tour_media/test_preprocess_ops.py`, `tests/unit/services/tour_media/providers/test_depth_privacy.py`, `tests/unit/services/tour_media/test_preprocess_job.py`, `tests/api/test_scene_preprocess.py`.
 
 **Interfaces:**
-- Handler: take `_DERIVE_SLOT` once (the handler is the only code that takes it) → read the original (≤ 200 MiB) → decode (HEIC too) → classify → steps (see "Preprocess") → depth PNG to `{base}/depth.png` and fill mask to `{base}/fill_mask.png` (public, immutable) → `derive_scene_from_image(...)` (no slot inside) with `scene_updates` that add `capture_meta.preprocess`, `assets.depth_url`, `assets.fill_mask_url`, `assets.coverage` → `PanoPreprocessResult`. A detector or depth provider that raises `ProviderUnavailableError` gives `not_run` with a reason; it does not fail the job. Plates are always `not_run` on the CPU detector (no licence-safe CPU plate detector; the EgoBlur slot is NOT-RUN). Faces run only when `TOUR_FACE_DETECTOR_MODEL_PATH` names a YuNet file; never commit the weights.
+- Handler: take `_DERIVE_SLOT` once (the handler is the only code that takes it) → read the original (≤ 200 MiB) → decode (HEIC too) → classify → steps (see "Preprocess") → depth PNG to `{base}/depth.png` and fill mask to `{base}/fill_mask.png` (public, immutable) → `derive_scene_from_image(...)` (no slot inside) with `scene_updates` that add `capture_meta.preprocess`, `assets.depth_url`, `assets.fill_mask_url`, `assets.coverage` → `PanoPreprocessResult`. A detector or depth provider that raises `ProviderUnavailableError` gives `not_run` with a reason; it does not fail the job. Use the CPU fallback for both faces and plates. Never commit weights.
 - Failures follow the Scene failure rule: `NonRetryableJobError` (`INSTA360_EXPORT_REQUIRED: …`, `NOT_A_PANORAMA: …`) and every retryable error call `record_scene_failure` with the coded message, so a new scene that fails never stays "processing". `enqueue_preprocess` sets the scene's `processing_error` to NULL in its transaction.
 - Re-run route: the scene must be the caller's and have `assets.original.key` (else 409 `SCENE_HAS_NO_ORIGINAL`); a scene of a deleted tour is 404.
 
 - [ ] **Step 1: Write the failing tests.**
   - Ops: `test_tilt_estimate_recovers_known_tilt` (box room, pitch 4°, roll −3°, error < 0.5°), `test_rotate_equirect_round_trip`, `test_blur_changes_only_detected_regions`, `test_blur_box_across_dateline`, `test_nadir_inpaint_mask_radius`, `test_nadir_logo_patch`, `test_depth_png_round_trip_mm`, `test_floor_height_from_fake_depth` (1.5 ± 0.02 m).
-  - Providers: `test_fake_depth_box_room`, `test_da2_slot_unavailable`, `test_cpu_detector_without_model_reports_not_run`, `test_yunet_adapter_maps_boxes` (`cv2.FaceDetectorYN.create` mocked), `test_egoblur_slot_unavailable`.
+  - Providers: `test_fake_depth_box_room`, `test_da2_slot_unavailable`, `test_cpu_detector_with_default_settings`, `test_yunet_adapter_maps_boxes` (`cv2.FaceDetectorYN.create` mocked), `test_egoblur_slot_unavailable`.
   - Job: `test_preprocess_then_derive_in_one_job` (scene ready, one revision folder), `test_preprocess_job_completes_through_worker` (one `pano_preprocess` job through `Worker.run_once` inside `asyncio.wait_for(…, timeout=120)`: the job ends `completed`; a nested slot take would hang and fail the timeout), `test_privacy_status_never_blurred_without_detector`, `test_fake_detector_blurs_and_counts`, `test_depth_url_written_with_fake_provider`, `test_partial_skips_level_nadir_depth`, `test_gpano_pose_used_for_level`, `test_stitch_chains_preprocess_with_blur_only`, `test_failed_preprocess_records_coded_processing_error` (new scene, dual fisheye: `processing_error` starts with `INSTA360_EXPORT_REQUIRED:`).
   - API: `test_from_upload_default_enqueues_preprocess`, `test_from_upload_all_steps_off_enqueues_derive`, `test_batch_items_enqueue_preprocess`, `test_rerun_preprocess_route_owner_only`, `test_rerun_without_r2_original_409`; the updated limits test (`preprocess` limit).
 - [ ] **Step 2: Run.** Expect FAIL.
@@ -566,23 +619,23 @@
 ## NOT-RUN (cannot run here; report each with its reason)
 
 1. **LaMa inpaint, EgoBlur, DA-2 depth, PanoVGGT poses.** No weights and no CUDA here; the brief forbids weights in git and live model downloads in tests. Slots exist; tests use fakes and the OpenCV fallback.
-2. **YuNet face detection on real photos.** The weights file is not in the repo (model weights may not be committed). The adapter is tested with a mocked `cv2.FaceDetectorYN`. Deploy must supply `TOUR_FACE_DETECTOR_MODEL_PATH`.
-3. **Plate blur.** No licence-safe CPU plate detector; plates stay `not_run` until EgoBlur runs.
-4. **Stitch at 8192 on the Railway worker** (time, memory). Tests run at width 1024; Task 10 may record one local 8192 run on this Mac.
+2. **YuNet on property photos.** Keep weights out of git. Test the adapter with a mock. Install the MIT model at a fixed checksum in the worker image and set `TOUR_FACE_DETECTOR_MODEL_PATH`. A local probe found one face at four resolutions on a public sample photo.
+3. **Plate blur on site.** Test the CPU detector on property photos with the owner. EgoBlur remains a slot.
+4. **Stitch at 8192 on the Railway worker** (time, memory). Tests run at width 1024; Task 10 may record one local 8192 run on this Linux host.
 5. **Real captures** (iPhone mode A and B, Android mode B) and the M1.0/M5 device gate. Synthetic fixtures only; the M5 gate table stays empty.
 6. **Hugin CLI fallback** (design M1.3). GPL tool for the GPU image; not built in P1.
 7. **Live Agnes calls** (room types, the LLM doorway graph, the evaluation on the 111 seed properties). Tests mock the provider; the live evaluation needs the key and network.
 8. **Real Cloudflare R2** (presigned PUT, multipart, ranged GET, CORS for `capture_frame`). Moto covers the S3 API only.
 9. **Live Cloudinary** variants of partial and HEIC scenes. Tests mock the SDK.
 10. **Real Insta360 `.insp` files and real iPhone Pano files.** Synthetic dual-fisheye and wide images only.
-11. **Hosted Supabase migrations and Railway deploys.** The brief prohibits them.
+11. **Hosted Supabase migrations and Railway deploys.** These actions require specific approval.
 12. **Client rendering** (PSV `panoData` from `assets.coverage`, depth measure tool, minimap). Web and mobile lanes.
 
 ## Open items for the user
 
 - Credit costs: `pano_preprocess` is 0 (privacy steps should not need credits); `pano_stitch_v3` stays 5 per waypoint. Both provisional.
-- Face model: deploy needs the YuNet ONNX file (MIT, OpenCV Zoo) at `TOUR_FACE_DETECTOR_MODEL_PATH`. Without it, uploads show `faces: not_run`.
-- Plate blur waits for EgoBlur on the GPU worker.
+- Face model: deploy needs the YuNet ONNX file (MIT, OpenCV Zoo) at `TOUR_FACE_DETECTOR_MODEL_PATH`. The detector must run if the user requests blur.
+- The CPU detector covers plates. Check detection quality with consent on a real property.
 - HEIC uses `pi-heif` (BSD-3 code; its wheels bundle LGPL-3 libheif and libde265). Confirm that LGPL wheels are acceptable for the server image.
 - The public tour response shows the tour GPS and heading. Decide if owners need a "hide location" switch.
 - Partial panoramas have no tiles. The "fill the rest with AI" variant is not in P1.
@@ -644,7 +697,7 @@ Found in Task 1 (2026-12-21):
 - **D3 (one quality gate).** Keep `panorama.validate_equirect` (the `stitch.py` gate) and add `main_component_fraction ≥ 0.5`. A gate failure writes the final status from the handler (as `stitch.py` does), so the result keeps the quality block.
 - **D4 (HEIC).** WS0 D10 removed HEIC until a decoder had a licence check. Decoder: `pi-heif` (decode only; BSD-3 code, LGPL-3 libraries in the wheels, dynamically loaded). Task 6 reads the upstream licence files before it adds the package and records the version here. If the check fails, Task 6 keeps HEIC refused and records why.
 - **D5 (partial panoramas).** `PublicScene` has no `capture_meta`, so the covered angles also go to the public `assets.coverage`. `capture_meta.covered_yaw_deg` and `covered_pitch_deg` stay for the owner. Partial scenes get a padded 2:1 VR texture and no tiles.
-- **D6 (face and plate fallback).** The CPU fallback is YuNet for faces, from a configured weights path. Plates stay `not_run`. A missing detector gives `not_run`, never `blurred`.
+- **D6 (face and plate fallback).** The CPU fallback is YuNet for faces, from a configured weights path. Run a CPU plate detector. Use `not_run` for an explicit opt-out. A missing required detector stops delivery.
 - **D7 (`PlanSource.panoramas`).** No existing value fits a plan estimated from panoramas. `ADD VALUE` is in its own migration file.
 - **D8 (property link).** The P0 rule stays on `PATCH /tours/{id}`. The new `PUT /tours/{id}/property` adds the admin path that `_ensure_tour_ownership` blocks, and checks `tour.user_id` (not the caller) against `properties.owner_id`.
 - **D9 (capture tour).** A session names its tour at create time (given, or made by the server), because upload tickets and the storage prefix belong to a tour. Frames use the P0 ticket route with the new kind `capture_frame`; there is no second upload route.
