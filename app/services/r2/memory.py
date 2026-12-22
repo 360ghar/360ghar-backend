@@ -173,6 +173,15 @@ class InMemoryObjectStore:
             raise ObjectTooLargeError(f"{key} is larger than {max_bytes} bytes")
         return stored.data
 
+    async def get_range(self, bucket: str, key: str, *, start: int, length: int) -> bytes:
+        """Read at most length bytes, starting at a zero-based offset."""
+        if start < 0 or length <= 0:
+            raise ValueError("Invalid byte range")
+        stored = self.objects.get((bucket, key))
+        if stored is None:
+            raise ObjectNotFoundError(key)
+        return stored.data[start : start + length]
+
     async def head(self, bucket: str, key: str) -> ObjectInfo | None:
         stored = self.objects.get((bucket, key))
         if stored is None:

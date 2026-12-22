@@ -136,6 +136,8 @@ class ObjectStore(Protocol):
 
     async def get_bytes(self, bucket: str, key: str, *, max_bytes: int) -> bytes: ...
 
+    async def get_range(self, bucket: str, key: str, *, start: int, length: int) -> bytes: ...
+
     async def head(self, bucket: str, key: str) -> ObjectInfo | None: ...
 
     async def delete_object(self, bucket: str, key: str) -> None: ...
@@ -353,6 +355,31 @@ class S3ObjectStore:
             if len(data) > max_bytes:
                 raise ObjectTooLargeError(f"{key} is larger than {max_bytes} bytes")
             return data
+
+        return await asyncio.to_thread(_read)
+
+    async def get_range(self, bucket: str, key: str, *, start: int, length: int) -> bytes:
+        """Read at most length bytes, starting at a zero-based offset."""
+        if start < 0 or length <= 0:
+            raise ValueError("Invalid byte range")
+        from botocore.exceptions import ClientError
+
+        def _read() -> bytes:
+            try:
+                response = self.client.get_object(
+                    Bucket=bucket, Key=key, Range=f"bytes={start}-{start + length - 1}"
+                )
+            except ClientError as exc:
+                if _error_code(exc) in _MISSING_CODES:
+                    raise ObjectNotFoundError(key) from exc
+                if _error_code(exc) in {"InvalidRange", "416"}:
+                    return b""
+                raise
+            body = response["Body"]
+            try:
+                return cast(bytes, body.read(length))
+            finally:
+                body.close()
 
         return await asyncio.to_thread(_read)
 

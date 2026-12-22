@@ -17,6 +17,7 @@ from app.schemas.tour_uploads import (
     TourUploadAbort,
     TourUploadComplete,
     TourUploadCreate,
+    TourUploadRefresh,
     TourUploadResult,
     TourUploadTicket,
 )
@@ -39,7 +40,7 @@ _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
         404: {"description": "Not a tour of the caller."},
         422: {
             "description": "The file type or size is not allowed for the kind "
-            "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
+            "(codes INSTA360_EXPORT_REQUIRED, UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
         },
         **_NOT_CONFIGURED,
     },
@@ -55,12 +56,30 @@ async def create_tour_upload(
 
     A file of at most 100 MiB gets one PUT URL. A larger file gets a multipart
     upload with 64 MiB parts; all part URLs come in this response. Limits:
-    pano_original 200 MiB (JPEG, PNG, WebP; no HEIC), video 4 GiB (MP4,
+    pano_original 200 MiB (JPEG, PNG, WebP, HEIC or HEIF), video 4 GiB (MP4,
     QuickTime), capture_log 500 MiB (ZIP), floor_plan 50 MiB (raster image or
     PDF), roomplan 200 MiB (JSON, USDZ), capture_frame 50 MiB (JPEG; one frame
     of a capture session).
     """
     return await upload_service.create_upload_ticket(
+        db, tour_id=tour_id, user_id=current_user.id, data=body
+    )
+
+
+@router.post(
+    "/{tour_id}/uploads/refresh",
+    response_model=TourUploadTicket,
+    summary="Renew the part URLs for an upload",
+    responses={404: {"description": "Unknown tour or key."}, **_NOT_CONFIGURED},
+)
+async def refresh_tour_upload(
+    tour_id: str,
+    body: TourUploadRefresh,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> TourUploadTicket:
+    """Keep the ETags of completed parts. PUT only the missing parts to the new URLs."""
+    return await upload_service.refresh_upload_ticket(
         db, tour_id=tour_id, user_id=current_user.id, data=body
     )
 
@@ -74,7 +93,7 @@ async def create_tour_upload(
         409: {"description": "The file is not in storage (code UPLOAD_NOT_IN_STORAGE)."},
         422: {
             "description": "The stored file breaks the limits of its kind. It is deleted "
-            "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
+            "(codes INSTA360_EXPORT_REQUIRED, UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
         },
         **_NOT_CONFIGURED,
     },

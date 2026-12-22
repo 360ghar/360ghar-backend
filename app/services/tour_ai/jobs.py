@@ -35,6 +35,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.config import settings
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
@@ -529,6 +530,20 @@ async def claim_next_job(
     """
     if not queues:
         return None
+    # A copy cannot spend attempts while its panorama is still being stitched.
+    # A failed or missing source releases it too, so the worker reports the failure.
+    parent = aliased(AIJob)
+    waiting = (
+        select(parent.id)
+        .where(
+            parent.id == AIJob.payload["awaiting_stitch_job_id"].as_string(),
+            parent.user_id == AIJob.user_id,
+            parent.job_type == AIJobType.pano_stitch_v3.value,
+            parent.status.in_([_PENDING, _PROCESSING]),
+        )
+        .correlate(AIJob)
+        .exists()
+    )
     row = (
         await db.execute(
             select(AIJob, func.now())
@@ -537,6 +552,7 @@ async def claim_next_job(
                 AIJob.payload.is_not(None),
                 AIJob.queue.in_(list(queues)),
                 AIJob.run_after <= func.now(),
+                ~waiting,
             )
             .order_by(AIJob.run_after, AIJob.created_at)
             .limit(1)

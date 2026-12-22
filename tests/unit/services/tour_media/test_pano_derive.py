@@ -487,3 +487,83 @@ async def test_explicit_expectation_rejects_a_new_derived_image(
     with pytest.raises(NonRetryableJobError, match="replaced"):
         await derive.run_pano_derive(ctx)
     assert (await _scene(db_session, scene.id)).image_url.endswith("another.jpg")
+
+
+async def test_heic_original_derives(db_session, test_user, store, cloudinary):
+    from tests.fixtures.intake import HEIC
+
+    _, scene, key, ctx = await _setup(db_session, test_user, store, width=64, height=32)
+    await store.put_bytes(store.private_bucket, key, HEIC.read_bytes(), content_type="image/heic")
+    result = await derive.run_pano_derive(ctx)
+    assert (result["width"], result["height"]) == (64, 32)
+    assert (await _scene(db_session, scene.id)).assets["original"]["content_type"] == "image/heic"
+
+
+async def test_partial_pano_has_coverage_padded_vr_and_no_tiles(
+    db_session, test_user, store, cloudinary
+):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=800, height=200)
+    result = await derive.run_pano_derive(ctx)
+    assert result["tile_count"] == 0
+    stored = await _scene(db_session, scene.id)
+    assert stored.assets["coverage"]["estimated"]
+    assert stored.assets["tiles"] is None
+    data = await store.get_bytes(
+        store.public_bucket, result["vr_url"].removeprefix(MEDIA + "/"), max_bytes=1000000
+    )
+    with Image.open(io.BytesIO(data)) as vr:
+        assert vr.width == 2 * vr.height
+        assert max(vr.getpixel((0, 0))) < 5
+        assert max(vr.getpixel((vr.width // 2, vr.height // 2))) > 150
+
+
+async def test_dual_fisheye_job_fails_with_code(db_session, test_user, store, cloudinary):
+    from tests.fixtures.intake import panorama
+
+    _, scene, key, ctx = await _setup(db_session, test_user, store, width=400, height=200)
+    await store.put_bytes(store.private_bucket, key, panorama(dual=True), content_type="image/jpeg")
+    with pytest.raises(NonRetryableJobError, match="^INSTA360_EXPORT_REQUIRED:"):
+        await derive.run_pano_derive(ctx)
+    assert (await _scene(db_session, scene.id)).processing_error.startswith(
+        "INSTA360_EXPORT_REQUIRED:"
+    )
+    assert not store.keys(store.public_bucket)
+
+
+async def test_copied_job_cannot_read_another_owners_key(
+    db_session, test_user, test_user_2, store, cloudinary
+):
+    _, scene, key, ctx = await _setup(db_session, test_user, store, width=512, height=256)
+    other = Tour(
+        id=str(uuid.uuid4()), user_id=test_user_2.id, title="Other", storage_prefix=OTHER_PREFIX
+    )
+    db_session.add(other)
+    foreign = key.replace(PREFIX, OTHER_PREFIX)
+    await store.put_bytes(
+        store.private_bucket, foreign, _image_bytes(512, 256), content_type="image/jpeg"
+    )
+    scene.assets = {"original": {"key": foreign}}
+    ctx.payload.update(original_key=foreign, copy_source_tour_id=other.id)
+    job = await db_session.get(AIJob, ctx.job_id)
+    job.input_ref = foreign
+    job.payload = dict(ctx.payload)
+    await db_session.commit()
+    with pytest.raises(NonRetryableJobError, match="SOURCE_UNAVAILABLE"):
+        await derive.run_pano_derive(ctx)
+    assert not store.keys(store.public_bucket)
+    assert not cloudinary.upload_file.called
+
+
+async def test_full_decode_recovers_gps_missing_in_header(db_session, test_user, store, cloudinary):
+    from app.models.tours import TourLocation
+    from tests.fixtures.intake import panorama
+
+    tour, scene, key, ctx = await _setup(db_session, test_user, store, width=512, height=256)
+    await store.put_bytes(store.private_bucket, key, panorama(gps="SW"), content_type="image/jpeg")
+    ctx.payload["intake"] = None
+    await derive.run_pano_derive(ctx)
+    anchor = await db_session.scalar(select(TourLocation).where(TourLocation.tour_id == tour.id))
+    assert anchor.latitude == pytest.approx(-28.6)
+    assert (await _scene(db_session, scene.id)).scene_metadata["gps"]["longitude"] == pytest.approx(
+        -77.2
+    )

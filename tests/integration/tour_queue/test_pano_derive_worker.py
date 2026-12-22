@@ -24,7 +24,7 @@ from app.models.enums import AIJobQueue, AIJobStatus, TourStatus, TourVisibility
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour import SceneFromUpload
 from app.services.r2 import InMemoryObjectStore, set_object_store
-from app.services.tour_media import derive
+from app.services.tour_media import derive, intake_service
 from app.worker.runner import Worker
 
 pytestmark = pytest.mark.asyncio
@@ -101,7 +101,7 @@ async def _queued_scene(
         store.private_bucket, key, _jpeg(width, height), content_type="image/jpeg"
     )
     async with factory() as db:
-        scene, job = await derive.create_scene_from_upload(
+        scene, job = await intake_service.create_scene_from_upload(
             db, tour_id=tour_id, user_id=user.id, data=SceneFromUpload(original_key=key)
         )
         return scene.id, job.id
@@ -142,8 +142,11 @@ async def test_worker_fails_a_non_equirect_original_without_retry(
     committed_session_factory, committed_user, store, cloudinary, bg_sessions
 ):
     scene_id, job_id = await _queued_scene(
-        committed_session_factory, committed_user, store, 1500, 1000
+        committed_session_factory, committed_user, store, 2000, 1000
     )
+    # A replacement after a valid header probe still fails the worker check.
+    [key] = store.keys(store.private_bucket)
+    await store.put_bytes(store.private_bucket, key, _jpeg(1500, 1000), content_type="image/jpeg")
 
     assert await _worker(committed_session_factory).run_once() is True
     # No retry is queued for a file that a retry cannot fix.
@@ -183,7 +186,7 @@ async def test_parallel_uploads_to_one_tour_get_distinct_order_indexes(
         await store.put_bytes(store.private_bucket, key, _jpeg(64, 32), content_type="image/jpeg")
         keys.append(key)
 
-    real_check = derive.require_stored_upload
+    real_check = intake_service.require_stored_upload
     arrived: list[str] = []
     both_checked = asyncio.Event()
 
@@ -197,7 +200,7 @@ async def test_parallel_uploads_to_one_tour_get_distinct_order_indexes(
 
     async def upload(key: str) -> int:
         async with committed_session_factory() as db:
-            scene, _ = await derive.create_scene_from_upload(
+            scene, _ = await intake_service.create_scene_from_upload(
                 db,
                 tour_id=tour_id,
                 user_id=committed_user.id,
@@ -205,7 +208,101 @@ async def test_parallel_uploads_to_one_tour_get_distinct_order_indexes(
             )
             return scene.order_index
 
-    with patch.object(derive, "require_stored_upload", check_then_wait):
+    with patch.object(intake_service, "require_stored_upload", check_then_wait):
         orders = await asyncio.gather(*(upload(key) for key in keys))
 
     assert sorted(orders) == [0, 1]
+
+
+async def test_copy_pending_upload_gets_own_derive_and_prefix(
+    committed_session_factory, committed_user, store, cloudinary, bg_sessions
+):
+    from app.services.tour.tours import duplicate_tour
+
+    factory = committed_session_factory
+    scene_id, main_id = await _queued_scene(factory, committed_user, store, 1024, 512)
+    async with factory() as db:
+        main = await db.get(AIJob, main_id)
+        copy = await duplicate_tour(db, main.tour_id, committed_user.id)
+        [copied] = copy.scenes
+        duplicate = await db.scalar(select(AIJob).where(AIJob.scene_id == copied.id))
+        assert duplicate and duplicate.job_type == "pano_derive"
+        assert duplicate.input_ref == main.input_ref and duplicate.cost_credits == 0
+        assert copy.storage_prefix and copy.storage_prefix != PREFIX
+        copy2 = await duplicate_tour(db, copy.id, committed_user.id)
+        [copied2] = copy2.scenes
+    worker = _worker(factory)
+    for _ in range(3):
+        assert await worker.run_once()
+    stored, job = await _rows(factory, copied.id, duplicate.id)
+    assert job.status == "completed", job.error_message
+    assert stored.image_url and copy.storage_prefix in stored.vr_url
+    async with factory() as db:
+        assert (await db.get(Scene, copied2.id)).image_url
+        assert (await db.get(Scene, scene_id)).image_url != stored.image_url
+
+
+async def test_pending_copy_fails_when_stitch_is_cancelled(
+    committed_session_factory, committed_user, store, cloudinary, bg_sessions
+):
+    from app.models.enums import AIJobType
+    from app.services.tour.tours import duplicate_tour
+    from app.services.tour_ai.jobs import cancel_ai_job, enqueue_job
+
+    factory = committed_session_factory
+    uid = committed_user.id
+    async with factory() as db:
+        tour = Tour(
+            id=str(uuid.uuid4()),
+            user_id=uid,
+            title="Before stitch",
+            status=TourStatus.draft,
+            storage_prefix=PREFIX,
+        )
+        scene = Scene(
+            id=str(uuid.uuid4()), tour_id=tour.id, image_url="", order_index=0, is_processed=False
+        )
+        db.add_all([tour, scene])
+        await db.flush()
+        parent = await enqueue_job(
+            db,
+            user_id=uid,
+            tour_id=tour.id,
+            scene_id=scene.id,
+            job_type=AIJobType.pano_stitch_v3,
+            charge=False,
+        )
+        copy = await duplicate_tour(db, tour.id, uid)
+        [child] = copy.scenes
+        job = await db.scalar(select(AIJob).where(AIJob.scene_id == child.id))
+        assert job and job.payload["awaiting_stitch_job_id"] == parent.id
+        await cancel_ai_job(db, parent.id, uid)
+    assert await _worker(factory).run_once()
+    stored, completed = await _rows(factory, child.id, job.id)
+    assert completed.status == "failed" and completed.attempts == 1
+    assert stored.processing_error.startswith("SOURCE_STITCH_FAILED:")
+    assert not stored.image_url and not store.keys(store.public_bucket)
+
+
+async def test_parallel_retry_returns_same_scene_and_job(
+    committed_session_factory, committed_user, store
+):
+    factory = committed_session_factory
+    tid = str(uuid.uuid4())
+    async with factory() as db:
+        db.add(
+            Tour(id=tid, user_id=committed_user.id, title="Lost response", storage_prefix=PREFIX)
+        )
+        await db.commit()
+    key = f"t/{PREFIX}/originals/{uuid.uuid4().hex}.jpg"
+    await store.put_bytes(store.private_bucket, key, _jpeg(320, 160), content_type="image/jpeg")
+
+    async def submit():
+        async with factory() as db:
+            scene, job = await intake_service.create_scene_from_upload(
+                db, tour_id=tid, user_id=committed_user.id, data=SceneFromUpload(original_key=key)
+            )
+            return scene.id, job.id
+
+    left, right = await asyncio.gather(submit(), submit())
+    assert left == right

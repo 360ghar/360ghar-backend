@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from time import perf_counter
 from typing import Any
-from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -30,6 +29,7 @@ from app.services.tour_ai.job_registry import JobContext, NonRetryableJobError
 from app.services.tour_ai.jobs import AIJobCancelledError, enqueue_job, update_job_status
 from app.services.tour_ai.panorama import validate_equirect
 from app.services.tour_media import uploads
+from app.services.tour_media.copies import stitch_original_key
 from app.services.tour_media.derive import derive_revision, record_scene_failure
 from app.services.tour_media.media_target import (
     SceneImageReplacedError,
@@ -197,7 +197,7 @@ def _stitch(frames: list[StitchV3Frame], width: int) -> tuple[StitchV3Quality, b
 async def _save(
     store: ObjectStore, prefix: str, scene_id: str, job_id: str, jpeg: bytes, mask: bytes | None
 ) -> tuple[str, str | None]:
-    key = keys.upload_key(prefix, TourUploadKind.pano_original, uuid4().hex, "jpg")
+    key = stitch_original_key(prefix, job_id)
     await store.put_bytes(store.private_bucket, key, jpeg, content_type="image/jpeg")
     if mask is None:
         return key, None

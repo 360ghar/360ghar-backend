@@ -2,9 +2,11 @@
 Image Processing Service for 360 Tour panoramas.
 Uses Pillow for thumbnail generation, format conversion, and EXIF extraction.
 """
+
 from __future__ import annotations
 
 import io
+import math
 from typing import TYPE_CHECKING, Any
 
 from app.core.logging import get_logger
@@ -296,13 +298,21 @@ def extract_exif(image_bytes: bytes) -> dict[str, Any]:
 
                 # GPS data
                 elif tag_name == "GPSInfo":
-                    exif_data["gps"] = _parse_gps_info(value)
+                    exif_data["gps"] = _parse_gps_info(raw_exif.get_ifd(0x8825))
 
             return exif_data
 
     except Exception as e:
         logger.warning("EXIF extraction failed (non-critical): %s", e)
         return exif_data
+
+
+def read_image_gps(img: PILImage) -> dict[str, float]:
+    """Read GPS from an open image when its EXIF did not fit in a header probe."""
+    try:
+        return _parse_gps_info(img.getexif().get_ifd(0x8825))
+    except (TypeError, ValueError, KeyError, OSError, IndexError, OverflowError):
+        return {}
 
 
 def _parse_gps_info(gps_info: dict) -> dict[str, Any]:
@@ -321,7 +331,7 @@ def _parse_gps_info(gps_info: dict) -> dict[str, Any]:
         # Parse latitude
         if "GPSLatitude" in gps_tags and "GPSLatitudeRef" in gps_tags:
             lat = _convert_to_degrees(gps_tags["GPSLatitude"])
-            if lat is not None:
+            if lat is not None and 0 <= lat <= 90 and gps_tags["GPSLatitudeRef"] in ("N", "S"):
                 if gps_tags["GPSLatitudeRef"] == "S":
                     lat = -lat
                 gps_data["latitude"] = lat
@@ -329,7 +339,7 @@ def _parse_gps_info(gps_info: dict) -> dict[str, Any]:
         # Parse longitude
         if "GPSLongitude" in gps_tags and "GPSLongitudeRef" in gps_tags:
             lon = _convert_to_degrees(gps_tags["GPSLongitude"])
-            if lon is not None:
+            if lon is not None and 0 <= lon <= 180 and gps_tags["GPSLongitudeRef"] in ("E", "W"):
                 if gps_tags["GPSLongitudeRef"] == "W":
                     lon = -lon
                 gps_data["longitude"] = lon
@@ -337,21 +347,24 @@ def _parse_gps_info(gps_info: dict) -> dict[str, Any]:
         # Parse altitude
         if "GPSAltitude" in gps_tags:
             alt = float(gps_tags["GPSAltitude"])
-            if gps_tags.get("GPSAltitudeRef", 0) == 1:
+            if gps_tags.get("GPSAltitudeRef", 0) in (1, b"\x01"):
                 alt = -alt
-            gps_data["altitude"] = alt
+            if math.isfinite(alt):
+                gps_data["altitude"] = alt
 
     except Exception as e:
         logger.warning("GPS parsing failed (non-critical): %s", e)
 
-    return gps_data
+    return gps_data if "latitude" in gps_data and "longitude" in gps_data else {}
 
 
 def _convert_to_degrees(value) -> float | None:
     """Convert GPS coordinates to degrees."""
     try:
-        d, m, s = value
-        return float(d) + float(m) / 60 + float(s) / 3600
+        d, m, s = map(float, value)
+        if d < 0 or not (0 <= m < 60 and 0 <= s < 60):
+            return None
+        return d + m / 60 + s / 3600
     except (TypeError, ValueError):
         return None
 
@@ -416,7 +429,10 @@ def validate_360_panorama(image_bytes: bytes, tolerance: float = 0.1) -> bool:
         is_valid = abs(actual_ratio - expected_ratio) <= tolerance
 
         if not is_valid:
-            logger.warning("Image aspect ratio %f deviates from expected 2:1 ratio. May not be a valid 360 panorama.", actual_ratio)
+            logger.warning(
+                "Image aspect ratio %f deviates from expected 2:1 ratio. May not be a valid 360 panorama.",
+                actual_ratio,
+            )
 
         return is_valid
 
@@ -459,7 +475,12 @@ def get_image_info(
             is_360 = abs(aspect_ratio - expected_ratio) <= 0.1
             raw_exif = img.getexif()
 
-            exif_data: dict[str, Any] = {"camera": {}, "gps": {}, "datetime": None, "software": None}
+            exif_data: dict[str, Any] = {
+                "camera": {},
+                "gps": {},
+                "datetime": None,
+                "software": None,
+            }
             if raw_exif:
                 for tag_id, value in raw_exif.items():
                     tag_name = TAGS.get(tag_id, str(tag_id))
@@ -484,7 +505,7 @@ def get_image_info(
                     elif tag_name == "Software":
                         exif_data["software"] = str(value)
                     elif tag_name == "GPSInfo":
-                        exif_data["gps"] = _parse_gps_info(value)
+                        exif_data["gps"] = _parse_gps_info(raw_exif.get_ifd(0x8825))
 
             return {
                 "width": width,

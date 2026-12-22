@@ -1,4 +1,4 @@
-"""Replay calibrated frames from registration to the final scene through two real worker claims."""
+"""Replay calibrated frames from registration to the final scene and a copy through real worker claims."""
 
 from __future__ import annotations
 
@@ -84,6 +84,13 @@ async def test_capture_to_scene_end_to_end(
         result = await completion.complete_session(db, sid, uid)
         [item] = result["processing"]["items"]
         assert result["status"] == "processing" and item["frame_count"] == 25
+        from app.services.tour.tours import duplicate_tour
+
+        duplicate = await duplicate_tour(db, created["tour_id"], uid)
+        [copy_scene] = duplicate.scenes
+        copy_job = await db.scalar(select(AIJob).where(AIJob.scene_id == copy_scene.id))
+        assert copy_job and copy_job.job_type == "pano_derive"
+        assert copy_job.payload["awaiting_stitch_job_id"] == item["job_id"]
     spec = get_job_spec(AIJobType.pano_stitch_v3)
     assert spec.handler is handlers.handle_pano_stitch_v3
     with registry_override(spec, get_job_spec(AIJobType.pano_derive)):
@@ -98,7 +105,13 @@ async def test_capture_to_scene_end_to_end(
                 refreshed["processing"]["items"][0]["next_job_id"] == parent.result["next_job_id"]
             )
         assert await worker.run_once()
+        assert await worker.run_once()
     async with factory() as db:
+        finished = await db.get(AIJob, copy_job.id)
+        assert finished.status == "completed", finished.error_message
+        completed_copy = await db.get(Scene, copy_scene.id)
+        assert completed_copy.image_url and completed_copy.capture_meta["quality"]["passed"]
+        assert completed_copy.assets["original"]["key"] == parent.result["original_key"]
         child = await db.get(AIJob, parent.result["next_job_id"])
         assert child.status == "completed", child.error_message
         scene = await db.scalar(select(Scene).where(Scene.id == item["scene_id"]))

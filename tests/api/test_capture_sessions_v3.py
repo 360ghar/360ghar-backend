@@ -142,6 +142,11 @@ async def test_register_private_key_and_check_metadata(user_client, db_session, 
     frame_response = await user_client.post(route, json=body)
     assert frame_response.status_code == 201, frame_response.text
     assert frame_response.json()["r2_key"] == key
+    abort = await user_client.post(
+        f"/api/v1/tours/{created['tour_id']}/uploads/abort", json={"key": key}
+    )
+    assert abort.status_code == 409
+    assert await store.head(store.private_bucket, key)
     body["metadata"]["unknown"] = 2
     assert (await user_client.post(route, json=body)).status_code == 422
     cancelled = await user_client.post(f"{URL}/{created['id']}/cancel")

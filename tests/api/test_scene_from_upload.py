@@ -24,6 +24,7 @@ from app.models.enums import (
 )
 from app.models.tours import AIJob, Scene, Tour
 from app.services.r2 import InMemoryObjectStore, set_object_store
+from tests.fixtures.intake import panorama
 
 pytestmark = pytest.mark.asyncio
 
@@ -72,10 +73,12 @@ async def _original(
     prefix: str = PREFIX,
     folder: str = "originals",
     content_type: str = "image/jpeg",
-    data: bytes = b"\xff\xd8\xff-jpeg",
+    data: bytes | None = None,
 ) -> str:
     key = f"t/{prefix}/{folder}/{uuid.uuid4().hex}.jpg"
-    await store.put_bytes(store.private_bucket, key, data, content_type=content_type)
+    await store.put_bytes(
+        store.private_bucket, key, panorama() if data is None else data, content_type=content_type
+    )
     return key
 
 
@@ -104,11 +107,11 @@ async def test_from_upload_refuses_a_tour_deleted_during_the_storage_check(
 
     from app.core.exceptions import TourNotFoundException
     from app.schemas.tour import SceneFromUpload
-    from app.services.tour_media import derive
+    from app.services.tour_media import intake_service
 
     tour = await _tour(db_session, test_user)
     key = await _original(store)
-    real_check = derive.require_stored_upload
+    real_check = intake_service.require_stored_upload
 
     async def check_then_delete(*args, **kwargs):
         info = await real_check(*args, **kwargs)
@@ -121,10 +124,10 @@ async def test_from_upload_refuses_a_tour_deleted_during_the_storage_check(
         return info
 
     with (
-        patch.object(derive, "require_stored_upload", check_then_delete),
+        patch.object(intake_service, "require_stored_upload", check_then_delete),
         pytest.raises(TourNotFoundException),
     ):
-        await derive.create_scene_from_upload(
+        await intake_service.create_scene_from_upload(
             db_session,
             tour_id=tour.id,
             user_id=test_user.id,
@@ -167,7 +170,11 @@ async def test_from_upload_creates_pending_scene_and_job(user_client, db_session
     assert scene["order_index"] == 5
     assert scene["title"] == "Hall"
     assert scene["provenance"] == "phone_stitch"
-    assert scene["capture_meta"] == {"method": "capture", "capture_mode": "A"}
+    assert scene["capture_meta"] == {
+        "method": "capture",
+        "capture_mode": "A",
+        "intake": {"kind": "full", "source": "aspect"},
+    }
     assert scene["position_m"] == {"x": 1.5, "y": 0.0, "z": -2.0, "estimated": True}
     assert (scene["heading_deg"], scene["floor_index"], scene["room_key"]) == (90.0, 1, "hall")
     assert scene["assets"]["original"]["key"] == key
@@ -182,7 +189,12 @@ async def test_from_upload_creates_pending_scene_and_job(user_client, db_session
     assert job["scene_id"] == scene["id"] and job["tour_id"] == tour.id
 
     row = (await db_session.execute(select(AIJob).where(AIJob.id == job["id"]))).scalar_one()
-    assert row.payload == {"scene_id": scene["id"], "original_key": key}
+    assert row.payload == {
+        "scene_id": scene["id"],
+        "original_key": key,
+        "expected_image_url": "",
+        "intake": {"kind": "full", "coverage": None},
+    }
     assert row.input_ref == key
     assert row.queue == AIJobQueue.cpu
     assert row.status == AIJobStatus.pending.value

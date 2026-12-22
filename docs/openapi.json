@@ -22638,13 +22638,81 @@
         ]
       }
     },
+    "/api/v1/tours/{tour_id}/scenes/from-uploads": {
+      "post": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Attach up to 50 uploaded panoramas",
+        "description": "Return the scene and job or a file error at each index. Retry with the same original key.",
+        "operationId": "create_scenes_from_uploads_api_v1_tours__tour_id__scenes_from_uploads_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneBatchFromUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneBatchDeriveResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/tours/{tour_id}/uploads": {
       "post": {
         "tags": [
           "tours"
         ],
         "summary": "Start a tour file upload",
-        "description": "Get presigned URLs to upload one file into the tour's private storage.\n\nA file of at most 100 MiB gets one PUT URL. A larger file gets a multipart\nupload with 64 MiB parts; all part URLs come in this response. Limits:\npano_original 200 MiB (JPEG, PNG, WebP; no HEIC), video 4 GiB (MP4,\nQuickTime), capture_log 500 MiB (ZIP), floor_plan 50 MiB (raster image or\nPDF), roomplan 200 MiB (JSON, USDZ), capture_frame 50 MiB (JPEG; one frame\nof a capture session).",
+        "description": "Get presigned URLs to upload one file into the tour's private storage.\n\nA file of at most 100 MiB gets one PUT URL. A larger file gets a multipart\nupload with 64 MiB parts; all part URLs come in this response. Limits:\npano_original 200 MiB (JPEG, PNG, WebP, HEIC or HEIF), video 4 GiB (MP4,\nQuickTime), capture_log 500 MiB (ZIP), floor_plan 50 MiB (raster image or\nPDF), roomplan 200 MiB (JSON, USDZ), capture_frame 50 MiB (JPEG; one frame\nof a capture session).",
         "operationId": "create_tour_upload_api_v1_tours__tour_id__uploads_post",
         "parameters": [
           {
@@ -22704,6 +22772,94 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tours/{tour_id}/uploads/refresh": {
+      "post": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Renew the part URLs for an upload",
+        "description": "Keep the ETags of completed parts. PUT only the missing parts to the new URLs.",
+        "operationId": "refresh_tour_upload_api_v1_tours__tour_id__uploads_refresh_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TourUploadRefresh"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TourUploadTicket"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown tour or key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "R2 storage is not configured (code R2_NOT_CONFIGURED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
                 }
               }
             }
@@ -69016,6 +69172,107 @@
         "title": "SceneAssets",
         "description": "Scene assets for the owner: the public assets and the private original."
       },
+      "SceneBatchDeriveResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SceneBatchItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SceneBatchDeriveResponse"
+      },
+      "SceneBatchError": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SceneBatchError"
+      },
+      "SceneBatchFromUpload": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SceneFromUpload"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SceneBatchFromUpload"
+      },
+      "SceneBatchItem": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "original_key": {
+            "type": "string",
+            "title": "Original Key"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scene"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AIJobBase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SceneBatchError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "original_key"
+        ],
+        "title": "SceneBatchItem"
+      },
       "SceneCameraSettings": {
         "properties": {
           "fov": {
@@ -69434,6 +69691,19 @@
             "maxLength": 500,
             "minLength": 1,
             "title": "Original Key"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
           },
           "title": {
             "anyOf": [
@@ -73702,6 +73972,42 @@
           "url"
         ],
         "title": "TourUploadPartUrl"
+      },
+      "TourUploadRefresh": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Key"
+          },
+          "multipart_upload_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Multipart Upload Id"
+          },
+          "content_type": {
+            "type": "string",
+            "maxLength": 127,
+            "minLength": 3,
+            "title": "Content Type"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "multipart_upload_id",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "TourUploadRefresh",
+        "description": "Get current URLs for an open upload. Reuse the original key, ID, type and size."
       },
       "TourUploadResult": {
         "properties": {

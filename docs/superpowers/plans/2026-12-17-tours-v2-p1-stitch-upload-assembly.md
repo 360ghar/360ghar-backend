@@ -489,16 +489,16 @@ pixel convention in the inverse map from a filled cube face.
 - `from-upload` (single and per batch item): after `require_stored_upload`, read `PROBE_BYTES` with `get_range`; `probe_header` → `IntakeError` gives 422 (single) or the item error (batch); EXIF GPS → `scene_metadata.gps` and `record_location(source=exif)`; GPano → `capture_meta.intake`, `covered_*`, `compass_heading_deg`; the derive payload gets `intake {kind, coverage}`. Every item of a batch is its own transaction; a batch item error does not stop the others.
 - The job decodes the full file and runs `classify_panorama` and `looks_dual_fisheye` again (authoritative; the probe may not know the size of a HEIC file).
 
-- [ ] **Step 1: Write the failing tests.** Make JPEG fixtures at test time with Pillow (`xmp=` and EXIF GPS writing; if a Pillow writer is missing, build the APP1 segments by hand in the helper).
+- [x] **Step 1: Write the failing tests.** Make JPEG fixtures at test time with Pillow (`xmp=` and EXIF GPS writing; if a Pillow writer is missing, build the APP1 segments by hand in the helper).
   - Pure: `test_parse_gpano_attribute_and_element_forms`, `test_classify_full_2_to_1`, `test_classify_partial_from_gpano_crop`, `test_classify_wide_without_gpano_is_partial_estimated`, `test_classify_4_3_photo_not_a_panorama`, `test_insp_and_insv_names_rejected`, `test_dual_fisheye_detected`, `test_equirect_not_dual_fisheye`, `test_insta360_export_with_gpano_accepted`, `test_probe_reads_exif_gps` (on the first 256 KiB of the file).
   - EXIF: `test_extract_exif_reads_gps_written_by_pillow` (write GPS with `Image.Exif()` and IFD `0x8825`: N 28°36′, E 77°12′ → 28.6, 77.2 within 1e-6; S and W give negative values), `test_get_image_info_reads_gps`, `test_extract_exif_without_gps_is_empty`.
   - Store: `test_get_range` (memory) and moto `test_get_range_returns_requested_bytes`.
   - Derive: `test_heic_original_derives`, `test_partial_pano_has_coverage_padded_vr_and_no_tiles`, `test_dual_fisheye_job_fails_with_code` (job and `processing_error` start with `INSTA360_EXPORT_REQUIRED:`).
   - API: `test_from_upload_dual_fisheye_probe_422`, `test_from_upload_not_panorama_422`, `test_from_upload_records_exif_location_without_overwriting_owner`, `test_from_upload_partial_meta`, `test_batch_creates_scene_per_item_with_item_errors`, `test_batch_more_than_50_items_422`, `test_ticket_rejects_insp_name`, `test_ticket_accepts_heic_pano`, `test_ticket_accepts_capture_frame_jpeg_only`; the updated limits test (`from-uploads` limit).
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 … tests -rs tests/unit/services/tour_media tests/unit/services/r2 tests/unit/services/test_image_processing_exif.py tests/integration/r2 tests/integration/tour_queue tests/api/test_scene_intake.py tests/api/test_tour_uploads.py tests/api/test_scene_from_upload.py tests/api/test_tour_ai_limits_and_credits.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.tour_media.intake app.services.tour_media.intake_service app.services.tour_media.derive`. Baseline; OpenAPI.
-- [ ] **Step 5: Commit.** `feat(tour-media): add 360-photo intake with GPano, partial panoramas, HEIC and Insta360 checks`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 … tests -rs tests/unit/services/tour_media tests/unit/services/r2 tests/unit/services/test_image_processing_exif.py tests/integration/r2 tests/integration/tour_queue tests/api/test_scene_intake.py tests/api/test_tour_uploads.py tests/api/test_scene_from_upload.py tests/api/test_tour_ai_limits_and_credits.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.tour_media.intake app.services.tour_media.intake_service app.services.tour_media.derive`. Baseline; OpenAPI.
+- [x] **Step 5: Commit.** `feat(tour-media): add 360-photo intake with GPano, partial panoramas, HEIC and Insta360 checks`.
 
 ### Task 7: Per-scene preprocess job (WS2 step 2)
 
@@ -651,13 +651,15 @@ pixel convention in the inverse map from a filled cube face.
 - [x] Task 3: `pano_stitch_v3` job and the v3 stitch route.
 - [x] Task 4: map anchor.
 - [x] Task 5: capture sessions to scenes and Android pose data.
-- [ ] Task 6: 360-photo intake.
+- [x] Task 6: 360-photo intake.
 - [ ] Task 7: per-scene preprocess job.
 - [ ] Task 8: tour assembly v2 and the position routes.
 - [ ] Task 9: property link route and the evaluation harness.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T6, 22 December 2026. The first run had 18 failures. The copy tests also reproduced F1. A copy now queues one free `pano_derive` per unfinished scene. A stable private key protects a pending stitch during purge. The queue waits for the source before it spends an attempt. A cancelled source gives a visible failure. The owner check also covers a copy of a copy. A direct stitch held frame keys only in its job payload, so the first abort test returned 204. It now returns 409. Replaced the P0 placeholder JPEG with a real fixture. To test the worker's aspect check, replace a valid image after the header probe. The task suite passed 428 tests. After the abort and full EXIF changes, 75 focused tests passed. Five cold imports, lint, format, OpenAPI, the docs contract and fresh Python 3.12 mypy passed after correcting the GPano arguments. The Linux HEIC fixture uses the commands in `tests/fixtures/intake/__init__.py`.
 
 - T5, 22 December 2026. Fourteen red tests exposed the placeholder flow. A later run exposed a stale relationship after a session refresh and an extra null in the response. Materialize frames before refreshing and return the documented skip fields. All 236 task tests passed, including two-connection create and complete races, rollback on 402, cancel and a 25-frame worker replay. Five cold imports, lint, mypy on Python 3.12 and both contract generators passed. All 81 migrations applied to the local drift database. Schema drift was clean and 446 contract tests passed. The new request key table uses the additive migration 20261217000200.
 
@@ -732,7 +734,7 @@ Found in Task 1 (2026-12-21):
 - **D1 (bundle adjuster).** The lane goal says `BundleAdjusterRay`. The design (M1.3), research Appendix E/F and the executed harness plan (Task 4 step 6) use `BundleAdjusterReproj` with fixed intrinsics, because the Ray adjuster refines the focal length whatever the refinement mask says. Keep `align_frames` as it is.
 - **D2 (`pano_stitch_v3` on CPU).** Register it on the CPU queue with its own result model. Keep it in the GPU contract files, so a later move to the GPU worker changes only the registry entry. The stitch code has no FastAPI or GPU-adapter import.
 - **D3 (one quality gate).** Keep `panorama.validate_equirect` (the `stitch.py` gate) and add `main_component_fraction ≥ 0.5`. A gate failure writes the final status from the handler (as `stitch.py` does), so the result keeps the quality block.
-- **D4 (HEIC).** WS0 D10 removed HEIC until a decoder had a licence check. Decoder: `pi-heif` (decode only; BSD-3 code, LGPL-3 libraries in the wheels, dynamically loaded). Task 6 reads the upstream licence files before it adds the package and records the version here. If the check fails, Task 6 keeps HEIC refused and records why.
+- **D4 (HEIC).** Use the decode-only wheel of `pi-heif` 1.4.0. On 22 December 2026 we checked its [PyPI page](https://pypi.org/project/pi-heif/1.4.0/) and the upstream licences. The [binding](https://github.com/bigcat88/pillow_heif) uses BSD-3-Clause. The dynamically loaded [libheif](https://github.com/strukturag/libheif/blob/master/COPYING) and [libde265](https://github.com/strukturag/libde265/blob/master/COPYING) use LGPL-3. Keep the shared libraries replaceable. Retain all licence notices and the corresponding source information when distributing the worker. For the test image, use the separate Kvazaar encoder (BSD-3-Clause). The Linux fixture commands are in `tests/fixtures/intake/__init__.py`.
 - **D5 (partial panoramas).** `PublicScene` has no `capture_meta`, so the covered angles also go to the public `assets.coverage`. `capture_meta.covered_yaw_deg` and `covered_pitch_deg` stay for the owner. Partial scenes get a padded 2:1 VR texture and no tiles.
 - **D6 (face and plate fallback).** The CPU fallback is YuNet for faces, from a configured weights path. Run a CPU plate detector. Use `not_run` for an explicit opt-out. A missing required detector stops delivery.
 - **D7 (`PlanSource.panoramas`).** No existing value fits a plan estimated from panoramas. `ADD VALUE` is in its own migration file.

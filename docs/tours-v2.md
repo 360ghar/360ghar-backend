@@ -22,8 +22,10 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 |---|---|---|---|
 | GET | `/ai/credits` | Bearer | `TourCreditSummary` (tier, grant, period, balance, usage, costs) |
 | POST | `/tours/{tour_id}/uploads` | Owner | 201 `TourUploadTicket` (presigned PUT or multipart) |
+| POST | `/tours/{tour_id}/uploads/refresh` | Owner | `TourUploadTicket` for the same multipart upload |
 | POST | `/tours/{tour_id}/uploads/complete` | Owner | `TourUploadResult` |
 | POST | `/tours/{tour_id}/uploads/abort` | Owner | 204 |
+| POST | `/tours/{tour_id}/scenes/from-uploads` | Owner | 202 `SceneBatchDeriveResponse` (1–50 items) |
 | POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its `pano_derive` job) |
 | GET | `/tours/{tour_id}/worlds` | Owner | `CursorPage[TourWorld]` |
 | POST | `/tours/{tour_id}/worlds` | Owner | 201 `TourWorld` |
@@ -523,18 +525,23 @@ The API never handles the file bytes.
    - A larger file gets a multipart upload with 64 MiB parts. The ticket has
      every part URL (6 h).
 2. The client sends the bytes. For multipart, it reads the `ETag` header of
-   each part response.
+   each part response. Keep the key, upload ID, size, type, part numbers
+   and ETags. To resume, send `{key, multipart_upload_id, content_type, size_bytes}`
+   to `POST /tours/{tour_id}/uploads/refresh`. Upload only the missing parts.
+   Discard expired URLs.
 3. `POST /tours/{tour_id}/uploads/complete` with `{key, multipart_upload_id?, parts?}`.
    The server reads the object (HEAD) and checks the size and type again. An
    object over the limits is deleted (422). A missing object gives 409
    `UPLOAD_NOT_IN_STORAGE`. A key outside this tour gives 404
    `UPLOAD_NOT_FOUND`. A repeat call after success gives 200.
 4. To stop, `POST /tours/{tour_id}/uploads/abort` with `{key, multipart_upload_id?}`
-   (204). It aborts the multipart upload and deletes the object.
+   (204). The server aborts the multipart upload and removes the object.
+   A reference from a scene, a capture frame or an active media job gives
+   409 `UPLOAD_IN_USE`. This includes copies that share the source file.
 
 | Kind | Max size | Content types |
 |---|---|---|
-| `pano_original` | 200 MiB | `image/jpeg`, `image/png`, `image/webp`. No HEIC: convert HEIC to JPEG on the device. |
+| `pano_original` | 200 MiB | `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`. |
 | `video` | 4 GiB | `video/mp4`, `video/quicktime` |
 | `capture_log` | 500 MiB | `application/zip`, `application/x-zip-compressed` |
 | `floor_plan` | 50 MiB | JPEG, PNG, WebP, GIF, HEIC, HEIF, AVIF, TIFF, BMP, PDF. No SVG. |
@@ -589,10 +596,21 @@ expired presigned URL response.
 
 ## Full-resolution panoramas (`pano_derive`)
 
-Code: [`app/services/tour_media/derive.py`](../app/services/tour_media/derive.py).
+[Intake](../app/services/tour_media/intake_service.py) reads up to 256 KiB
+from the private file. [The worker](../app/services/tour_media/derive.py)
+checks the full image again. A raw `.insp` or `.insv` file or a pair of
+fisheye images gives `INSTA360_EXPORT_REQUIRED`. Export as a 360 photo from
+the Insta360 app first.
+
+For a folder, send `{items: [ … ]}` to `POST /tours/{tour_id}/scenes/from-uploads`.
+Each item has the same fields as the single request. Each response item has
+an index, the original key, and either a scene and job or an error with a code
+and message. A file error does not roll back other files. Reuse the original
+key on retry. A lock on the tour protects scene order and returns the existing
+scene and job for a key that is still attached.
 
 1. Upload the original as `pano_original` (above).
-2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
+2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, filename?, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
    - The key must be a `pano_original` of this tour that exists (404
      `UPLOAD_NOT_FOUND`, 409 `UPLOAD_NOT_IN_STORAGE`).
    - The route creates the scene with `image_url = ""`, `is_processed=false`
@@ -600,14 +618,21 @@ Code: [`app/services/tour_media/derive.py`](../app/services/tour_media/derive.py
      returns 202 with the scene and the job.
    - When the body has no `provenance`, the scene stores `null`. The server
      never guesses `camera_360`. Clients send the provenance that they know.
-3. The worker derive:
-   - reads the original (at most 200 MiB) and checks it: JPEG, PNG or WebP,
-     2:1 within 0.02, width at most 16384, pixels at most 16384 × 8192.
-     Another shape fails without retry;
-   - makes the Cloudinary web variant (4096 px WebP) and thumbnail (512 px);
-   - writes the VR texture (`vr.jpg`, width `min(8192, source width)`, JPEG
-     quality 88) and the tiles to the public bucket;
-   - writes `image_url`, `thumbnail_url`, `vr_url`, `is_processed=true` and
+3. The worker reads at most 200 MiB and checks the decoded image.
+   - Accept JPEG, PNG, WebP or HEIF. The limit is 16384 × 8192 pixels.
+     A full panorama has an aspect ratio within 0.02 of 2 and a width of at
+     most 16384. A narrower image needs a valid GPano crop.
+   - GPano crop bounds give exact coverage. A wider photo without bounds
+     uses an estimated 65° vertical field of view. The owner gets the angles
+     in `capture_meta`. Viewers get `assets.coverage`. The VR texture has black
+     padding outside the crop. The worker skips tiles for a crop.
+   - EXIF coordinates set `scene_metadata.gps` and fill missing location
+     fields. Owner corrections take precedence. GPano compass heading stays
+     in `capture_meta`.
+   - Make the Cloudinary web variant (4096 px WebP) and thumbnail (512 px).
+   - Write the VR texture (`vr.jpg`, width `min(8192, source width)`, JPEG
+     quality 88) and the tiles to the public bucket.
+   - Write `image_url`, `thumbnail_url`, `vr_url`, `is_processed=true` and
      `assets` (`original`, `web`, `vr`, `tiles`).
 4. Follow the job on `/ws/jobs/{job_id}`.
 
@@ -837,7 +862,11 @@ Response rules:
   a client value; the server never fills it.
 - A position written with `estimated=false` is confirmed by a person.
 - `duplicate_tour` copies the v2 scene and hotspot fields, `vr_url` and
-  `source_mode`. It does not copy `storage_prefix` or the moderation state.
+  `source_mode`. Each unfinished copy has a zero-credit `pano_derive` job
+  and its own output prefix. A pending job waits for the original stitch.
+  A cancelled or failed stitch gives the copy `SOURCE_STITCH_FAILED`. The
+  [copy service](../app/services/tour_media/copies.py) checks the owner of the
+  original on each attempt. The copy starts with a new moderation state.
   A tour that moderation flagged or rejected gives 409
   `TOUR_UNDER_MODERATION` (`details.moderation_status`), so a copy cannot
   make hidden content public again.

@@ -54,6 +54,7 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 
 ### Media and utilities
 
+- `pi-heif==1.4.0` decodes HEIC and HEIF. The binding uses BSD-3-Clause. The shared libheif and libde265 libraries use LGPL-3. See backend plan D4 for the distribution requirements.
 - `Pillow>=12.2.0` - image processing (thumbnails, EXIF)
 - `opencv-python-headless>=5.0.0.93` - panorama stitching (`cv2.Stitcher`) for tour scenes
 - `numpy>=2.4.2` - equirect→cubemap sampling for 3D world generation (also an OpenCV dependency)

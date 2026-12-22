@@ -398,7 +398,12 @@ async def add_frame(
         raise TourNotFoundException()
     session = await get_session(db, session_id, user_id, lock=True)
     if session.tour_id:
-        await get_owned_live_tour(db, session.tour_id, user_id, lock=True)
+        locked_tour = await get_owned_live_tour(db, session.tour_id, user_id, lock=True)
+        # An abort can complete between the first HEAD and the tour lock.
+        if data.r2_key:
+            await require_stored_upload(
+                get_object_store(), locked_tour, data.r2_key, TourUploadKind.capture_frame
+            )
     if session.status in {
         CaptureSessionStatus.ready,
         CaptureSessionStatus.failed,

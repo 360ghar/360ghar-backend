@@ -150,17 +150,61 @@ async def test_large_video_gets_64_parts(user_client, db_session, test_user, sto
     assert len(ticket["parts"]) == 64
 
 
-async def test_upload_rejects_heic_original(user_client, db_session, test_user, store):
+@pytest.mark.parametrize("mime", ["image/heic", "image/heif"])
+async def test_ticket_accepts_heic_pano(user_client, db_session, test_user, store, mime):
     tour = await _tour(db_session, test_user)
-
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/uploads", json=_body(content_type="image/heic")
+        f"/api/v1/tours/{tour.id}/uploads", json=_body(content_type=mime)
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["key"].endswith("." + mime.split("/")[1])
+
+
+@pytest.mark.parametrize("name", ["raw.insP", "video.insV"])
+async def test_ticket_rejects_insp_name(user_client, db_session, test_user, store, name):
+    tour = await _tour(db_session, test_user)
+    response = await user_client.post(
+        f"/api/v1/tours/{tour.id}/uploads", json={**_body("video", "video/mp4"), "filename": name}
+    )
+    assert (
+        response.status_code == 422
+        and response.json()["error"]["code"] == "INSTA360_EXPORT_REQUIRED"
     )
 
-    assert response.status_code == 422, response.text
-    error = response.json()["error"]
-    assert error["code"] == "UPLOAD_TYPE_NOT_ALLOWED"
-    assert error["details"]["allowed"] == ["image/jpeg", "image/png", "image/webp"]
+
+async def test_ticket_accepts_capture_frame_jpeg_only(user_client, db_session, test_user, store):
+    tour = await _tour(db_session, test_user)
+    path = f"/api/v1/tours/{tour.id}/uploads"
+    assert (await user_client.post(path, json=_body("capture_frame"))).status_code == 201
+    assert (
+        await user_client.post(path, json=_body("capture_frame", "image/heic"))
+    ).status_code == 422
+
+
+async def test_refresh_keeps_multipart_and_parts(user_client, db_session, test_user, store):
+    tour = await _tour(db_session, test_user)
+    path = f"/api/v1/tours/{tour.id}/uploads"
+    body = _body(size=130 * MIB)
+    first = (await user_client.post(path, json=body)).json()
+    key, upload_id = first["key"], first["multipart_upload_id"]
+    payload = {
+        "key": key,
+        "multipart_upload_id": upload_id,
+        "size_bytes": body["size_bytes"],
+        "content_type": "image/jpeg",
+    }
+    response = await user_client.post(path + "/refresh", json=payload)
+    assert response.status_code == 200, response.text
+    ticket = response.json()
+    assert ticket["key"] == key and ticket["multipart_upload_id"] == upload_id
+    assert [part["part_number"] for part in ticket["parts"]] == [1, 2, 3]
+    assert len(store.open_uploads(store.private_bucket)) == 1
+    assert (
+        await user_client.post(path + "/refresh", json={**payload, "key": "bad"})
+    ).status_code == 404
+    assert (
+        await user_client.post(path + "/refresh", json={**payload, "content_type": "video/mp4"})
+    ).status_code == 422
 
 
 @pytest.mark.parametrize(

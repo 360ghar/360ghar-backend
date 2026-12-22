@@ -54,6 +54,7 @@ from app.services.tour.moderation import is_publicly_visible
 from app.services.tour.request_keys import identify_request
 from app.services.tour.worlds import list_tour_worlds, ready_world_exists
 from app.services.tour_ai.jobs import enqueue_job
+from app.services.tour_media.copies import queue_copy
 
 logger = get_logger(__name__)
 
@@ -473,7 +474,17 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     await get_owned_live_tour(db, tour_id, user_id, lock=True)
     # The lock query does not refresh the loaded object; read the moderation
     # state of the locked row, so a flag that came first is seen.
-    await db.refresh(original, attribute_names=["moderation_status"])
+    original = (
+        await db.execute(
+            select(Tour)
+            .where(Tour.id == tour_id)
+            .options(
+                selectinload(Tour.scenes).selectinload(Scene.hotspots),
+                selectinload(Tour.floor_plans),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
     if not is_publicly_visible(original):
         status = getattr(original.moderation_status, "value", original.moderation_status)
         raise TourUnderModerationError(details={"moderation_status": status})
@@ -493,33 +504,37 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
 
     # Map old scene IDs to new scene IDs for hotspot targets
     scene_id_map: dict[str, str] = {}
+    unfinished: list[tuple[Scene, Scene]] = []
 
     for scene in original.scenes or []:
         new_scene_id = str(uuid4())
         scene_id_map[scene.id] = new_scene_id
-        db.add(
-            Scene(
-                id=new_scene_id,
-                tour_id=new_tour.id,
-                title=scene.title,
-                description=scene.description,
-                image_url=scene.image_url,
-                thumbnail_url=scene.thumbnail_url,
-                vr_url=scene.vr_url,
-                order_index=scene.order_index,
-                scene_metadata=scene.scene_metadata,
-                is_processed=scene.is_processed,
-                position_m=scene.position_m,
-                heading_deg=scene.heading_deg,
-                floor_index=scene.floor_index,
-                room_key=scene.room_key,
-                assets=scene.assets,
-                provenance=scene.provenance,
-                capture_meta=scene.capture_meta,
-            )
+        target = Scene(
+            id=new_scene_id,
+            tour_id=new_tour.id,
+            title=scene.title,
+            description=scene.description,
+            image_url=scene.image_url,
+            thumbnail_url=scene.thumbnail_url,
+            vr_url=scene.vr_url,
+            order_index=scene.order_index,
+            scene_metadata=scene.scene_metadata,
+            is_processed=scene.is_processed,
+            position_m=scene.position_m,
+            heading_deg=scene.heading_deg,
+            floor_index=scene.floor_index,
+            room_key=scene.room_key,
+            assets=scene.assets,
+            provenance=scene.provenance,
+            capture_meta=scene.capture_meta,
         )
+        db.add(target)
+        if not scene.image_url:
+            unfinished.append((scene, target))
 
     await db.flush()
+    for source, target in unfinished:
+        await queue_copy(db, source, target, original, new_tour)
 
     for scene in original.scenes or []:
         for hotspot in scene.hotspots or []:

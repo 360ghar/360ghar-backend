@@ -52,6 +52,15 @@ class TourUploadTicket(BaseModel):
     expires_at: datetime
 
 
+class TourUploadRefresh(BaseModel):
+    """Get current URLs for an open upload. Reuse the original key, ID, type and size."""
+
+    key: str = Field(min_length=1, max_length=512)
+    multipart_upload_id: str = Field(min_length=1, max_length=1024)
+    content_type: str = Field(min_length=3, max_length=127)
+    size_bytes: int = Field(gt=0)
+
+
 class TourUploadPartDone(BaseModel):
     part_number: int = Field(ge=1, le=MAX_PARTS)
     etag: str = Field(min_length=1, max_length=256)

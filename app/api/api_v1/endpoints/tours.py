@@ -38,7 +38,7 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
-from app.services.tour_media import derive as derive_service
+from app.services.tour_media import intake_service
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -54,7 +54,8 @@ _FROM_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     409: {"description": "The original is not in storage (code UPLOAD_NOT_IN_STORAGE)."},
     422: {
         "description": "The stored original breaks the pano_original limits "
-        "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
+        "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED, INSTA360_EXPORT_REQUIRED, "
+        "NOT_A_PANORAMA, PANORAMA_TOO_LARGE)."
     },
     429: {"description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED)."},
     503: {"description": "R2 storage is not configured (code R2_NOT_CONFIGURED)."},
@@ -350,7 +351,7 @@ async def create_scene_from_upload(
     Public views do not show the scene before then. Send the provenance that you
     know; without it the scene stores null.
     """
-    scene, job = await derive_service.create_scene_from_upload(
+    scene, job = await intake_service.create_scene_from_upload(
         db, tour_id=tour_id, user_id=current_user.id, data=body
     )
     return SceneDeriveResponse(scene=Scene.model_validate(scene), job=AIJobBase.model_validate(job))

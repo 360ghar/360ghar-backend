@@ -14,6 +14,8 @@ import pytest
         "app.schemas.stitch_v3",
         "app.services.capture.completion",
         "app.schemas.tour_pipeline",
+        "app.services.tour_media.intake",
+        "app.services.tour_media.intake_service",
         "app.services.tour_media.stitch_v3",
         "app.services.capture_stitch.pipeline",
         "app.services.tour_ai.handlers",

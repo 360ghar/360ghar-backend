@@ -1,16 +1,13 @@
 """Full-resolution panorama derive (``pano_derive``) and scenes from R2 originals.
 
-``POST /tours/{tour_id}/scenes/from-upload`` (``create_scene_from_upload``) makes
-a scene from a confirmed ``pano_original`` upload and queues a ``pano_derive``
-job (cost 0). The scene has ``image_url = ""`` until the job ends. A scene is
-"ready" when ``image_url`` is not empty; public views and the tour AI jobs skip
-scenes that are not ready.
+The intake service creates pending scenes. Only a scene with a web image is
+ready for public views and tour analysis.
 
 The worker runs ``run_pano_derive``:
 
 1. read the original from the private bucket (at most 200 MiB);
-2. decode it with Pillow. It must be JPEG, PNG or WebP, 2:1 within 0.02, and at
-   most 16384 px wide. Any other file fails the job without retry;
+2. check and decode JPEG, PNG, WebP or HEIF with Pillow. Pad partial
+   panoramas for VR and omit their tiles.
 3. upload the 4096 px web variant and the 512 px thumbnail to Cloudinary;
 4. put the VR texture (at most 8192 px) and the tiles (``tiles.py``) in the
    public bucket under ``t/{prefix}/scenes/{scene_id}/{rev}/``. ``rev`` is the
@@ -30,25 +27,31 @@ import asyncio
 import io
 import re
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
-from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, update
 
 from app.core.database import get_bg_session_factory
 from app.core.logging import get_logger
-from app.models.enums import AIJobType, TourUploadKind
-from app.models.tours import AIJob, Scene, Tour
-from app.schemas.tour import PanoDeriveResult, SceneFromUpload
-from app.schemas.tour_assets import AssetImage, AssetOriginal, SceneAssets, SceneTiles, TileLevel
+from app.models.enums import TourLocationSource, TourUploadKind
+from app.models.tours import Scene, Tour
+from app.schemas.tour import PanoDeriveResult
+from app.schemas.tour_assets import (
+    AssetImage,
+    AssetOriginal,
+    PanoCoverage,
+    SceneAssets,
+    SceneTiles,
+    TileLevel,
+)
 from app.services.cloudinary.service import (
     CLOUDINARY_ROOT,
     CloudinaryService,
     get_cloudinary_service,
 )
+from app.services.image_processing import read_image_gps
 from app.services.r2 import (
     PUBLIC_CACHE_CONTROL,
     ObjectNotFoundError,
@@ -64,15 +67,16 @@ from app.services.storage.processing import (
     fit_within,
 )
 from app.services.tour_ai.job_registry import JobContext, NonRetryableJobError
-from app.services.tour_ai.jobs import AIJobCancelledError, enqueue_job, update_job_status
-from app.services.tour_media import tiles
+from app.services.tour_ai.jobs import AIJobCancelledError, update_job_status
+from app.services.tour_media import intake, tiles
+from app.services.tour_media.copies import resolve_copy
 from app.services.tour_media.media_target import (
     SceneImageReplacedError,
     apply_scene_updates,
     check_image,
     lock_media_job,
 )
-from app.services.tour_media.uploads import UPLOAD_RULES, get_owned_tour, require_stored_upload
+from app.services.tour_media.uploads import UPLOAD_RULES
 
 logger = get_logger(__name__)
 
@@ -81,7 +85,7 @@ ASPECT_TOLERANCE = 0.02
 # Public bucket uploads at the same time (tiles of one level).
 UPLOAD_CONCURRENCY = 8
 # Pillow format -> content type of the formats that a panorama original may have.
-ORIGINAL_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+ORIGINAL_FORMATS = intake.FORMATS
 PROCESSING_ERROR_MAX = 500
 
 _SCENE_ID_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,35}")
@@ -97,6 +101,7 @@ class _Source:
     width: int
     height: int
     content_type: str
+    info: intake.IntakeInfo
 
 
 @dataclass(frozen=True)
@@ -113,7 +118,7 @@ def derive_revision(job_id: str) -> str:
 
 def check_equirect(width: int, height: int) -> None:
     """Raise ``NonRetryableJobError`` unless the size is a 2:1 panorama within the limits."""
-    if height <= 0 or abs(width / height - 2.0) > ASPECT_TOLERANCE:
+    if height <= 0 or abs(100 * width - 200 * height) > 2 * height:
         raise NonRetryableJobError(
             f"The panorama must be 2:1 equirectangular (width = 2 x height, within "
             f"{ASPECT_TOLERANCE}). This image is {width}x{height}."
@@ -133,24 +138,32 @@ def _decode(data: bytes) -> _Source:
         with warnings.catch_warnings():
             # The size checks below replace Pillow's warning for large images.
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
-            img = Image.open(io.BytesIO(data))
+            img = Image.open(io.BytesIO(data), formats=tuple(ORIGINAL_FORMATS))
     except Image.DecompressionBombError as exc:
         raise NonRetryableJobError(f"The panorama has too many pixels: {exc}") from exc
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise NonRetryableJobError("The original is not a readable image.") from exc
     rgb: Image.Image | None = None
     try:
-        content_type = ORIGINAL_FORMATS.get(img.format or "")
-        if content_type is None:
-            raise NonRetryableJobError(f"The original is {img.format}, not JPEG, PNG or WebP.")
+        content_type = ORIGINAL_FORMATS[img.format or ""]
         width, height = img.size
-        check_equirect(width, height)
-        try:
-            img.load()
-            rgb = tiles.to_rgb(img)
-        except (OSError, ValueError) as exc:
-            raise NonRetryableJobError("The original is not a readable image.") from exc
-        return _Source(rgb, width, height, content_type)
+        info = intake.classify_image(img, data[: intake.PROBE_BYTES])
+        if info.kind == "full":
+            check_equirect(width, height)
+        img.load()
+        intake.check_pixels(img)
+        if gps := read_image_gps(img):
+            info = replace(info, gps=gps)
+        if max(img.size) > tiles.MAX_SOURCE_WIDTH:
+            img.thumbnail(
+                (tiles.MAX_SOURCE_WIDTH, tiles.MAX_SOURCE_WIDTH), Image.Resampling.LANCZOS
+            )
+        rgb = tiles.to_rgb(img)
+        return _Source(rgb, width, height, content_type, info)
+    except intake.IntakeError as exc:
+        raise NonRetryableJobError(str(exc)) from exc
+    except (OSError, ValueError, SyntaxError, EOFError) as exc:
+        raise NonRetryableJobError("NOT_A_PANORAMA: The original is not a readable image.") from exc
     finally:
         if rgb is not img:
             img.close()
@@ -206,16 +219,25 @@ async def _report_progress(ctx: JobContext, progress: int) -> None:
 
 
 async def _upload_public_files(
-    ctx: JobContext, store: ObjectStore, image: Image.Image, base: str
+    ctx: JobContext,
+    store: ObjectStore,
+    image: Image.Image,
+    base: str,
+    coverage: PanoCoverage | None = None,
 ) -> _PublicFiles:
     """Put the VR texture and every tile level in the public bucket. Progress goes from 50 to 95."""
-    vr_bytes, vr_width, vr_height = await asyncio.to_thread(tiles.make_vr_texture, image)
+    if coverage is not None:
+        vr_bytes, vr_width, vr_height = await asyncio.to_thread(
+            tiles.make_partial_vr_texture, image, coverage
+        )
+    else:
+        vr_bytes, vr_width, vr_height = await asyncio.to_thread(tiles.make_vr_texture, image)
     vr_key = f"{base}/vr.jpg"
     await _put_public(store, [(vr_key, vr_bytes)])
     del vr_bytes
     await _report_progress(ctx, 50)
 
-    levels = tiles.plan_tile_levels(image.width)
+    levels = tiles.plan_tile_levels(image.width) if coverage is None else []
     total = tiles.tile_count(levels)
     done = 0
     for index, level in enumerate(levels):
@@ -272,9 +294,13 @@ async def _load_target(ctx: JobContext, scene_id: str, original_key: str) -> tup
         raise NonRetryableJobError("SCENE_NOT_FOUND: The scene does not belong to the job.")
     if ctx.tour_id is not None and ctx.tour_id != tour_id:
         raise NonRetryableJobError("The scene does not belong to the tour of the job.")
-    if prefix is None or keys.parse_upload_key(original_key) != (
-        prefix,
-        TourUploadKind.pano_original,
+    if prefix is None or (
+        not ctx.payload.get("copy_source_tour_id")
+        and keys.parse_upload_key(original_key)
+        != (
+            prefix,
+            TourUploadKind.pano_original,
+        )
     ):
         raise NonRetryableJobError(f"{original_key!r} is not a panorama original of this tour.")
     return str(tour_id), str(prefix)
@@ -348,6 +374,7 @@ async def _write_scene(
     web: dict[str, Any],
     public: _PublicFiles,
     base_url: str,
+    info: intake.IntakeInfo,
 ) -> bool:
     """Write the derived assets to the scene. False when the scene or its tour is gone."""
     async with get_bg_session_factory()() as db:
@@ -356,8 +383,8 @@ async def _write_scene(
             await db.execute(
                 select(Scene, Tour.deleted_at)
                 .join(Tour, Tour.id == Scene.tour_id)
-                .where(Scene.id == scene_id)
-                .with_for_update(of=Scene)
+                .where(Scene.id == scene_id, Tour.user_id == ctx.user_id)
+                .with_for_update()
                 .execution_options(populate_existing=True)
             )
         ).one_or_none()
@@ -384,6 +411,20 @@ async def _write_scene(
             else None
         )
         additions = apply_scene_updates(scene, ctx.payload.get("scene_updates"))
+        if "intake" in ctx.payload or info.coverage:
+            authoritative = info.metadata()
+            prior = (scene.capture_meta or {}).get("intake")
+            if isinstance(prior, dict):
+                for field in ("filename", "camera"):
+                    if field in prior:
+                        authoritative["intake"][field] = prior[field]
+            if scene.capture_meta:
+                scene.capture_meta = {
+                    k: v
+                    for k, v in scene.capture_meta.items()
+                    if k not in ("covered_yaw_deg", "covered_pitch_deg")
+                }
+            apply_scene_updates(scene, {"capture_meta": authoritative})
         previous = scene.assets or {}
         old_key = (
             (previous.get("original") or {}).get("key") if isinstance(previous, dict) else None
@@ -397,6 +438,7 @@ async def _write_scene(
                 ).model_dump(mode="json"),
                 "vr": public.vr.model_dump(mode="json"),
                 "tiles": tiles_json,
+                "coverage": info.coverage.model_dump() if info.coverage else None,
                 **additions,
             },
         )
@@ -404,6 +446,19 @@ async def _write_scene(
         metadata = dict(scene.scene_metadata or {})
         metadata["dimensions"] = {"width": original.width, "height": original.height}
         metadata["is_panorama"] = True
+        if info.gps and "intake" in ctx.payload:
+            # Imported here: app.services.tour imports tour_ai, which imports tour_media.
+            from app.services.tour.locations import record_location
+
+            metadata["gps"] = {k: info.gps[k] for k in ("latitude", "longitude")}
+            await record_location(
+                db,
+                scene.tour_id,
+                source=TourLocationSource.exif,
+                latitude=info.gps["latitude"],
+                longitude=info.gps["longitude"],
+                altitude_m=info.gps.get("altitude"),
+            )
         scene.scene_metadata = metadata
         scene.image_url = web["web_url"]
         scene.thumbnail_url = web["thumbnail_url"]
@@ -472,7 +527,7 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
             _cloudinary_variants, cloudinary, source.image, tour_id, scene_id, rev
         )
         await _report_progress(ctx, 40)
-        public = await _upload_public_files(ctx, store, source.image, base)
+        public = await _upload_public_files(ctx, store, source.image, base, source.info.coverage)
     finally:
         source.image.close()
 
@@ -483,6 +538,7 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
         web=web,
         public=public,
         base_url=store.public_url(base),
+        info=source.info,
     )
     if not written:
         await _discard_outputs(
@@ -518,8 +574,12 @@ async def run_pano_derive(ctx: JobContext) -> dict[str, Any]:
     the worker retries the job. Every failure is also written to
     ``scenes.processing_error``.
     """
-    scene_id, original_key = _payload_target(ctx)
+    scene_id = ctx.scene_id or ""
     try:
+        if ctx.payload.get("copy_source_tour_id"):
+            async with get_bg_session_factory()() as db:
+                ctx = await resolve_copy(db, ctx)
+        scene_id, original_key = _payload_target(ctx)
         async with _DERIVE_SLOT:
             return await _derive(ctx, scene_id, original_key)
     except AIJobCancelledError:
@@ -538,82 +598,10 @@ async def run_pano_derive(ctx: JobContext) -> dict[str, Any]:
         raise
 
 
-# ====================
-# Scene from an uploaded original (route service)
-# ====================
-
-
-async def create_scene_from_upload(
-    db: AsyncSession, *, tour_id: str, user_id: int, data: SceneFromUpload
-) -> tuple[Scene, AIJob]:
-    """Create a scene from a ``pano_original`` upload and queue its ``pano_derive`` job.
-
-    Checks in this order: R2 configured (503), the caller's own tour (404), the
-    upload key and object (404, 409, 422). The scene gets ``image_url = ""``,
-    ``is_processed = false``, the last ``order_index`` and the provenance of the
-    body (null when the body has none). ``enqueue_job`` commits the scene and
-    the job together.
-    """
-    # Imported here: app.services.tour imports tour_ai, which imports this module.
-    from app.services.tour import get_scene
-
-    store = get_object_store()
-    tour = await get_owned_tour(db, tour_id, user_id)
-    info = await require_stored_upload(store, tour, data.original_key, TourUploadKind.pano_original)
-    # Lock the live tour row, so parallel uploads to one tour get distinct order
-    # indexes and a delete that came during the HEAD check gives 404.
-    # enqueue_job commits and releases it.
-    await get_owned_tour(db, tour_id, user_id, lock=True)
-    max_order = (
-        await db.execute(select(func.max(Scene.order_index)).where(Scene.tour_id == tour_id))
-    ).scalar()
-    scene_id = str(uuid4())
-    db.add(
-        Scene(
-            id=scene_id,
-            tour_id=tour_id,
-            title=data.title,
-            description=data.description,
-            image_url="",
-            thumbnail_url=None,
-            order_index=(-1 if max_order is None else max_order) + 1,
-            is_processed=False,
-            position_m=data.position_m.model_dump() if data.position_m else None,
-            heading_deg=data.heading_deg,
-            floor_index=data.floor_index,
-            room_key=data.room_key,
-            provenance=data.provenance,
-            capture_meta=data.capture_meta,
-            assets=SceneAssets(
-                original=AssetOriginal(
-                    key=data.original_key,
-                    size_bytes=info.size_bytes,
-                    content_type=info.content_type,
-                )
-            ).model_dump(mode="json"),
-        )
-    )
-    await db.flush()
-    job = await enqueue_job(
-        db,
-        user_id=user_id,
-        job_type=AIJobType.pano_derive,
-        tour_id=tour_id,
-        scene_id=scene_id,
-        payload={"scene_id": scene_id, "original_key": data.original_key},
-        input_ref=data.original_key,
-    )
-    logger.info(
-        "Scene %s created from upload in tour %s; pano_derive job %s", scene_id, tour_id, job.id
-    )
-    return await get_scene(db, scene_id, user_id), job
-
-
 __all__ = [
     "ASPECT_TOLERANCE",
     "MAX_ORIGINAL_BYTES",
     "check_equirect",
-    "create_scene_from_upload",
     "derive_revision",
     "run_pano_derive",
     "record_scene_failure",

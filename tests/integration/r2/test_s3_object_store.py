@@ -193,3 +193,11 @@ async def test_delete_prefix_handles_more_than_one_page(store: S3ObjectStore):
 
     assert await store.delete_prefix(store.public_bucket, prefix) == 1005
     assert store.client.list_objects_v2(Bucket=store.public_bucket).get("KeyCount") == 0
+
+
+async def test_get_range_returns_requested_bytes(store):
+    await store.put_bytes(
+        store.private_bucket, "range.jpg", b"0123456789", content_type="image/jpeg"
+    )
+    assert await store.get_range(store.private_bucket, "range.jpg", start=2, length=4) == b"2345"
+    assert await store.get_range(store.private_bucket, "range.jpg", start=7, length=50) == b"789"
