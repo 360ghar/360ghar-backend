@@ -53,12 +53,21 @@ async def request_scene_stitch_v3(
     store = get_object_store()
     frames = [f.as_stitch_frame() for f in body.frames or []]
     tour = await uploads.get_owned_tour(db, scene.tour_id, user_id)
+    # Check the whole set before taking the lock. Verify the same objects
+    # again under the abort lock before reserving credits.
+    checked = {}
     for frame in frames:
-        if frame.key:
-            await uploads.require_stored_upload(
+        if frame.key and frame.key not in checked:
+            checked[frame.key] = await uploads.require_stored_upload(
                 store, tour, frame.key, TourUploadKind.capture_frame
             )
     locked = await uploads.get_owned_tour(db, scene.tour_id, user_id, lock=True)
+    for key, before in checked.items():
+        current = await uploads.require_stored_upload(
+            store, locked, key, TourUploadKind.capture_frame
+        )
+        if current != before:
+            raise uploads.UploadNotInStorageError()
     return await enqueue_stitch_v3(
         db,
         user_id=user_id,

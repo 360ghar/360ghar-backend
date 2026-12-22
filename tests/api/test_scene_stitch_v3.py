@@ -89,3 +89,44 @@ async def test_foreign_key_rejected_before_charge(user_client, db_session, test_
     )
     assert response.status_code == 404
     assert not await _queued_jobs(db_session, scene)
+
+
+async def test_direct_stitch_rechecks_after_abort_before_lock(
+    user_client, db_session, test_user, storage, monkeypatch
+):
+    from sqlalchemy import select
+
+    from app.models.tour_credits import AICreditLedger
+    from app.models.tours import Tour
+    from app.schemas.tour_uploads import TourUploadAbort
+    from app.services.tour_media import uploads
+
+    scene = await _make_scene(db_session, test_user)
+    tour = await db_session.get(Tour, scene.tour_id)
+    tour.storage_prefix = "a" * 24
+    key = f"t/{tour.storage_prefix}/frames/{'b' * 32}.jpg"
+    await db_session.flush()
+    await storage.put_bytes(storage.private_bucket, key, b"frame", content_type="image/jpeg")
+    read = storage.head
+
+    async def abort_after_head(bucket, path):
+        info = await read(bucket, path)
+        if info:
+            await uploads.abort_upload(
+                db_session, tour_id=tour.id, user_id=test_user.id, data=TourUploadAbort(key=path)
+            )
+        return info
+
+    monkeypatch.setattr(storage, "head", abort_after_head)
+    response = await user_client.post(
+        f"/api/v1/scenes/{scene.id}/stitch",
+        json={"frames": [{**FRAME, "key": key, "url": None}, FRAME]},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "UPLOAD_NOT_IN_STORAGE"
+    assert not await _queued_jobs(db_session, scene)
+    assert not await db_session.scalar(
+        select(AICreditLedger.id).where(
+            AICreditLedger.user_id == test_user.id, AICreditLedger.delta < 0
+        )
+    )
