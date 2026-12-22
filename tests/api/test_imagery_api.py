@@ -27,6 +27,16 @@ UPLOAD = "app.services.ai.imagery.service._upload"
 
 @pytest.fixture(autouse=True)
 def _cloud(monkeypatch):
+    """Set both the app and the lazy SDK even if another test initialized it first."""
+    import cloudinary
+
+    from app.services.cloudinary import get_cloudinary_service
+
+    get_cloudinary_service()
+    config = cloudinary.config()
+    monkeypatch.setattr(config, "cloud_name", "democloud")
+    monkeypatch.setattr(config, "api_key", "k")
+    monkeypatch.setattr(config, "api_secret", "s")
     monkeypatch.setattr(settings, "CRON_SECRET", "s3cret-value")
     monkeypatch.setattr(settings, "CLOUDINARY_CLOUD_NAME", "democloud")
     monkeypatch.setattr(settings, "CLOUDINARY_API_KEY", "k")
