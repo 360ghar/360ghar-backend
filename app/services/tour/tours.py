@@ -51,6 +51,7 @@ from app.services.tour.helpers import (
 )
 from app.services.tour.locations import get_tour_location, public_location
 from app.services.tour.moderation import is_publicly_visible
+from app.services.tour.request_keys import identify_request
 from app.services.tour.worlds import list_tour_worlds, ready_world_exists
 from app.services.tour_ai.jobs import enqueue_job
 
@@ -292,13 +293,22 @@ def _stored_settings(settings: TourSettings | None) -> dict[str, Any] | None:
 
 
 async def create_tour(
-    db: AsyncSession, user_id: int, data: TourCreate, *, is_admin: bool = False
+    db: AsyncSession,
+    user_id: int,
+    data: TourCreate,
+    *,
+    is_admin: bool = False,
+    idempotency_key: str | None = None,
 ) -> Tour:
     """Create a new tour as a draft. A property_id must name a property the caller owns.
 
     The tour gets no storage prefix here. The first upload ticket sets it
     (``ensure_tour_storage_prefix``), so a tour that never uses R2 has none.
     """
+    identity = await identify_request(db, user_id, "tours.create", idempotency_key, data)
+    if identity.resource_id is not None:
+        await get_owned_live_tour(db, identity.resource_id, user_id, lock=True)
+        return await get_tour(db, identity.resource_id, user_id, include_scenes=True)
     if data.property_id is not None:
         await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
     visibility = data.visibility or TourVisibility.private
@@ -315,6 +325,7 @@ async def create_tour(
         source_mode=data.source_mode,
     )
 
+    identity.bind(db, tour.id)
     db.add(tour)
     await db.commit()
 

@@ -12,6 +12,7 @@ import pytest
     "module",
     [
         "app.schemas.stitch_v3",
+        "app.services.capture.completion",
         "app.schemas.tour_pipeline",
         "app.services.tour_media.stitch_v3",
         "app.services.capture_stitch.pipeline",

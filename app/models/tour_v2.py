@@ -111,4 +111,21 @@ class PlanModel(Base):
     )
 
 
-__all__ = ["PlanModel", "TourWorld"]
+class TourRequestKey(Base):
+    """Replay a tour operation only for the same caller, scope and request body."""
+
+    __tablename__ = "tour_request_keys"
+
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    scope: Mapped[str] = mapped_column(String(96), primary_key=True)
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+__all__ = ["PlanModel", "TourRequestKey", "TourWorld"]

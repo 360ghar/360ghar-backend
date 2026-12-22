@@ -455,17 +455,17 @@ pixel convention in the inverse map from a filled cube face.
 - `async complete_session(db, session_id, user_id, body: CaptureSessionComplete | None) -> dict` (rules in "Capture session flow").
 - `async sync_session_status(db, session: CaptureSession) -> bool` (changed or not; the caller commits).
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - Create: `test_create_makes_capture_tour`, `test_create_with_tour_id_checks_owner`, `test_create_with_property_applies_link_rule` (403 for another owner's property), `test_create_records_location_once`.
   - Frames: `test_frame_with_r2_key`, `test_frame_needs_exactly_one_source` (none or two sources: 400, as in P0), `test_frame_r2_key_of_other_tour_404`, `test_frame_r2_key_missing_object_409`, `test_old_media_file_frames_still_register`, `test_android_tracking_backend_and_opencv_distortion_accepted`, `test_unknown_metadata_key_still_422`.
   - Complete: `test_complete_enqueues_one_job_per_waypoint` (scenes `provenance=phone_stitch`, `is_processed=false`, `room_key`; session `capture_meta.capture_mode` and `pose_source` copied), `test_capture_meta_ignores_frame_defaults` (frames omit `capture_mode` and `tracking_backend`, the session sends no `capture_meta`: the scene `capture_meta` has no `capture_mode` and no `pose_source` key), `test_complete_is_idempotent`, `test_complete_reserves_credits_atomically_402` (balance for 1 of 2 jobs: 402, no job, no scene, session unchanged), `test_complete_replace_target_scene` (no new scene; old image stays until derive), `test_complete_skips_waypoints_without_pose`, `test_complete_nothing_stitchable_400` (with no object store set: 400, not 503), `test_complete_without_r2_503` (stitchable `image_url` frames on `res.cloudinary.com`, no object store), `test_complete_pre_p1_session_without_tour_makes_draft_tour` (a session row with `tour_id` NULL and stitchable frames: a draft tour, `created_tour=true`, one job; a 402 leaves no tour).
   - Status and cancel: `test_status_ready_after_jobs_complete`, `test_status_failed_when_all_jobs_fail`, `test_cancel_processing_cancels_jobs_and_deletes_created_tour` (also cancels an open chained `pano_preprocess` job), `test_cancel_capturing_after_frame_uploads_deletes_created_tour` (a `tour_media_purge` job is queued), `test_cancel_draft_deletes_created_tour`, `test_cancel_keeps_tour_that_has_other_scenes`, `test_cancel_keeps_given_tour` (`created_tour=false`).
   - Concurrency: `test_parallel_complete_makes_one_job_set`.
   - End to end (`Worker.run_once`, in-memory store, Cloudinary mocked, width 1024): `test_capture_to_scene_end_to_end` (session → frames → complete → stitch → derive; the scene is ready; `capture_meta.method`, `pose_source` (from the session), `quality`; session `ready`).
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/api/test_capture_sessions_v3.py tests/integration/tour_queue tests/e2e/test_capture_to_scene.py tests/api/test_capture_endpoints.py tests/api/test_capture_terminal_states.py tests/api/test_tour_round2_api.py tests/api/test_tour_contract_api.py tests/api/test_tour_pass_b_api.py tests/api/test_tour_ai_limits_and_credits.py tests/unit/test_capture_schemas.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.capture.completion app.services.tour_media.stitch_v3`. OpenAPI.
-- [ ] **Step 5: Commit.** `feat(capture): turn capture sessions into stitched scenes through R2 and pano_stitch_v3`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/api/test_capture_sessions_v3.py tests/integration/tour_queue tests/e2e/test_capture_to_scene.py tests/api/test_capture_endpoints.py tests/api/test_capture_terminal_states.py tests/api/test_tour_round2_api.py tests/api/test_tour_contract_api.py tests/api/test_tour_pass_b_api.py tests/api/test_tour_ai_limits_and_credits.py tests/unit/test_capture_schemas.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.capture.completion app.services.tour_media.stitch_v3`. OpenAPI.
+- [x] **Step 5: Commit.** `feat(capture): turn capture sessions into stitched scenes through R2 and pano_stitch_v3`.
 
 ### Task 6: 360-photo intake (WS2 step 1)
 
@@ -650,7 +650,7 @@ pixel convention in the inverse map from a filled cube face.
 - [x] Task 2: stitch v3 pipeline and the inpaint provider.
 - [x] Task 3: `pano_stitch_v3` job and the v3 stitch route.
 - [x] Task 4: map anchor.
-- [ ] Task 5: capture sessions to scenes and Android pose data.
+- [x] Task 5: capture sessions to scenes and Android pose data.
 - [ ] Task 6: 360-photo intake.
 - [ ] Task 7: per-scene preprocess job.
 - [ ] Task 8: tour assembly v2 and the position routes.
@@ -658,6 +658,8 @@ pixel convention in the inverse map from a filled cube face.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T5, 22 December 2026. Fourteen red tests exposed the placeholder flow. A later run exposed a stale relationship after a session refresh and an extra null in the response. Materialize frames before refreshing and return the documented skip fields. All 236 task tests passed, including two-connection create and complete races, rollback on 402, cancel and a 25-frame worker replay. Five cold imports, lint, mypy on Python 3.12 and both contract generators passed. All 81 migrations applied to the local drift database. Schema drift was clean and 446 contract tests passed. The new request key table uses the additive migration 20261217000200.
 
 - T4, 22 December 2026. Owner corrections lock the live tour. A two-connection test wrote one row
   with both fixes. Viewers receive the coordinates and heading only. The

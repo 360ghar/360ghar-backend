@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
+from app.api.api_v1.dependencies.tour_request import TourRequestHeader
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
@@ -100,6 +101,7 @@ async def list_tours(
 @router.post("", response_model=Tour, status_code=status.HTTP_201_CREATED, summary="Create tour")
 async def create_tour(
     tour_data: TourCreate,
+    idempotency_key: TourRequestHeader = None,
     db: AsyncSession = Depends(get_db),
     current_user: UserSchema = Depends(get_current_active_user),
 ):
@@ -112,6 +114,7 @@ async def create_tour(
         db=db,
         user_id=current_user.id,
         data=tour_data,
+        idempotency_key=idempotency_key,
         is_admin=current_user.role == UserRole.admin,
     )
     return tour

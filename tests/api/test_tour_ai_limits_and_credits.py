@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.api.api_v1.dependencies.auth import get_current_active_user_short_session
 from app.api.api_v1.endpoints import ai as ai_endpoints
+from app.api.api_v1.endpoints import capture as capture_endpoints
 from app.api.api_v1.endpoints import scenes as scenes_endpoints
 from app.api.api_v1.endpoints import tours as tours_endpoints
 from app.core.exceptions import QuotaExceededError
@@ -338,3 +339,14 @@ async def test_generate_deletes_the_uploads_when_the_enqueue_gives_402(
 
     assert response.status_code == 402, response.text
     delete.assert_called_once_with("360ghar/uploads/a")
+
+
+def test_capture_complete_has_ai_limit():
+    route = next(
+        r
+        for r in capture_endpoints.router.routes
+        if isinstance(r, APIRoute) and r.path == "/{session_id}/complete"
+    )
+    [limit] = _limits(route)
+    assert limit.name == "tours-capture:complete"
+    assert {period: limiter.calls for limiter, period in limit.windows} == {60: 10}

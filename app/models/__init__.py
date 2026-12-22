@@ -122,7 +122,7 @@ from .social import (
     UserReport,
 )
 from .tour_credits import AICreditLedger, TourEntitlement
-from .tour_v2 import PlanModel, TourWorld
+from .tour_v2 import PlanModel, TourRequestKey, TourWorld
 from .tours import (
     AIJob,
     CustomDomain,
@@ -193,6 +193,7 @@ __all__ = [
     "CustomDomain",
     # Tours v2
     "TourWorld",
+    "TourRequestKey",
     "PlanModel",
     "TourEntitlement",
     "AICreditLedger",

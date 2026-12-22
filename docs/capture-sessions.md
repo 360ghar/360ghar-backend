@@ -1,144 +1,129 @@
-# Guided Capture Sessions API (Phase 0)
+# Guided capture sessions
 
-Additive API for the mobile capture client. Does **not** replace
-`POST /upload` or the existing panorama tour create flow.
+Use the authenticated API under /api/v1/capture-sessions. Use the local
+user ID from the token. A user can see only their own sessions.
 
-## Base path
+## Start or resume
 
-`/api/v1/capture-sessions`
+1. Get consent before capture and upload. Request location permission
+   separately. A missing GPS fix does not prevent capture.
+2. Save a new `Idempotency-Key` for this attempt before the first POST. Use
+   the same key and JSON after a lost response. The server returns the same
+   live resource. A different request with the same key returns 409
+   `IDEMPOTENCY_KEY_CONFLICT`. A deleted tour returns 404. A new attempt
+   needs a new key. POST /api/v1/tours has the same retry rule.
+3. POST a title and the optional description, plan, device_info, capture_meta
+   and location. The response gives an id and a tour_id. Send the actual
+   capture mode, lens and pose source in capture_meta. The server has no
+   default mode. The client selects a mode for each capture.
+4. Supply tour_id for an existing tour that the user owns. Otherwise the
+   server adds a private draft and returns created_tour=true. For a new
+   draft, property_id requires property ownership or an administrator.
+5. For location, send latitude and longitude together. Optional values are
+   altitude_m, accuracy_m, heading_deg and heading_accuracy_deg. A capture
+   can fill empty values. It cannot overwrite an owner correction. The
+   owner can GET or PATCH `/api/v1/tours/{tour_id}/location`. Clear both
+   coordinates to remove the public marker. An address stays private.
 
-All endpoints require `Authorization: Bearer <supabase_jwt>`.
+GET /api/v1/capture-sessions returns a cursor page. Use status, limit,
+cursor and include_total to filter and page the list. GET
+`/api/v1/capture-sessions/{id}` includes the registered frames.
 
-## Lifecycle
+## Register each frame
 
-```text
-draft → capturing → review → uploading → processing → ready
-                              ↘ failed / cancelled
-```
+1. POST `/api/v1/tours/{tour_id}/uploads` with kind=capture_frame, the
+   filename, content_type=image/jpeg and size_bytes. The limit is 50 MiB.
+2. PUT the bytes to the signed URL with the returned headers. Keep the
+   private key. Do not persist the signed URL or send it as image_url.
+3. POST `/api/v1/capture-sessions/{id}/frames` with the following fields.
+   The example shows the sensor grid before EXIF rotation. Replace the
+   sample key with the one from the ticket.
 
-Phase 0 implements session CRUD, frame registration, cancel, and a **stub**
-complete endpoint (marks `ready` without creating a tour). Tour generation
-is Phase 5.
-
-## Endpoints
-
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/capture-sessions` | Create session |
-| GET | `/capture-sessions` | List sessions (`?status=&cursor=&limit=&include_total=`), CursorPage |
-| GET | `/capture-sessions/{id}` | Detail + frames |
-| PATCH | `/capture-sessions/{id}` | Update title/plan/status/progress |
-| POST | `/capture-sessions/{id}/frames` | Register uploaded frame + metadata |
-| POST | `/capture-sessions/{id}/complete` | Finish (stub processing) |
-| POST | `/capture-sessions/{id}/cancel` | Cancel in-progress session |
-
-## Create body
-
-```json
-{
-  "title": "2BHK Walkthrough",
-  "description": "optional",
-  "plan": {
-    "template": "2bhk",
-    "rooms": [
-      {
-        "id": "room-living",
-        "label": "Living Room",
-        "size": "medium",
-        "order_index": 0,
-        "waypoints": [
-          { "id": "wp-0", "index": 0, "label": "Center", "kind": "center" }
-        ]
+    {
+      "room_id": "living",
+      "room_label": "Living room",
+      "waypoint_id": "centre",
+      "waypoint_index": 0,
+      "frame_index": 0,
+      "r2_key": "t/0123456789abcdef01234567/frames/0123456789abcdef0123456789abcdef.jpg",
+      "metadata": {
+        "timestamp_s": 0.35,
+        "pose": {
+          "orientation_quat": {"w": 1, "x": 0, "y": 0, "z": 0},
+          "tracking_backend": "game_rotation_vector",
+          "tracking_quality": "good"
+        },
+        "camera": {
+          "intrinsics": {"fx": 1460, "fy": 1460, "cx": 2015.5, "cy": 1511.5},
+          "resolution": [4032, 3024],
+          "distortion": null
+        },
+        "exposure": {"duration_s": 0.01, "iso": 200, "locked": true},
+        "white_balance": {"gains_rgb": [1.1, 1, 1.05], "locked": true},
+        "target": {"index": 0, "yaw_deg": 0, "pitch_deg": 0}
       }
-    ]
-  },
-  "device_info": {
-    "platform": "ios",
-    "model": "iPhone15,2",
-    "os_version": "18.0",
-    "app_version": "0.1.0"
-  }
-}
-```
-
-## Frame registration
-
-1. Upload binary via `POST /api/v1/upload` or presigned flow.
-2. Register:
-
-```json
-{
-  "room_id": "room-living",
-  "room_label": "Living Room",
-  "waypoint_id": "wp-0",
-  "waypoint_index": 0,
-  "frame_index": 2,
-  "image_url": "https://…/frame.jpg",
-  "media_file_id": "optional-media-uuid",
-  "metadata": {
-    "capture_mode": "multi_yaw",
-    "timestamp_iso": "2026-07-22T12:00:00Z",
-    "pose": {
-      "yaw_deg": 90.0,
-      "pitch_deg": -2.0,
-      "roll_deg": 0.0,
-      "tracking_backend": "imu_pdr",
-      "tracking_quality": "good",
-      "position_m": { "x": 0, "y": 0, "z": 0 },
-      "position_frame": "session_local"
-    },
-    "camera": {
-      "fov_h_deg": 65,
-      "resolution": [4032, 3024]
-    },
-    "quality": {
-      "blur_score": 0.85,
-      "exposure_ok": true
     }
-  }
-}
-```
 
-Either `image_url` or `media_file_id` is required.
+Use exactly one frame source. A private r2_key must belong to the
+session's tour and exist in storage. A foreign key returns 404 and a
+missing object returns 409. A legacy media_file_id must belong to the
+caller and have upload_status=complete. A legacy image_url must use
+HTTP or HTTPS. Only HTTPS on a permitted frame host can enter the stitch.
 
-When `media_file_id` is supplied it must reference a `media_files` row owned by
-the current user with `upload_status = 'complete'` (400 otherwise), so a frame
-can never point at a file that does not exist or was not uploaded.
+A repeat of the same session, room, waypoint and frame index replaces
+that frame before completion. Keep those four identifiers stable across
+network retries. The first frame advances draft to capturing.
 
-## Status transitions
+## Complete and follow the jobs
 
-Clients may only move forward through the capture states via PATCH
-(`draft → capturing → review → uploading`, with `review ⇄ capturing` and
-`uploading → review` allowed for reshoots). `processing`, `ready`, `failed`
-and `cancelled` are server-controlled — `ready` is only reachable through
-`POST /{id}/complete` (which requires at least one frame), and `cancel`
-refuses `ready`/`failed` sessions.
+POST `/api/v1/capture-sessions/{id}/complete` without a body to add scenes.
+To replace a scene, supply a replace array of room_id, waypoint_id and
+scene_id objects. Use each scene and waypoint only once. The old scene
+image remains visible until the final job succeeds.
 
-## Row Level Security
+The service groups frames by room and waypoint. Each group needs 2 to
+64 frames, within the configured limit, with a source, a unit quaternion,
+intrinsics and resolution. processing.skipped reports too_few_frames,
+too_many_frames, missing_source, missing_pose or missing_intrinsics.
+If no group qualifies, the server returns 400 `CAPTURE_NOT_STITCHABLE` and
+details.skipped. Check storage configuration only after those checks.
 
-Both tables enable RLS with per-owner policies. `capture_sessions.user_id` is
-the local `users.id`, so policies resolve ownership through `users` in a
-SECURITY DEFINER helper (`capture_session_owned_by` / `capture_frame_owned_by`)
-that binds `auth.uid()` from the request JWT — same pattern as the flatmates
-realtime authorization fix. Frame ownership is derived through its session.
+Each accepted group reserves five credits for `pano_stitch_v3`. A shortfall
+returns 402 `QUOTA_EXCEEDED`. No part of the operation commits. Concurrent
+completion requests return the same processing.items. Each item has a
+scene_id, job_id, frame_count, replaced flag, status and next_job_id.
+Check the item status and then follow next_job_id for the image. A ready
+session means that at least one stitch succeeded and all stitches ended.
+An individual scene can still be in processing. Do not use the preview
+as its public image.
 
-## Migration
+PATCH allows transitions between capturing and review and between review
+and uploading. The client can start a draft or report a failure. Only the
+server sets processing and ready. POST `/{id}/cancel` stops open stitch and
+image jobs. It preserves replacement targets and completed scenes. A new
+empty draft is soft deleted and its media purge is queued. The service
+keeps an existing tour or a draft still in use. Ready and failed are terminal.
 
-`supabase/migrations/20260722000001_capture_sessions.sql`
+## Storage and maintenance
 
-## Related code
+The capture tables use owner policies. Only the API writes retry records.
+A receipt contains a scoped key digest, a request digest and the resource
+ID. It stores no frame metadata or location. Account deletion cascades to
+the receipt. See the additive migrations 20260722000001, 20261217000100
+and 20261217000200 in `supabase/migrations`.
 
-- Models: `app/models/capture.py`
-- Schemas: `app/schemas/capture.py`
-- Service: `app/services/capture/sessions.py`
-- Routes: `app/api/api_v1/endpoints/capture.py`
+The route module is `app/api/api_v1/endpoints/capture.py`. See the DTOs in
+`app/schemas/capture.py` and the services in `app/services/capture/`. Run
+`tests/e2e/test_capture_to_scene.py` against isolated PostgreSQL, in-memory
+object storage and the mocked image service.
 
 ## Replay harness (tours v2 M1.0)
 
 The replay harness turns a phone capture log into an equirect panorama and a
-quality report, offline. It holds the first version of the pose-seeded stitch
-that the `pano_stitch_v3` job (tours v2 WS1 M1.3) will use. It does not touch
-the database or the API.
+quality report, offline. The stitch job uses the same alignment
+and composition code. Its worker also reads sensor calibration, fills the
+nadir, validates the final panorama and queues the image job. The replay
+command needs no database or API access.
 
 - Capture log contract: `360-tours/docs/capture-log-v1.md` (frames, `session.json`,
   optional `truth.json`). Conventions: CV camera frame (x right, y down, z
@@ -156,7 +141,7 @@ the database or the API.
   one result.
 - Composition: block gains and graph-cut seams are estimated on a 1024 px wide
   copy and applied at full resolution; a 5-band multiband blend joins the
-  frames. 25 frames of 12 MP at 8192 px take about 15 s and 4.5 GB.
+  frames. Check time and peak memory on the target worker before release.
 
 Commands:
 

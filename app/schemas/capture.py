@@ -1,24 +1,29 @@
 """
 Pydantic schemas for guided capture sessions.
 
-Phase 0: session CRUD + frame registration stubs.
-Stitch / tour promotion arrives in later phases.
+Write contracts for private upload metadata and idempotent completion.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+import json
+from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.constants.limits import PG_INT4_MAX
 from app.models.enums import (
+    AIJobStatus,
     CaptureMode,
     CaptureSessionStatus,
     CaptureTrackingBackend,
     DevicePlatform,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
+from app.schemas.stitch_v3 import FrameDistortion, FrameExposure, FrameTarget, FrameWhiteBalance
+from app.schemas.tour_assets import CaptureMeta, Finite
+from app.schemas.tour_geo import CaptureLocation, Heading
 
 # ---------------------------------------------------------------------------
 # Nested plan / metadata (write bodies: unknown keys give 422)
@@ -77,6 +82,7 @@ class CaptureCameraInfo(WriteModel):
     intrinsics: dict[str, float] | None = None
     fov_h_deg: float | None = None
     resolution: list[int] | None = None
+    distortion: FrameDistortion | None = None
 
 
 class CaptureQuality(WriteModel):
@@ -93,6 +99,11 @@ class CaptureFrameMetadata(WriteModel):
     pose: CapturePose | None = None
     camera: CaptureCameraInfo | None = None
     quality: CaptureQuality | None = None
+    exposure: FrameExposure | None = None
+    white_balance: FrameWhiteBalance | None = None
+    timestamp_s: Finite | None = Field(default=None, ge=0)
+    target: FrameTarget | None = None
+    compass_heading_deg: Heading | None = None
     extra: dict[str, Any] | None = None
 
 
@@ -101,11 +112,83 @@ class CaptureFrameMetadata(WriteModel):
 # ---------------------------------------------------------------------------
 
 
+class CaptureSessionMeta(WriteModel):
+    """The client names the actual lens, tracking backend and mode."""
+
+    capture_mode: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
+    lens: str | None = Field(default=None, min_length=1, max_length=64)
+    pose_source: CaptureTrackingBackend | None = None
+    extra: CaptureMeta | None = None
+
+    @model_validator(mode="after")
+    def _bounds(self) -> Self:
+        if len(self.model_dump_json(exclude_none=True).encode()) > 8192:
+            raise ValueError("capture metadata exceeds 8 KiB")
+        return self
+
+
+class CaptureReplace(WriteModel):
+    room_id: str = Field(min_length=1, max_length=64)
+    waypoint_id: str = Field(min_length=1, max_length=64)
+    scene_id: str = Field(min_length=1, max_length=36)
+
+
+class CaptureSessionComplete(WriteModel):
+    replace: list[CaptureReplace] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _distinct_targets(self) -> Self:
+        groups = {(r.room_id, r.waypoint_id) for r in self.replace}
+        if len(groups) != len(self.replace) or len({r.scene_id for r in self.replace}) != len(
+            self.replace
+        ):
+            raise ValueError("each replacement needs its own waypoint and scene")
+        return self
+
+
+class CaptureProcessingItem(BaseModel):
+    room_id: str
+    waypoint_id: str
+    scene_id: str
+    job_id: str
+    frame_count: int
+    replaced: bool
+    status: AIJobStatus
+    next_job_id: str | None = None
+
+
+class CaptureSkipped(BaseModel):
+    room_id: str
+    waypoint_id: str
+    reason: Literal[
+        "too_few_frames", "too_many_frames", "missing_source", "missing_pose", "missing_intrinsics"
+    ]
+
+
+class CaptureProcessing(BaseModel):
+    items: list[CaptureProcessingItem]
+    skipped: list[CaptureSkipped]
+    started_at: UtcDateTime
+
+
 class CaptureSessionCreate(WriteModel):
+    tour_id: str | None = Field(default=None, min_length=1, max_length=36)
+    property_id: int | None = Field(default=None, gt=0, le=PG_INT4_MAX)
+    capture_meta: CaptureSessionMeta | None = None
+    location: CaptureLocation | None = None
     title: str = Field(..., min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
     plan: CapturePlan | None = None
     device_info: CaptureDeviceInfo | None = None
+
+    @model_validator(mode="after")
+    def _metadata_size(self) -> Self:
+        values = self.model_dump(
+            mode="json", include={"capture_meta", "device_info"}, exclude_none=True
+        )
+        if len(json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode()) > 7800:
+            raise ValueError("leave room for compass and waypoint metadata")
+        return self
 
 
 class CaptureSessionUpdate(PatchModel):
@@ -130,9 +213,10 @@ class CaptureFrameCreate(WriteModel):
     room_id: str = Field(..., min_length=1, max_length=64)
     room_label: str | None = Field(default=None, max_length=255)
     waypoint_id: str = Field(..., min_length=1, max_length=64)
-    waypoint_index: int = Field(default=0, ge=0)
-    frame_index: int = Field(default=0, ge=0)
-    media_file_id: str | None = None
+    waypoint_index: int = Field(default=0, ge=0, le=PG_INT4_MAX)
+    frame_index: int = Field(default=0, ge=0, le=PG_INT4_MAX)
+    r2_key: str | None = Field(default=None, min_length=1, max_length=500)
+    media_file_id: str | None = Field(default=None, min_length=1, max_length=36)
     image_url: str | None = Field(default=None, max_length=500)
     metadata: CaptureFrameMetadata | None = None
 
@@ -161,7 +245,8 @@ class CaptureFrameResponse(BaseModel):
     waypoint_id: str
     waypoint_index: int
     frame_index: int
-    media_file_id: str | None = None
+    r2_key: str | None = Field(default=None, min_length=1, max_length=500)
+    media_file_id: str | None = Field(default=None, min_length=1, max_length=36)
     image_url: str | None = None
     metadata: dict[str, Any] | None = Field(
         default=None,
@@ -177,6 +262,9 @@ class CaptureFrameResponse(BaseModel):
 
 
 class CaptureSessionResponse(BaseModel):
+    capture_meta: CaptureSessionMeta | None = None
+    processing: CaptureProcessing | None = None
+    created_tour: bool = False
     id: str
     user_id: int
     title: str

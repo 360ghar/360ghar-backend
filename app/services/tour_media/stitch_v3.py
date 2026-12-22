@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.core.exceptions import SceneNotFoundException, ValidationException
+from app.core.logging import get_logger
+from app.models.capture import CaptureSession
 from app.models.enums import AIJobType, TourUploadKind
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.stitch_v3 import StitchV3FrameInput, StitchV3Payload
@@ -38,6 +40,7 @@ from app.services.tour_media.providers.base import ProviderUnavailableError
 from app.services.tour_media.providers.inpaint import OpenCvInpaintProvider, get_inpaint_provider
 from app.services.tour_media.stitch_frames import read_frames
 
+logger = get_logger(__name__)
 _STITCH_SLOT = asyncio.Semaphore(1)
 
 
@@ -347,6 +350,26 @@ async def run_pano_stitch_v3(ctx: JobContext) -> None:
             )
         async with _STITCH_SLOT:
             await _run(ctx, body)
+        if body.capture_session_id:
+            # Imported here: capture.completion imports this module.
+            from app.services.capture.completion import sync_session_status
+
+            # The parent has committed. A session read also refreshes status if this update fails.
+            try:
+                async with get_bg_session_factory()() as db:
+                    session = await db.scalar(
+                        select(CaptureSession).where(
+                            CaptureSession.id == body.capture_session_id,
+                            CaptureSession.user_id == ctx.user_id,
+                            CaptureSession.tour_id == body.tour_id,
+                        )
+                    )
+                    if session and await sync_session_status(db, session):
+                        await db.commit()
+            except Exception:
+                logger.warning(
+                    "Failed to refresh capture session for job %s", ctx.job_id, exc_info=True
+                )
     except (AIJobCancelledError, SceneImageReplacedError):
         raise
     except NonRetryableJobError as exc:
