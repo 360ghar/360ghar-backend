@@ -87,3 +87,50 @@ async def test_manual_world_accepts_only_ready(user_client, db_session, test_use
     assert response.status_code == (201 if status == "ready" else 422), response.text
     schema = TourWorldCreate.model_json_schema()["properties"]["status"]
     assert schema["const"] == "ready" and schema["default"] == "ready"
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+async def test_original_gps_stays_private_after_clearing_or_moving_marker(
+    act_as, db_session, test_user, test_user_2, cleared
+):
+    from tests.api.test_tour_v2_fields import _scene, _tour
+
+    client, switch = act_as
+    tour = await _tour(db_session, test_user, published=True)
+    gps = {"latitude": 28.46123, "longitude": 77.03012}
+    original = {"gps": gps, "exif": {"GPSInfo": gps, "serial": "private-camera"}}
+    await _scene(
+        db_session,
+        tour,
+        scene_metadata={**original, "room_type": "living_room"},
+        processing_error="private-worker-details",
+    )
+    route = f"/api/v1/tours/{tour.id}"
+    public = f"/api/v1/public/tours/{tour.id}"
+    switch(test_user)
+    assert (await client.patch(route + "/location", json=gps)).status_code == 200
+    marker = {"latitude": 28.47, "longitude": 77.01}
+    patch = {"latitude": None, "longitude": None} if cleared else marker
+    changed = await client.patch(route + "/location", json=patch)
+    assert changed.status_code == 200, changed.text
+
+    for viewer, path in ((test_user_2, route), (None, public)):
+        switch(viewer)
+        for target, key in ((path + "/scenes", "items"), (path, "scenes")):
+            response = await client.get(target)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            scene = body[key][0]
+            assert scene["scene_metadata"]["room_type"] == "living_room"
+            assert scene["scene_metadata"].get("gps") is None
+            assert scene["scene_metadata"].get("exif") is None
+            assert scene.get("processing_error") is None
+            assert "private-camera" not in response.text
+            assert "28.46123" not in response.text
+            if key == "scenes":
+                assert body["location"] == (None if cleared else {**marker, "heading_deg": None})
+
+    switch(test_user)
+    owner = (await client.get(route + "/scenes")).json()["items"][0]
+    assert original.items() <= owner["scene_metadata"].items()
+    assert owner["processing_error"] == "private-worker-details"

@@ -118,6 +118,9 @@ the first row by `created_at` then `id`. Capture or EXIF data can fill
 missing values. An owner correction protects the whole row from later
 automatic changes. Send both coordinates as null to clear the public
 marker. The public response needs a valid pair and omits the address.
+The scene list applies the same public field rules to every viewer other
+than the owner. It withholds the original GPS, EXIF, device data,
+processing errors and inactive hotspots.
 
 Yaw zero is at the centre of the panorama. Positive yaw turns right.
 In plan space +y is up. +z is the first scene's forward direction.

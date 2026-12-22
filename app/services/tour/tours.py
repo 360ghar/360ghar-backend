@@ -210,12 +210,9 @@ def active_hotspots_only(scene: PublicScene) -> PublicScene:
 
 
 def scene_for_non_owner(scene: SceneSchema) -> SceneSchema:
-    """An owner-shape scene without the owner-only v2 data: capture_meta and assets.original.
-
-    For routes that return the Scene shape to a signed-in user who does not own the tour.
-    """
-    assets = scene.assets.model_copy(update={"original": None}) if scene.assets else None
-    return scene.model_copy(update={"capture_meta": None, "assets": assets})
+    """Use the public allowlist, then restore the nullable fields of the signed-in route."""
+    public = PublicScene.model_validate(scene.model_dump())
+    return SceneSchema.model_validate(active_hotspots_only(public).model_dump())
 
 
 def public_tour_view(
