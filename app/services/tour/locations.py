@@ -84,6 +84,30 @@ async def record_location(
     return await _save(db, tour_id, source, patch.model_dump(exclude_unset=True))
 
 
+async def copy_owner_location(db: AsyncSession, source_id: str, target_id: str) -> None:
+    """Copy a correction or an explicit clear before queuing any image work.
+
+    The caller holds the source lock and creates the target for the same owner.
+    Keep independent rows so edits to the copy do not affect the original.
+    """
+    row = await _first(db, source_id)
+    if row is None or row.source != TourLocationSource.owner:
+        return
+    db.add(
+        LocationRow(
+            tour_id=target_id,
+            source=TourLocationSource.owner,
+            latitude=row.latitude,
+            longitude=row.longitude,
+            elevation=row.elevation,
+            accuracy_m=row.accuracy_m,
+            heading_deg=row.heading_deg,
+            heading_accuracy_deg=row.heading_accuracy_deg,
+        )
+    )
+    await db.flush()
+
+
 async def get_tour_location(db: AsyncSession, tour_id: str, user_id: int) -> TourLocation | None:
     await get_owned_live_tour(db, tour_id, user_id)
     row = await _first(db, tour_id)

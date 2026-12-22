@@ -97,6 +97,7 @@ async def _queued_scene(
     height: int,
     *,
     default_steps: bool = False,
+    content: bytes | None = None,
 ) -> tuple[str, str]:
     """A committed tour and a scene from an uploaded original. Returns (scene id, job id)."""
     tour_id = str(uuid.uuid4())
@@ -115,7 +116,7 @@ async def _queued_scene(
         await db.commit()
     key = f"t/{PREFIX}/originals/{uuid.uuid4().hex}.jpg"
     await store.put_bytes(
-        store.private_bucket, key, _jpeg(width, height), content_type="image/jpeg"
+        store.private_bucket, key, content or _jpeg(width, height), content_type="image/jpeg"
     )
     async with factory() as db:
         scene, job = await intake_service.create_scene_from_upload(
@@ -351,3 +352,56 @@ async def test_worker_preprocesses_then_derives_by_default(
     assert stored.image_url == job.result["derive"]["web_url"]
     assert len(store.keys(store.public_bucket)) == 9
     assert privacy_checks.calls == 14
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+async def test_unfinished_copy_honors_owner_location_before_deriving_exif(
+    committed_session_factory,
+    committed_user,
+    store,
+    cloudinary,
+    bg_sessions,
+    privacy_checks,
+    cleared,
+):
+    from app.schemas.tour_geo import TourLocationPatch
+    from app.services.tour.locations import get_tour_location, patch_tour_location, public_location
+    from app.services.tour.tours import duplicate_tour, publish_tour
+    from tests.fixtures.intake import panorama
+
+    factory = committed_session_factory
+    uid = committed_user.id
+    _, first_id = await _queued_scene(
+        factory,
+        committed_user,
+        store,
+        1024,
+        512,
+        default_steps=True,
+        content=panorama((1024, 512), gps=("N", "E")),
+    )
+    async with factory() as db:
+        tid = (await db.get(AIJob, first_id)).tour_id
+        source = await public_location(db, tid)
+        assert source.latitude == pytest.approx(28.6)
+        patch = TourLocationPatch(
+            latitude=None if cleared else 27.5, longitude=None if cleared else 75.0, heading_deg=35
+        )
+        await patch_tour_location(db, tid, uid, patch)
+        copy = await duplicate_tour(db, tid, uid)
+        copy_id = copy.id
+    worker = _worker(factory)
+    assert await worker.run_once()
+    assert await worker.run_once()
+    async with factory() as db:
+        published = await publish_tour(db, copy_id, uid)
+        assert published.status == "published"
+        visible = await public_location(db, copy_id)
+        if cleared:
+            assert visible is None
+        else:
+            assert (visible.latitude, visible.longitude, visible.heading_deg) == (27.5, 75.0, 35)
+        owner = await get_tour_location(db, copy_id, uid)
+        assert owner.source == "owner" and owner.heading_deg == 35
+        await patch_tour_location(db, copy_id, uid, TourLocationPatch(heading_deg=201))
+        assert (await get_tour_location(db, tid, uid)).heading_deg == 35

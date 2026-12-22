@@ -49,7 +49,7 @@ from app.services.tour.helpers import (
     get_owned_live_tour,
     merge_json,
 )
-from app.services.tour.locations import get_tour_location, public_location
+from app.services.tour.locations import copy_owner_location, get_tour_location, public_location
 from app.services.tour.moderation import is_publicly_visible
 from app.services.tour.request_keys import identify_request
 from app.services.tour.worlds import list_tour_worlds, ready_world_exists
@@ -530,6 +530,7 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
             unfinished.append((scene, target))
 
     await db.flush()
+    await copy_owner_location(db, original.id, new_tour.id)
     for source, target in unfinished:
         await queue_copy(db, source, target, original, new_tour)
 
