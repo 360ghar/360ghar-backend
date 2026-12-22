@@ -25,6 +25,7 @@ ALLOWED_CORS_HEADERS = [
     "Content-Language",
     "Content-Type",
     "Authorization",
+    "Idempotency-Key",
     "X-Requested-With",
     "X-CSRF-Token",
     "X-API-Key",

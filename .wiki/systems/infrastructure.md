@@ -68,6 +68,9 @@ Shutdown runs in reverse: stop the scheduler, close cached AI provider HTTP clie
 
 Middleware is registered in a specific order because Starlette executes middleware in reverse registration order (bottom-up). CORS is outermost (first inbound, last outbound). Inside CORS sits the rate limiter (500 req/min per IP global, with tighter per-route limits via `EndpointRateLimiter`). Innermost are the security headers, cache control, trailing slash, request ID, and request logging middleware. In development or testing mode CORS allows `*` without credentials; in production it uses `settings.CORS_ORIGINS` with credentials.
 
+The allowed CORS headers include `Idempotency-Key` for tour and session
+creation and assembly. Keep the API origin list separate from bucket CORS.
+
 ### Exception handlers
 
 `register_exception_handlers` installs handlers for 401 and 403 that add `WWW-Authenticate: Bearer resource_metadata=...` headers on MCP routes (so MCP hosts trigger OAuth), a `BaseAPIException` handler that emits the standardized `{error: {code, message, details}}` shape, an `HTTPException` handler that preserves OAuth error payloads, a `ValueError` handler (422), and a catch-all `Exception` handler that logs to Sentry and returns a generic 500 (leaking the exception string only when `DEBUG` is on). The catch-all maps transient DB/pooler failures (`ECHECKOUTTIMEOUT`, `EDBHANDLEREXITED`, `EMAXCONN`, statement timeouts) to a 503 with `Retry-After`, so clients retry instead of recording an application bug; `EMAXCONN`/`max client connections reached` get 30 seconds rather than 5 because retrying a full pooler only deepens the storm.

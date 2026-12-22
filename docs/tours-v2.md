@@ -80,7 +80,9 @@ block capture. Send the actual mode and tracking source. There is no
 default capture mode. Reuse the same `Idempotency-Key` and body after
 a lost tour, session or assembly response. A key with a different body
 returns 409 `IDEMPOTENCY_KEY_CONFLICT`. The receipt stores digests and a
-resource ID. It contains no frames or coordinates.
+resource ID. It contains no frames or coordinates. The API allows the
+`Idempotency-Key` header in CORS preflight requests from the configured
+origins. Send only the ticket headers to the storage provider.
 
 Use a `capture_frame` ticket to put a JPEG in private storage. Send the
 key, pose, camera data and exposure to the session. Completing a session
