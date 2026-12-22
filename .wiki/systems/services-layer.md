@@ -93,7 +93,7 @@ graph TD
     ToolBridge --> ToolOps
 ```
 
-Tour AI and media jobs do not run in the API process. The API enqueues an `ai_jobs` row through `app/services/tour_ai/jobs.py` (`enqueue_job`), which also reserves the credits of a chargeable job (`app/services/tour_credits/`). The worker process (`python -m app.worker`) claims the row and runs the handler that `app/services/tour_ai/job_registry.py` names. `docs/tours-v2.md` describes the queue, the handlers, the credits, R2 and the GPU contract.
+Only queue-backed `ai_jobs` need the worker. The API still runs scene thumbnail and metadata processing through `asyncio.create_task`. The API enqueues an `ai_jobs` row through `app/services/tour_ai/jobs.py` (`enqueue_job`), which also reserves the credits of a chargeable job (`app/services/tour_credits/`). The worker process (`python -m app.worker`) claims the row and runs the handler that `app/services/tour_ai/job_registry.py` names. `docs/tours-v2.md` describes the queue, the handlers, the credits, R2 and the GPU contract.
 
 Services own the unit of work: they begin queries on the injected session, commit on success, and roll back on error. Flatmates user-visible state changes queue Supabase Realtime broadcasts via `queue_flatmates_realtime_event`, which publishes only after commit. List endpoints follow the recent cursor pagination refactor (June 2026): property list, search, recommendations, users, agents, bookings, visits, and blog all return `(items, next_cursor, has_more)` tuples.
 
@@ -150,3 +150,11 @@ Services own the unit of work: they begin queries on the injected session, commi
 ## Bounded background work
 
 The auction-alert matcher checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.
+
+## P1 modules in `app/services`
+
+- `capture/completion.py` checks waypoints and queues one stitch per group.
+- `capture_stitch/undistort.py`, `pipeline.py` and `nadir.py` process calibrated frames. `tour_media/stitch_v3.py` checks quality and saves the private result.
+- `tour_media/intake.py` and `intake_service.py` check photos. `preprocess.py`, `preprocess_ops.py` and `providers/` handle blur, level, nadir and depth before derivation.
+- `tour/locations.py`, `positions.py` and `property_link.py` apply owner edits.
+- `tour_ai/assembly.py` uses `geometry_links.py` or the doorway graph. `assembly_eval.py` scores labelled samples offline.

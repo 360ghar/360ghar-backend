@@ -131,3 +131,16 @@ Details and defaults: `docs/tours-v2.md`. Placeholders: `.env.example`.
 ## Per-environment files
 
 The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` templates. Use `.env.example` as the canonical reference; the others are starting points for each environment. Never commit real secrets - the `.gitignore` excludes `.env` (but not the example templates).
+
+## Tours v2 P1
+
+| Setting | Default | Use |
+|---|---|---|
+| `TOUR_STITCH_V3_WIDTH` | 8192 | Even width of the equirectangular image in pixels |
+| `TOUR_STITCH_V3_MAX_FRAMES` | 64 | Maximum number of images in a calibrated stitch |
+| `TOUR_INPAINT_PROVIDER` | `opencv` | Fill a masked patch on the nadir face. The `lama` slot needs a provider. |
+| `TOUR_PRIVACY_DETECTOR` | `cpu` | Detect faces and plates. Other values are `egoblur`, `fake` and `disabled`. |
+| `TOUR_FACE_DETECTOR_MODEL_PATH` | Empty | YuNet ONNX file. The worker image sets the path. Missing weights stop required blur. |
+| `TOUR_DEPTH_PROVIDER` | `disabled` | Optional `da2` provider or `fake` for tests |
+| `TOUR_POSE_PROVIDER` | `disabled` | Optional `panovggt` provider or `fake` for tests |
+| `TOUR_CAMERA_HEIGHT_M` | 1.5 | Reference camera height in metres for scale |

@@ -97,7 +97,7 @@ Both authenticate with the `X-Cron-Secret` header (`CRON_SECRET`) and skip with 
 
 ### Tour job worker
 
-Tour AI and tour media jobs do not run in the API process. The API writes a row to `ai_jobs` (`enqueue_job`), and a separate process, `python -m app.worker` (`app/worker/`), claims it with `FOR UPDATE SKIP LOCKED`, holds a lease, sends heartbeats, retries with backoff and recovers expired leases. The worker never runs the FastAPI lifespan, and it turns the schedulers off and sets its own DB pools in code (`app/worker/env.py`). It runs as a second Railway service from the same image, set up by hand. See `docs/tours-v2.md`.
+Only queue-backed `ai_jobs` need the worker. The API still runs scene thumbnail and metadata processing through `asyncio.create_task`. The API writes a row to `ai_jobs` (`enqueue_job`), and a separate process, `python -m app.worker` (`app/worker/`), claims it with `FOR UPDATE SKIP LOCKED`, holds a lease, sends heartbeats, retries with backoff and recovers expired leases. The worker never runs the FastAPI lifespan, and it turns the schedulers off and sets its own DB pools in code (`app/worker/env.py`). It runs as a second Railway service from the same image, set up by hand. See `docs/tours-v2.md`.
 
 ## Integration points
 
@@ -126,3 +126,10 @@ Tour AI and tour media jobs do not run in the API process. The API writes a row 
 | `app/infrastructure/scheduler.py` | Shared `AsyncIOScheduler` singleton |
 | `app/middleware/security.py` | Security headers, request ID, request logging |
 | `app/middleware/rate_limit.py` | Global + per-route rate limiting |
+
+## CPU image jobs
+
+`pano_stitch_v3` runs on CPU with two attempts and a timeout of 1800 s.
+`pano_preprocess` allows three attempts of 2400 s each. It shares the
+derive slot and applies privacy checks before the first public image.
+See `docs/tours-v2.md` for GPU compatibility and memory limits.

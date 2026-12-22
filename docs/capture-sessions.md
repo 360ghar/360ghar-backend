@@ -15,7 +15,9 @@ user ID from the token. A user can see only their own sessions.
 3. POST a title and the optional description, plan, device_info, capture_meta
    and location. The response gives an id and a tour_id. Send the actual
    capture mode, lens and pose source in capture_meta. The server has no
-   default mode. The client selects a mode for each capture.
+   default mode. The client selects a mode for each capture. The compact
+   JSON object with capture_meta and device_info can use up to 7800 UTF-8
+   bytes on create. Leave room for the server's measurements.
 4. Supply tour_id for an existing tour that the user owns. Otherwise the
    server adds a private draft and returns created_tour=true. For a new
    draft, property_id requires property ownership or an administrator.
@@ -92,7 +94,12 @@ Each accepted group reserves five credits for `pano_stitch_v3`. A shortfall
 returns 402 `QUOTA_EXCEEDED`. No part of the operation commits. Concurrent
 completion requests return the same processing.items. Each item has a
 scene_id, job_id, frame_count, replaced flag, status and next_job_id.
-Check the item status and then follow next_job_id for the image. A ready
+Check the item status and then follow next_job_id for the image. The
+`pano_preprocess` job checks privacy before it writes web, VR and tile
+images. It derives them in the same job. A missing required detector
+stops the write. Keep the original and the instant preview private,
+including when a user opts out of blur. A change to the target image
+stops the old job from replacing it. A ready
 session means that at least one stitch succeeded and all stitches ended.
 An individual scene can still be in processing. Do not use the preview
 as its public image.

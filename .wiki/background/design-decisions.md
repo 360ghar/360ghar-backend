@@ -47,3 +47,14 @@ File: `docs/adrs/004-external-service-adapters.md`
 ## Cross-cutting theme
 
 All four ADRs push in the same direction: decouple. Decouple domains from each other (ADR 001), services from persistence (ADR 002), primary operations from side effects (ADR 003), and business code from external services (ADR 004). The codebase has the seams in place (`app/modules/`, `app/shared/`, `BaseRepository`, `SSEEventBus`, shared httpx clients) but the migration is incremental.
+
+## Tours v2 P1
+
+See the P1 plan in `docs/superpowers/plans/` for the decision log.
+
+- D1 uses `BundleAdjusterReproj` so each frame keeps its measured focal length.
+- D2 moves calibrated stitching to the CPU queue. Keep the GPU wire contract compatible.
+- D10 checks privacy before the first public write. Derive images in the preprocess job.
+- D12 locks the tour and uses the oldest location. Legacy rows may contain duplicates.
+- D13 uses the compass bearing for plan +z and a plan bearing for each scene.
+- D17 keeps OpenCV, NumPy and the standard library in the stitch package. The handler supplies inpaint and checks output quality.

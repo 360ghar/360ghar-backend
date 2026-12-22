@@ -96,7 +96,23 @@
       "python -m app.worker",
       "app/services/tour_ai/jobs.py",
       "workers/gpu/contract/",
-      "QUOTA_EXCEEDED"
+      "QUOTA_EXCEEDED",
+      "app/services/tour_ai/handlers.py",
+      "pano_stitch_v3",
+      "pano_preprocess",
+      "/capture-sessions",
+      "/capture-sessions/{id}/frames",
+      "/capture-sessions/{id}/complete",
+      "/capture-sessions/{id}/cancel",
+      "/scenes/{scene_id}/stitch",
+      "/tours/{tour_id}/scenes/from-upload",
+      "/tours/{tour_id}/scenes/from-uploads",
+      "/scenes/{scene_id}/preprocess",
+      "/tours/{tour_id}/location",
+      "/tours/{tour_id}/scene-positions",
+      "/tours/{tour_id}/scene-positions/confirm",
+      "/ai/tours/{tour_id}/assemble",
+      "/tours/{tour_id}/property"
     ]
   },
   "documented_endpoint_modules": [

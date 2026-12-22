@@ -108,3 +108,10 @@ The widget bridge (`chatgpt-widgets/src/utils/bridge.ts`) is framework-agnostic 
 ## Version policy
 
 Per `AGENTS.md`, the project always uses the latest stable versions of dependencies. `pyproject.toml` uses `>=` lower bounds (not pinned) and `uv.lock` records the resolved versions. When upgrading, review changelogs for breaking changes and verify compatibility with Python 3.10+, FastAPI, SQLAlchemy 2.x async, and Pydantic v2.
+
+## Face detection for Tours
+
+The [YuNet model](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+uses the MIT licence. The Dockerfile pins the March 2023 ONNX file and
+its licence by SHA-256. Keep both files in the image. OpenCV runs the
+model on the CPU. The plate detector uses image geometry.

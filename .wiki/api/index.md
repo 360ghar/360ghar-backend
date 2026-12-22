@@ -92,3 +92,23 @@ The engine is implemented in `app/services/flatmates/compatibility.py` and is al
 - A cursor is bound to the request filters. A cursor sent with other filters returns 422 `INVALID_CURSOR`.
 - Streaming endpoints (SSE, AI agent chat) release the main DB session and use the background pool via `get_bg_db`.
 - MCP routes (`/mcp`, `/mcp-admin`) are mounted outside `api_router` and bypass the request ID middleware for streaming tool calls.
+
+## Capture and assembly v2
+
+The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry rules.
+
+| Method | Path under `/api/v1` | Result |
+|---|---|---|
+| POST | `/capture-sessions` | 201. A new or existing draft with `tour_id`, `created_tour` and `capture_meta` |
+| POST | `/capture-sessions/{id}/frames` | 201. Register a frame with one source, including a private `r2_key` |
+| POST | `/capture-sessions/{id}/complete` | Stitch job IDs in `processing.items` and reasons in `processing.skipped` |
+| POST | `/capture-sessions/{id}/cancel` | Cancel pending work and remove unused draft scenes |
+| POST | `/scenes/{scene_id}/stitch` | 202. Calibrated v3 or legacy stitch job |
+| POST | `/tours/{tour_id}/scenes/from-upload` | 202. Scene and image job |
+| POST | `/tours/{tour_id}/scenes/from-uploads` | 202. Results for 1 to 50 uploads, including individual errors |
+| POST | `/scenes/{scene_id}/preprocess` | 202. Process the saved original again |
+| GET, PATCH | `/tours/{tour_id}/location` | Read or correct the map anchor and north |
+| PUT | `/tours/{tour_id}/scene-positions` | Correct positions in metres |
+| POST | `/tours/{tour_id}/scene-positions/confirm` | Confirm positions after review |
+| POST | `/ai/tours/{tour_id}/assemble` | 202. A `generate_tour` job for assembly v2 |
+| PUT | `/tours/{tour_id}/property` | Owner or admin can link or unlink a property |

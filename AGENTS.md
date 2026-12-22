@@ -129,6 +129,8 @@ Copy `.env.example` to `.env` and configure. Key variable groups:
 - **CORS Override**: `CORS_ORIGINS_STR` (comma-separated, overrides default `CORS_ORIGINS` list)
 - **Tours v2**: `WORKER_*`, `JOB_*`, `DB_RESERVED_CLIENT_SLOTS`, `TOUR_CREDITS_GRANT_*`, `R2_*`, `GPU_BACKEND`, `MODAL_*`, `GPU_WEBHOOK_SECRET`, `WORLD_PROVIDER`, `DEEPLINK_TOURS_*` (see `docs/tours-v2.md`)
 
+- **Stitch and scene processing** use `TOUR_STITCH_V3_*`, `TOUR_INPAINT_PROVIDER`, `TOUR_PRIVACY_DETECTOR`, `TOUR_FACE_DETECTOR_MODEL_PATH`, `TOUR_DEPTH_PROVIDER`, `TOUR_POSE_PROVIDER` and `TOUR_CAMERA_HEIGHT_M`.
+
 ### CI/CD Pipeline
 GitHub Actions (`.github/workflows/tests.yml`) runs on push/PR to `main`/`develop`:
 1. **test** — PostGIS + Redis services, `pytest` per shard, then a `coverage-check` job that combines the shard data and fails under 60% (a temporary floor, the target is 90), Codecov upload
@@ -335,6 +337,9 @@ async def get_properties(
 | Tour credits and quotas | `app/services/tour_credits/` |
 | R2 object storage | `app/services/r2/` |
 | Tour uploads, panorama derive, tiles, media purge | `app/services/tour_media/` |
+| Capture completion and pose stitch | `app/services/capture/completion.py`, `app/services/capture_stitch/`, `app/services/tour_media/stitch_v3.py` |
+| Intake, blur, depth and inpaint | `app/services/tour_media/` (`intake.py`, `preprocess.py`, `providers/`) |
+| Room analysis and assembly | `app/services/tour_ai/assembly.py` |
 | GPU adapter and contract | `app/services/compute/` |
 | GPU worker package (Python 3.13, own image) | `workers/gpu/` |
 | 3D world providers | `app/services/tour_ai/world_providers/` |
@@ -368,7 +373,7 @@ async def get_properties(
 
 > In serverless mode (`SERVERLESS_ENABLED=True`), all schedulers are skipped to allow scale-to-zero; move cron work to Railway cron jobs.
 
-> Tour AI and tour media jobs do not run in the API process. The API enqueues them on `ai_jobs`; the worker (`python -m app.worker`) runs them. Never add `asyncio.create_task` background work to tour services; register a `JobSpec` instead.
+> The worker (`python -m app.worker`) runs queued `ai_jobs`. The API still uses `asyncio.create_task` for existing thumbnail and metadata work. Register a `JobSpec` for new tour jobs. Do not add background tasks to tour services.
 
 **Shared HTTP clients** (`app/core/http.py`): Three domain-specific `httpx.AsyncClient` singletons for connection reuse. Do not create ephemeral `async with httpx.AsyncClient()` per request — use the shared clients with per-request `timeout=` overrides:
 
