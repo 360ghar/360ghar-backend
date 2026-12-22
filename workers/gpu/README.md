@@ -17,7 +17,7 @@ its credits.
 
 | Job type | Planned work |
 |---|---|
-| `pano_stitch_v3` | Panorama stitch from capture frames |
+| `pano_stitch_v3` | Panorama stitch from capture frames. Phase 1 runs it on the CPU queue. The GPU contract reserves this name. |
 | `floorplan_build` | Metric plan and dollhouse from a floor plan |
 | `floorplan_render` | Rendered panoramas from a plan |
 | `video_to_tour` | Panorama tour from a walk-through video |

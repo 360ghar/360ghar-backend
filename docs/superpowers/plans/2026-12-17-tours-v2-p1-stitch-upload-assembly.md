@@ -405,17 +405,17 @@ pixel convention in the inverse map from a filled cube face.
   6. Every other failure follows `run_pano_derive`: `NonRetryableJobError` (for example `FRAME_GEOMETRY_MISMATCH: …`, a key of another tour) and each retryable error call `record_scene_failure` with the coded message, then raise; `AIJobCancelledError` raises and writes nothing.
   7. When the payload has `capture_session_id`, call `sync_session_status` (a no-op stub here; Task 5 fills it, with a function-local import, see "Import order").
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - Schemas: `test_legacy_stitch_request_still_valid`, `test_v3_frame_requires_url_or_key`, `test_v3_frame_url_host_allowlist`, `test_distortion_models`, `test_stitch_request_needs_frame_urls_or_frames`, `test_legacy_request_without_frame_urls_422` (frames without full pose and no `frame_urls`), `test_legacy_frame_with_key_422`, `test_v3_request_accepts_64_frames_legacy_caps_32`.
   - Route dump: `test_legacy_frames_stored_without_v3_keys` (stored `payload["frames"]` has only `LEGACY_FRAME_KEYS`).
   - Job (width 1024, in-memory store, Cloudinary mocked): `test_job_writes_original_and_enqueues_derive` (original under `originals/`, derive payload has `scene_updates`, result `passed`); `test_outlier_frames_flagged_in_result`; `test_quality_gate_failure_keeps_scene_and_refunds` (a processed scene: `image_url`, `assets`, `provenance` and `processing_error` unchanged, job `failed` with `STITCH_QUALITY_FAILED:`, exactly one refund row); `test_gate_failure_on_new_scene_records_processing_error` (`image_url=""`, `is_processed=false` scene: `processing_error` starts with `STITCH_QUALITY_FAILED:`); `test_enqueue_clears_processing_error`; `test_downscaled_frame_rescales_k`; `test_frame_aspect_mismatch_fails_nonretryable` (new scene gets `FRAME_GEOMETRY_MISMATCH:`); `test_exif_orientation_ignored` (a frame with EXIF orientation 6 decodes in its stored grid); `test_key_of_other_tour_fails_nonretryable`; `test_stitch_v3_spec_is_cpu`.
   - Route: `test_v3_request_enqueues_pano_stitch_v3_and_reserves_5`, `test_legacy_request_enqueues_panorama_stitch`, `test_v3_without_r2_is_503`, `test_foreign_scene_404`.
   - Derive: `test_scene_updates_written_with_assets` (provenance, merged capture_meta, fill mask URL), `test_capture_meta_over_16kb_fails_nonretryable`.
   - Import order: `tests/unit/app/test_import_order.py` with the Task 3 modules.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/schemas/test_stitch_v3_schemas.py tests/unit/services/tour_media tests/unit/services/tour_ai tests/unit/services/compute tests/api/test_scene_stitch_v3.py tests/api/test_scene_stitch_endpoint.py tests/api/test_tour_round2_api.py tests/integration/tour_queue tests/unit/app`, then `lint`, `types`, the import-order check (Global Constraints) for `app.schemas.stitch_v3 app.services.tour_media.stitch_v3`. Run `cd workers/gpu && uv run --python 3.13 python -m pytest -q` (64 passed). Regenerate OpenAPI.
-- [ ] **Step 5: Commit.** `feat(tour-media): run pano_stitch_v3 on the CPU queue with a quality gate and nadir fill`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/unit/schemas/test_stitch_v3_schemas.py tests/unit/services/tour_media tests/unit/services/tour_ai tests/unit/services/compute tests/api/test_scene_stitch_v3.py tests/api/test_scene_stitch_endpoint.py tests/api/test_tour_round2_api.py tests/integration/tour_queue tests/unit/app`, then `lint`, `types`, the import-order check (Global Constraints) for `app.schemas.stitch_v3 app.services.tour_media.stitch_v3`. Run `cd workers/gpu && uv run --python 3.13 python -m pytest -q` (64 passed). Regenerate OpenAPI.
+- [x] **Step 5: Commit.** `feat(tour-media): run pano_stitch_v3 on the CPU queue with a quality gate and nadir fill`.
 
 ### Task 4: Map anchor (tour location and north)
 
@@ -648,7 +648,7 @@ pixel convention in the inverse map from a filled cube face.
 
 - [x] Task 1: schema, enums, result models and admin `user_id` bounds (2026-12-21).
 - [x] Task 2: stitch v3 pipeline and the inpaint provider.
-- [ ] Task 3: `pano_stitch_v3` job and the v3 stitch route.
+- [x] Task 3: `pano_stitch_v3` job and the v3 stitch route.
 - [ ] Task 4: map anchor.
 - [ ] Task 5: capture sessions to scenes and Android pose data.
 - [ ] Task 6: 360-photo intake.
@@ -658,6 +658,18 @@ pixel convention in the inverse map from a filled cube face.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T3, 22 December 2026. A 25-frame synthetic replay with 12 MP input and 8192 × 4096 output
+  had 99.977% coverage before fill, 0.055° maximum error and 3,170 MiB
+  peak RSS. No device ran. The first queue check failed because the test
+  registered only the parent handler. The corrected registry runs both.
+  The worker commits the child job and the parent result together. It
+  checks ownership, the active claim and the original image at the final
+  write. An invalid stitch on a new scene writes a coded error in the
+  same transaction as the refund. 367 backend and 78 GPU tests passed.
+  Cold imports, OpenAPI generation, doc contracts, Ruff, formatting and
+  Python 3.12 mypy passed. The GPU contract still includes the stitch.
+  Session synchronization follows in T5.
 
 - T2, 22 December 2026. The compute and provider suites passed 99 tests in 184.29 s.
   With 25 main-camera images at 480 × 640 and 2° seed noise, the

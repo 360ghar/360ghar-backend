@@ -66,6 +66,12 @@ from app.services.storage.processing import (
 from app.services.tour_ai.job_registry import JobContext, NonRetryableJobError
 from app.services.tour_ai.jobs import AIJobCancelledError, enqueue_job, update_job_status
 from app.services.tour_media import tiles
+from app.services.tour_media.media_target import (
+    SceneImageReplacedError,
+    apply_scene_updates,
+    check_image,
+    lock_media_job,
+)
 from app.services.tour_media.uploads import UPLOAD_RULES, get_owned_tour, require_stored_upload
 
 logger = get_logger(__name__)
@@ -252,7 +258,7 @@ async def _load_target(ctx: JobContext, scene_id: str, original_key: str) -> tup
             await db.execute(
                 select(Scene.tour_id, Tour.storage_prefix, Tour.deleted_at)
                 .join(Tour, Tour.id == Scene.tour_id)
-                .where(Scene.id == scene_id)
+                .where(Scene.id == scene_id, Tour.user_id == ctx.user_id)
             )
         ).one_or_none()
         # End the read transaction: the next steps take minutes.
@@ -262,6 +268,8 @@ async def _load_target(ctx: JobContext, scene_id: str, original_key: str) -> tup
     tour_id, prefix, deleted_at = row
     if deleted_at is not None:
         raise NonRetryableJobError("The tour was deleted before the panorama was processed.")
+    if ctx.scene_id != scene_id:
+        raise NonRetryableJobError("SCENE_NOT_FOUND: The scene does not belong to the job.")
     if ctx.tour_id is not None and ctx.tour_id != tour_id:
         raise NonRetryableJobError("The scene does not belong to the tour of the job.")
     if prefix is None or keys.parse_upload_key(original_key) != (
@@ -319,10 +327,6 @@ def _merged_assets(stored: Any, new: dict[str, Any]) -> dict[str, Any]:
         return SceneAssets.model_validate(new).model_dump(mode="json")
 
 
-class _SceneImageReplacedError(NonRetryableJobError):
-    """The scene got another image while the derive ran. The result is not written."""
-
-
 def _shows_a_derived_image(scene: Scene) -> bool:
     """True when the scene has no image yet, or shows the web image of a derive.
 
@@ -338,6 +342,7 @@ def _shows_a_derived_image(scene: Scene) -> bool:
 
 async def _write_scene(
     *,
+    ctx: JobContext,
     scene_id: str,
     original: AssetOriginal,
     web: dict[str, Any],
@@ -346,6 +351,7 @@ async def _write_scene(
 ) -> bool:
     """Write the derived assets to the scene. False when the scene or its tour is gone."""
     async with get_bg_session_factory()() as db:
+        await lock_media_job(db, ctx)
         row = (
             await db.execute(
                 select(Scene, Tour.deleted_at)
@@ -359,9 +365,13 @@ async def _write_scene(
             await db.commit()
             return False
         scene: Scene = row[0]
-        if not _shows_a_derived_image(scene):
+        if scene.tour_id != ctx.tour_id:
+            raise NonRetryableJobError("SCENE_NOT_FOUND: The scene belongs to a different tour.")
+        expected = ctx.payload.get("expected_image_url")
+        check_image(scene, expected, retry_url=web["web_url"])
+        if expected is None and not _shows_a_derived_image(scene):
             await db.commit()
-            raise _SceneImageReplacedError(
+            raise SceneImageReplacedError(
                 "The scene image was replaced while the panorama was processed."
             )
         tiles_json = (
@@ -373,8 +383,13 @@ async def _write_scene(
             if public.levels
             else None
         )
+        additions = apply_scene_updates(scene, ctx.payload.get("scene_updates"))
+        previous = scene.assets or {}
+        old_key = (
+            (previous.get("original") or {}).get("key") if isinstance(previous, dict) else None
+        )
         scene.assets = _merged_assets(
-            scene.assets,
+            previous if old_key == original.key else None,
             {
                 "original": original.model_dump(mode="json"),
                 "web": AssetImage(
@@ -382,6 +397,7 @@ async def _write_scene(
                 ).model_dump(mode="json"),
                 "vr": public.vr.model_dump(mode="json"),
                 "tiles": tiles_json,
+                **additions,
             },
         )
         # A new dict: an in-place change of the loaded JSON is not saved.
@@ -398,15 +414,31 @@ async def _write_scene(
         return True
 
 
-async def _record_failure(scene_id: str, message: str) -> None:
+async def record_scene_failure(
+    scene_id: str, message: str, *, ctx: JobContext | None = None
+) -> None:
     """Write the failure to ``scenes.processing_error`` of a scene that is not processed. Best effort."""
     try:
         async with get_bg_session_factory()() as db:
+            stmt = update(Scene).where(Scene.id == scene_id, Scene.is_processed.is_not(True))
+            if ctx is not None:
+                await lock_media_job(db, ctx)
+                if ctx.scene_id != scene_id:
+                    return
+                stmt = stmt.where(
+                    Scene.tour_id == ctx.tour_id,
+                    Scene.tour_id.in_(
+                        select(Tour.id).where(
+                            Tour.user_id == ctx.user_id, Tour.deleted_at.is_(None)
+                        )
+                    ),
+                )
+                if ctx.payload.get("expected_image_url") is not None:
+                    stmt = stmt.where(Scene.image_url == ctx.payload["expected_image_url"])
             await db.execute(
-                update(Scene)
-                .where(Scene.id == scene_id, Scene.is_processed.is_not(True))
-                .values(processing_error=message[:PROCESSING_ERROR_MAX])
-                .execution_options(synchronize_session=False)
+                stmt.values(processing_error=message[:PROCESSING_ERROR_MAX]).execution_options(
+                    synchronize_session=False
+                )
             )
             await db.commit()
     except Exception:  # noqa: BLE001 - the job error is the record that matters
@@ -445,6 +477,7 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
         source.image.close()
 
     written = await _write_scene(
+        ctx=ctx,
         scene_id=scene_id,
         original=original,
         web=web,
@@ -491,15 +524,16 @@ async def run_pano_derive(ctx: JobContext) -> dict[str, Any]:
             return await _derive(ctx, scene_id, original_key)
     except AIJobCancelledError:
         raise
-    except _SceneImageReplacedError:
+    except SceneImageReplacedError:
         raise  # the scene has a newer image, so it gets no derive error
     except NonRetryableJobError as exc:
-        await _record_failure(scene_id, str(exc))
+        if scene_id == ctx.scene_id:
+            await record_scene_failure(scene_id, str(exc), ctx=ctx)
         raise
     except Exception as exc:
         # The worker retries until max_attempts; the last message stays on the scene.
-        await _record_failure(
-            scene_id, f"Panorama processing failed on attempt {ctx.attempt}: {exc}"
+        await record_scene_failure(
+            scene_id, f"Panorama processing failed on attempt {ctx.attempt}: {exc}", ctx=ctx
         )
         raise
 
@@ -582,4 +616,5 @@ __all__ = [
     "create_scene_from_upload",
     "derive_revision",
     "run_pano_derive",
+    "record_scene_failure",
 ]

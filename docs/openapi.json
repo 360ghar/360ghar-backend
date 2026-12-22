@@ -24130,7 +24130,7 @@
           "scenes"
         ],
         "summary": "Stitch scene frames",
-        "description": "Stitch captured frames into a panorama for a scene in the cloud.\n\nWith per-frame metadata (`frames` + `camera_profile`) the metadata-driven\nequirect blend runs and the scene image is replaced only when quality\nvalidation passes. Legacy requests (frame_urls only) use the OpenCV\npath. Returns a job ID for tracking progress (also broadcast over the\njobs WebSocket). The job reserves tour credits; too few credits give 402\nQUOTA_EXCEEDED.",
+        "description": "Stitch captured frames into a panorama for a scene in the cloud.\n\nComplete calibrated poses and intrinsics select the CPU stitch v3 job.\nWith legacy per-frame metadata (`frames` + `camera_profile`) the metadata-driven\nequirect blend runs and the scene image is replaced only when quality\nvalidation passes. Legacy requests (frame_urls only) use the OpenCV\npath. Returns a job ID for tracking progress (also broadcast over the\njobs WebSocket). The job reserves tour credits; too few credits give 402\nQUOTA_EXCEEDED.",
         "operationId": "stitch_scene_api_v1_scenes__scene_id__stitch_post",
         "parameters": [
           {
@@ -32275,6 +32275,9 @@
               },
               {
                 "$ref": "#/components/schemas/PanoDeriveResult"
+              },
+              {
+                "$ref": "#/components/schemas/PanoStitchV3Result"
               },
               {
                 "$ref": "#/components/schemas/PanoPreprocessResult"
@@ -50336,6 +50339,146 @@
         ],
         "title": "FoodHabits"
       },
+      "FrameDistortionCenter": {
+        "properties": {
+          "x": {
+            "type": "number",
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x",
+          "y"
+        ],
+        "title": "FrameDistortionCenter"
+      },
+      "FrameExposure": {
+        "properties": {
+          "duration_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Duration S"
+          },
+          "iso": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Iso"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked"
+          },
+          "ev_bias": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev Bias"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "duration_s",
+          "iso",
+          "locked"
+        ],
+        "title": "FrameExposure"
+      },
+      "FrameIntrinsics": {
+        "properties": {
+          "fx": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Fx"
+          },
+          "fy": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Fy"
+          },
+          "cx": {
+            "type": "number",
+            "title": "Cx"
+          },
+          "cy": {
+            "type": "number",
+            "title": "Cy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fx",
+          "fy",
+          "cx",
+          "cy"
+        ],
+        "title": "FrameIntrinsics"
+      },
+      "FrameQuat": {
+        "properties": {
+          "w": {
+            "type": "number",
+            "title": "W"
+          },
+          "x": {
+            "type": "number",
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y"
+          },
+          "z": {
+            "type": "number",
+            "title": "Z"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "w",
+          "x",
+          "y",
+          "z"
+        ],
+        "title": "FrameQuat"
+      },
+      "FrameVec3": {
+        "properties": {
+          "x": {
+            "type": "number",
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y"
+          },
+          "z": {
+            "type": "number",
+            "title": "Z"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "z"
+        ],
+        "title": "FrameVec3"
+      },
       "FurnishingLevel": {
         "type": "string",
         "enum": [
@@ -50712,7 +50855,7 @@
         },
         "type": "object",
         "title": "GpuJobResult",
-        "description": "ai_jobs.result of the GPU job types (pano_stitch_v3, floorplan_build,\nfloorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).\n\n``outputs`` maps an output name to its R2 key in the private bucket\n(``t/{prefix}/jobs/{job_id}/{name}``), never to a URL. ``metrics`` holds the\nGPU metrics of the event (``gpu_seconds``, ``gpu_type``, ``cost_usd``; the job\nrow also stores ``gpu_seconds`` and ``gpu_cost_usd``). ``data`` holds small\nvalues of the job type."
+        "description": "ai_jobs.result of the GPU job types (floorplan_build,\nfloorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).\n\n``outputs`` maps an output name to its R2 key in the private bucket\n(``t/{prefix}/jobs/{job_id}/{name}``), never to a URL. ``metrics`` holds the\nGPU metrics of the event (``gpu_seconds``, ``gpu_type``, ``cost_usd``; the job\nrow also stores ``gpu_seconds`` and ``gpu_cost_usd``). ``data`` holds small\nvalues of the job type."
       },
       "GpuMetrics": {
         "additionalProperties": false,
@@ -53850,6 +53993,35 @@
           "longitude"
         ],
         "title": "LocationUpdate"
+      },
+      "LookupDistortion": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "const": "lookup_table",
+            "title": "Model"
+          },
+          "center": {
+            "$ref": "#/components/schemas/FrameDistortionCenter"
+          },
+          "table": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 2,
+            "title": "Table"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "center",
+          "table"
+        ],
+        "title": "LookupDistortion"
       },
       "MaintenanceCategory": {
         "type": "string",
@@ -57746,6 +57918,31 @@
         ],
         "title": "OccupancyReport"
       },
+      "OpenCvDistortion": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "const": "opencv",
+            "title": "Model"
+          },
+          "coeffs": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 4,
+            "title": "Coeffs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "coeffs"
+        ],
+        "title": "OpenCvDistortion"
+      },
       "OptimizeTourResult": {
         "properties": {
           "tour_id": {
@@ -58545,6 +58742,98 @@
         ],
         "title": "PanoPreprocessResult",
         "description": "ai_jobs.result for pano_preprocess.\n\nLevel, nadir and depth do not run on a partial scene: they are null then.\nderive is the result of the derive code that runs in the same job."
+      },
+      "PanoStitchV3Result": {
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "title": "Scene Id"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/StitchV3Quality"
+          },
+          "original_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Key"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "fill_mask_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Mask Url"
+          },
+          "next_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Job Id"
+          },
+          "next_job_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AIJobType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene_id",
+          "passed",
+          "quality"
+        ],
+        "title": "PanoStitchV3Result",
+        "description": "ai_jobs.result for pano_stitch_v3.\n\nA failed gate keeps the scene as it was: original_key, width, height and\nnext_job_id are then null. ``passed`` equals ``quality.passed`` (the final\ngate). Clients follow next_job_id (pano_preprocess or pano_derive) to know\nwhen the scene is ready."
       },
       "PasswordChangedPayload": {
         "properties": {
@@ -68166,9 +68455,147 @@
       },
       "SceneFrameMetadata": {
         "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
           "url": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Url"
+          },
+          "orientation_quat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameQuat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position_m": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameVec3"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intrinsics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameIntrinsics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "maximum": 32766.0,
+                    "minimum": 1.0
+                  },
+                  {
+                    "type": "integer",
+                    "maximum": 32766.0,
+                    "minimum": 1.0
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "distortion": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/OpenCvDistortion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LookupDistortion"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "model",
+                  "mapping": {
+                    "lookup_table": "#/components/schemas/LookupDistortion",
+                    "opencv": "#/components/schemas/OpenCvDistortion"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distortion"
+          },
+          "exposure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameExposure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tracking_quality": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "good",
+                  "limited",
+                  "unavailable"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Quality"
+          },
+          "tracking_backend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaptureTrackingBackend"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "yaw": {
             "type": "number",
@@ -68203,8 +68630,7 @@
                 "type": "null"
               }
             ],
-            "title": "Target Index",
-            "description": "Client bookkeeping only (capture-plan slot); the blend worker does not consume it."
+            "title": "Target Index"
           },
           "low_quality": {
             "type": "boolean",
@@ -68214,11 +68640,8 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "url"
-        ],
         "title": "SceneFrameMetadata",
-        "description": "Per-frame capture metadata for the metadata-driven cloud stitcher.\n\nWhen omitted (legacy requests), the frame is assumed to carry no\norientation and the legacy OpenCV path is used."
+        "description": "Optional calibrated pose plus the fields of the original blend request."
       },
       "SceneFromUpload": {
         "properties": {
@@ -68564,12 +68987,19 @@
       "SceneStitchRequest": {
         "properties": {
           "frame_urls": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 32,
-            "minItems": 2,
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 32,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Frame Urls"
           },
           "frames": {
@@ -68579,7 +69009,8 @@
                   "$ref": "#/components/schemas/SceneFrameMetadata"
                 },
                 "type": "array",
-                "maxItems": 32
+                "maxItems": 64,
+                "minItems": 2
               },
               {
                 "type": "null"
@@ -68596,15 +69027,34 @@
                 "type": "null"
               }
             ]
+          },
+          "capture_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Mode"
+          },
+          "pose_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaptureTrackingBackend"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "frame_urls"
-        ],
         "title": "SceneStitchRequest",
-        "description": "Request payload for cloud panorama stitching of captured frames.\n\nBackward compatible: `frame_urls` alone (legacy) still works — the\nworker falls back to the OpenCV path. When `frames` (with orientation\nmetadata) is present, the metadata-driven equirect blend is used."
+        "description": "Use the calibrated pipeline when every frame has a pose and intrinsics."
       },
       "SceneTiles": {
         "properties": {
@@ -69827,6 +70277,27 @@
         "type": "object",
         "title": "StatutoryApprovalResponse"
       },
+      "StitchPoseCorrection": {
+        "properties": {
+          "mean": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Mean"
+          },
+          "max": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Max"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mean",
+          "max"
+        ],
+        "title": "StitchPoseCorrection",
+        "description": "Angle between the seed pose and the adjusted pose, in degrees (main component)."
+      },
       "StitchResult": {
         "properties": {
           "image_url": {
@@ -69864,6 +70335,214 @@
         ],
         "title": "StitchResult",
         "description": "ai_jobs.result for panorama_stitch."
+      },
+      "StitchSeamResidual": {
+        "properties": {
+          "mean": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Mean"
+          },
+          "p95": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "P95"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mean",
+          "p95"
+        ],
+        "title": "StitchSeamResidual",
+        "description": "Reprojection residual of the kept matches, in pixels at an 8192 px wide panorama."
+      },
+      "StitchTimings": {
+        "properties": {
+          "fetch": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Fetch",
+            "default": 0.0
+          },
+          "align": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Align",
+            "default": 0.0
+          },
+          "compose": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Compose",
+            "default": 0.0
+          },
+          "fill": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Fill",
+            "default": 0.0
+          },
+          "encode": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Encode",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "title": "StitchTimings",
+        "description": "Seconds per stitch step."
+      },
+      "StitchV3Quality": {
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "tours360.stitch-quality/1",
+            "title": "Schema",
+            "default": "tours360.stitch-quality/1"
+          },
+          "width": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Height"
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Frames"
+          },
+          "frames_used": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Frames Used"
+          },
+          "components": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Components"
+          },
+          "main_component_fraction": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Main Component Fraction"
+          },
+          "isolated": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Isolated"
+          },
+          "pairs_kept": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pairs Kept",
+            "default": 0
+          },
+          "pairs_rejected": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pairs Rejected",
+            "default": 0
+          },
+          "pose_correction_deg": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StitchPoseCorrection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seam_residual_px_at_8192": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StitchSeamResidual"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overlap_diff_gray": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlap Diff Gray"
+          },
+          "coverage": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Coverage"
+          },
+          "nadir_fill_fraction": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Nadir Fill Fraction",
+            "default": 0.0
+          },
+          "inpaint": {
+            "type": "string",
+            "enum": [
+              "opencv",
+              "lama",
+              "none"
+            ],
+            "title": "Inpaint",
+            "default": "none"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "timings_s": {
+            "$ref": "#/components/schemas/StitchTimings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "width",
+          "height",
+          "frames",
+          "frames_used",
+          "main_component_fraction",
+          "coverage",
+          "passed"
+        ],
+        "title": "StitchV3Quality",
+        "description": "Quality block of one v3 stitch (schema ``tours360.stitch-quality/1``).\n\nThe wire key of schema_id is \"schema\" (a field named schema would shadow\nBaseModel.schema). ``coverage`` is measured before the nadir fill.\n``pose_correction_deg``, ``seam_residual_px_at_8192`` and ``overlap_diff_gray``\nare null when there is nothing to measure. ``flags`` and ``problems`` are\nopen vocabularies (see the P1 plan, \"Stitch quality block\"). ``passed`` is\nthe final gate result that the job handler writes."
       },
       "StorageFolderType": {
         "type": "string",

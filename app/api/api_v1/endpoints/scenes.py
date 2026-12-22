@@ -14,6 +14,7 @@ from app.core.exceptions import ForbiddenException, SceneNotFoundException
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
+from app.schemas.stitch_v3 import LEGACY_FRAME_KEYS
 from app.schemas.tour import (
     AIJobResponse,
     Hotspot,
@@ -25,6 +26,7 @@ from app.schemas.tour import (
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
 from app.services import tour_ai
+from app.services.tour_media.stitch_v3 import request_scene_stitch_v3
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -101,7 +103,8 @@ async def stitch_scene(
     """
     Stitch captured frames into a panorama for a scene in the cloud.
 
-    With per-frame metadata (`frames` + `camera_profile`) the metadata-driven
+    Complete calibrated poses and intrinsics select the CPU stitch v3 job.
+    With legacy per-frame metadata (`frames` + `camera_profile`) the metadata-driven
     equirect blend runs and the scene image is replaced only when quality
     validation passes. Legacy requests (frame_urls only) use the OpenCV
     path. Returns a job ID for tracking progress (also broadcast over the
@@ -114,8 +117,14 @@ async def stitch_scene(
         # Present foreign scenes as missing to avoid leaking their existence.
         raise SceneNotFoundException() from None
 
+    if stitch_data.uses_v3:
+        job = await request_scene_stitch_v3(
+            db, user_id=current_user.id, scene=scene, body=stitch_data
+        )
+        return {"job": job}
+
     frames = (
-        [f.model_dump() for f in stitch_data.frames]
+        [f.model_dump(include=LEGACY_FRAME_KEYS) for f in stitch_data.frames]
         if stitch_data.frames
         else None
     )
@@ -124,7 +133,7 @@ async def stitch_scene(
         user_id=current_user.id,
         tour_id=scene.tour_id,
         scene_id=scene_id,
-        frame_urls=stitch_data.frame_urls,
+        frame_urls=stitch_data.frame_urls or [],
         frames=frames,
         camera_profile=(
             stitch_data.camera_profile.model_dump() if stitch_data.camera_profile else None

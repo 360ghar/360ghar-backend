@@ -11,7 +11,8 @@ The runner writes progress and the final status itself with
 ``pano_derive`` (web, VR and tiled assets of a panorama original) runs
 ``app.services.tour_media.derive.run_pano_derive`` and returns its result.
 
-The 8 GPU job types (queue ``gpu``) run ``app.services.compute.gpu.dispatch_gpu_job``:
+Calibrated pano_stitch_v3 jobs use the CPU worker.
+The 7 GPU job types (queue ``gpu``) run ``app.services.compute.gpu.dispatch_gpu_job``:
 it submits the job to the GPU backend and returns ``AwaitingExternal``. The GPU
 worker ends the job with a signed webhook event. A cancel calls
 ``cancel_gpu_external`` to stop the external job.
@@ -39,6 +40,7 @@ from app.services.tour_ai.job_registry import (
 )
 from app.services.tour_media import derive as media_derive
 from app.services.tour_media import purge as media_purge
+from app.services.tour_media import stitch_v3 as media_stitch_v3
 
 # Seconds before the worker stops a handler and retries the job (JobSpec.timeout_s).
 # The runners had no limit before the queue. A tour-wide runner calls the AI
@@ -62,7 +64,6 @@ GPU_DISPATCH_TIMEOUT_S = 300.0
 # A GPU retry runs the whole GPU job again, so a GPU job gets one retry.
 GPU_MAX_ATTEMPTS = 2
 GPU_JOB_TYPES = (
-    AIJobType.pano_stitch_v3,
     AIJobType.floorplan_build,
     AIJobType.floorplan_render,
     AIJobType.video_to_tour,
@@ -135,6 +136,12 @@ async def handle_pano_derive(ctx: JobContext) -> HandlerResult:
     return await media_derive.run_pano_derive(ctx)
 
 
+async def handle_pano_stitch_v3(ctx: JobContext) -> HandlerResult:
+    """Run the calibrated stitch and commit its result with its child job."""
+    await media_stitch_v3.run_pano_stitch_v3(ctx)
+    return None
+
+
 async def handle_gpu_dispatch(ctx: JobContext) -> HandlerResult:
     """Run ``dispatch_gpu_job``. Read at call time: ``compute.gpu`` imports the
     queue, which imports this package, so it may still be loading here."""
@@ -159,6 +166,15 @@ def _register_runner_specs() -> None:
 
 
 def _register_media_specs() -> None:
+    register_job(
+        JobSpec(
+            job_type=AIJobType.pano_stitch_v3,
+            queue=AIJobQueue.cpu,
+            handler=handle_pano_stitch_v3,
+            max_attempts=2,
+            timeout_s=1800,
+        )
+    )
     register_job(
         JobSpec(
             job_type=AIJobType.tour_media_purge,

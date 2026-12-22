@@ -444,3 +444,46 @@ async def test_scene_deleted_before_derive_is_not_retried(db_session, test_user,
         await derive.run_pano_derive(ctx)
 
     assert store.keys(store.public_bucket) == []
+
+
+async def test_scene_updates_written_with_assets(db_session, test_user, store, cloudinary):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=1024, height=512)
+    scene.image_url = "https://res.cloudinary.com/demo/old.jpg"
+    scene.capture_meta = {"previous": 1}
+    await db_session.commit()
+    ctx.payload.update(
+        expected_image_url=scene.image_url,
+        scene_updates={
+            "provenance": "phone_stitch",
+            "capture_meta": {"new": 2},
+            "assets": {"fill_mask_url": "https://media.example.com/fill.png"},
+        },
+    )
+    await derive.run_pano_derive(ctx)
+    updated = await _scene(db_session, scene.id)
+    assert updated.capture_meta == {"previous": 1, "new": 2}
+    assert updated.assets["fill_mask_url"].endswith("fill.png")
+    assert updated.provenance == SceneProvenance.phone_stitch
+
+
+async def test_capture_meta_over_16kb_fails_nonretryable(db_session, test_user, store, cloudinary):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=1024, height=512)
+    scene.capture_meta = {"old": "a" * 9000}
+    await db_session.commit()
+    ctx.payload["scene_updates"] = {"capture_meta": {"new": "b" * 8000}}
+    with pytest.raises(NonRetryableJobError, match="capture_meta"):
+        await derive.run_pano_derive(ctx)
+    assert not (await _scene(db_session, scene.id)).image_url
+
+
+async def test_explicit_expectation_rejects_a_new_derived_image(
+    db_session, test_user, store, cloudinary
+):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=1024, height=512)
+    ctx.payload["expected_image_url"] = ""
+    scene.image_url = "https://res.cloudinary.com/demo/another.jpg"
+    scene.assets = {"web": {"url": scene.image_url, "width": 2048, "height": 1024}}
+    await db_session.commit()
+    with pytest.raises(NonRetryableJobError, match="replaced"):
+        await derive.run_pano_derive(ctx)
+    assert (await _scene(db_session, scene.id)).image_url.endswith("another.jpg")

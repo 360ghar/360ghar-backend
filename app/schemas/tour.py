@@ -45,6 +45,7 @@ from app.models.enums import (
     AIJobQueue,
     AIJobStatus,
     AIJobType,
+    CaptureTrackingBackend,
     HotspotAutoSource,
     HotspotType,
     PlanSource,
@@ -59,8 +60,11 @@ from app.models.enums import (
     WorldStatus,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
+from app.schemas.stitch_v3 import STITCH_V3_MAX_FRAMES, SceneFrameMetadata, allowed_frame_url
 from app.schemas.tour_assets import (
-    ALLOWED_FRAME_HOSTS,
+    ALLOWED_FRAME_HOSTS as ALLOWED_FRAME_HOSTS,
+)
+from app.schemas.tour_assets import (
     CaptureMeta,
     GeoAnchor,
     PlanModelData,
@@ -71,6 +75,7 @@ from app.schemas.tour_assets import (
 from app.schemas.tour_pipeline import (
     PanoDeriveResult,
     PanoPreprocessResult,
+    PanoStitchV3Result,
     TourAssemblyReport,
 )
 
@@ -1260,70 +1265,47 @@ class SceneDeriveResponse(BaseModel):
     job: AIJobBase
 
 
-class SceneFrameMetadata(WriteModel):
-    """Per-frame capture metadata for the metadata-driven cloud stitcher.
-
-    When omitted (legacy requests), the frame is assumed to carry no
-    orientation and the legacy OpenCV path is used.
-    """
-    url: str
-    yaw: float = Field(default=0.0, ge=-360, le=360, description="Degrees, east-positive")
-    pitch: float = Field(default=0.0, ge=-90, le=90)
-    roll: float = Field(default=0.0, ge=-180, le=180)
-    target_index: int | None = Field(
-        default=None,
-        ge=0,
-        le=63,
-        description="Client bookkeeping only (capture-plan slot); the "
-        "blend worker does not consume it.",
-    )
-    low_quality: bool = False
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, v: str) -> str:
-        parsed = urlparse(v)
-        if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FRAME_HOSTS:
-            raise ValueError(
-                f"frame urls must be https URLs from allowed hosts, got: {v}"
-            )
-        return v
-
-
 class CameraProfileIn(WriteModel):
     """Camera geometry the capture was planned with (fallback 55x69 when
     absent — matches the mobile documented fallback profile). FOVs must be
     strictly below 180°: the pinhole projection is singular at 180°."""
+
     horizontal_fov: float = Field(default=55.0, gt=1, lt=180)
     vertical_fov: float = Field(default=69.0, gt=1, lt=180)
 
 
 class SceneStitchRequest(WriteModel):
-    """Request payload for cloud panorama stitching of captured frames.
+    """Use the calibrated pipeline when every frame has a pose and intrinsics."""
 
-    Backward compatible: `frame_urls` alone (legacy) still works — the
-    worker falls back to the OpenCV path. When `frames` (with orientation
-    metadata) is present, the metadata-driven equirect blend is used.
-    """
-    frame_urls: list[str] = Field(..., min_length=2, max_length=32)
-    frames: list[SceneFrameMetadata] | None = Field(default=None, max_length=32)
+    frame_urls: list[str] | None = Field(default=None, min_length=2, max_length=32)
+    frames: list[SceneFrameMetadata] | None = Field(
+        default=None, min_length=2, max_length=STITCH_V3_MAX_FRAMES
+    )
     camera_profile: CameraProfileIn | None = None
+    capture_mode: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
+    pose_source: CaptureTrackingBackend | None = None
 
     @field_validator("frame_urls")
     @classmethod
-    def validate_frame_urls(cls, v: list[str]) -> list[str]:
-        for url in v:
-            parsed = urlparse(url)
-            if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FRAME_HOSTS:
-                raise ValueError(f"frame_urls must be https URLs from allowed hosts, got: {url}")
+    def validate_frame_urls(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None:
+            for url in v:
+                allowed_frame_url(url)
         return v
 
-    @field_validator("frames")
-    @classmethod
-    def validate_frames_count(cls, v: list[SceneFrameMetadata] | None) -> list[SceneFrameMetadata] | None:
-        if v is not None and len(v) < 2:
-            raise ValueError("frames must contain at least 2 entries")
-        return v
+    @property
+    def uses_v3(self) -> bool:
+        return bool(self.frames) and all(frame.calibrated for frame in self.frames or ())
+
+    @model_validator(mode="after")
+    def _sources(self) -> SceneStitchRequest:
+        if self.uses_v3:
+            return self
+        if self.frame_urls is None:
+            raise ValueError("legacy requests require frame_urls")
+        if self.frames and (len(self.frames) > 32 or any(f.key is not None for f in self.frames)):
+            raise ValueError("legacy requests require 2 to 32 URL frames")
+        return self
 
 
 class DescriptionOptions(WriteModel):
@@ -1552,7 +1534,7 @@ class TourMediaPurgeResult(BaseModel):
 
 
 class GpuJobResult(BaseModel):
-    """ai_jobs.result of the GPU job types (pano_stitch_v3, floorplan_build,
+    """ai_jobs.result of the GPU job types (floorplan_build,
     floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).
 
     ``outputs`` maps an output name to its R2 key in the private bucket
@@ -1580,7 +1562,6 @@ class GpuEventAck(BaseModel):
 
 
 GPU_RESULT_JOB_TYPES = (
-    AIJobType.pano_stitch_v3,
     AIJobType.floorplan_build,
     AIJobType.floorplan_render,
     AIJobType.video_to_tour,
@@ -1605,6 +1586,7 @@ AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.panorama_stitch.value: StitchResult,
     AIJobType.tour_media_purge.value: TourMediaPurgeResult,
     AIJobType.pano_derive.value: PanoDeriveResult,
+    AIJobType.pano_stitch_v3.value: PanoStitchV3Result,
     AIJobType.pano_preprocess.value: PanoPreprocessResult,
     **{job_type.value: GpuJobResult for job_type in GPU_RESULT_JOB_TYPES},
 }
@@ -1655,6 +1637,7 @@ AIJobResultUnion = (
     | StitchResult
     | TourMediaPurgeResult
     | PanoDeriveResult
+    | PanoStitchV3Result
     | PanoPreprocessResult
     | GpuJobResult
 )

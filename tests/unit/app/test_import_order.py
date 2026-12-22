@@ -1,0 +1,22 @@
+"""Load each side of the media and worker import graph in a cold interpreter."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "app.schemas.stitch_v3",
+        "app.schemas.tour_pipeline",
+        "app.services.tour_media.stitch_v3",
+        "app.services.capture_stitch.pipeline",
+        "app.services.tour_ai.handlers",
+    ],
+)
+def test_import_first(module: str) -> None:
+    subprocess.run([sys.executable, "-c", f"import {module}"], check=True, timeout=120)
