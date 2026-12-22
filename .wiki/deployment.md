@@ -6,15 +6,17 @@ Active contributors: Saksham, Ravi
 
 ## Railway (production)
 
-File: `railway.toml`
+Settings: the Railway service settings. The `web` service does not read `railway.toml` (checked 2026-12-22: `usesConfigAsCode: false`, no resolved config file), so that file is a record only.
 
-Railway builds from the `Dockerfile` and runs `python run.py`. The healthcheck hits `/health` and the restart policy is `ON_FAILURE` with a 3-retry max. Production env vars are set in the Railway dashboard and mirrored in `[deploy.env]`:
+Railway builds the `web` service from the `Dockerfile` and runs `python run.py`. Before each deploy, the pre-deploy command `python scripts/run_supabase_migrations.py` applies new migrations; a failed migration fails the deploy and the old deployment stays live. The service has no health check path, restart policy `ON_FAILURE` with 10 retries, and app sleeping on. Production variables (service variables, 2026-12-22):
 
 - `ENVIRONMENT = production`, `DEBUG = false`
 - `SERVERLESS_ENABLED = true` - skips in-process schedulers, falls back to in-memory cache
-- `DB_USE_NULL_POOL = false`, `DB_POOL_SIZE = 8`, `DB_MAX_OVERFLOW = 2`, `DB_BG_POOL_SIZE = 2`, `DB_BG_MAX_OVERFLOW = 0`, `DB_POOL_TIMEOUT = 5` - bounded client-side pool
-- `DB_POOLER_CLIENT_BUDGET = 120`, `DB_REPLICA_COUNT = 1` - startup refuses to run when replicas × pool budget exceeds the budget
+- `DB_POOL_SIZE = 4`, `DB_MAX_OVERFLOW = 10`, `DB_BG_POOL_SIZE = 2`, `DB_BG_MAX_OVERFLOW = 8`, `DB_POOL_TIMEOUT = 5`, `DB_POOL_RECYCLE = 180` - bounded client-side pool, 24 pooler clients per replica
+- `DB_RESERVED_CLIENT_SLOTS = 5` - the clients of the `worker` service; `DB_POOLER_CLIENT_BUDGET` (120) and `DB_REPLICA_COUNT` (1) use the code defaults. Startup refuses to run when replicas × pool clients + reserved slots exceed the budget
 - `PUBLIC_BASE_URL = https://api.360ghar.com` - used for OAuth metadata, MCP resource URIs, share previews
+
+A second service, `worker`, runs the tour job queue (`python -m app.worker`). See `docs/tours-v2.md` ("Railway setup").
 
 Supavisor (Railway's PgBouncer equivalent) does the server-side multiplexing, but it only has 200 client slots. That is why production keeps `NullPool` off: `NullPool` removes the client-side cap, so every concurrent request becomes a Supavisor client and bursts fail with `FATAL: (EMAXCONN) max client connections reached`. The bounded pool makes excess requests wait briefly and then return 503 with `Retry-After` instead of exhausting the pooler.
 

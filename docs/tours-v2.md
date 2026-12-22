@@ -244,12 +244,32 @@ the GPU sweep. It never builds the FastAPI app or its lifespan. Code:
 ### Railway setup (manual)
 
 Railway does not read Config as Code for a new service ("New services cannot
-opt into Config as Code", docs.railway.com/infrastructure-as-code). So the
-repo has no worker config file, and [`railway.toml`](../railway.toml)
-configures the API service only. The worker sets its pools and scheduler
-flags in code.
+opt into Config as Code", docs.railway.com/infrastructure-as-code). The worker
+sets its pools and scheduler flags in code.
 
-Set up the worker service in the Railway dashboard:
+The API service does not read [`railway.toml`](../railway.toml) either.
+Checked on 2026-12-22 with the Railway API: the `web` service has
+`usesConfigAsCode: false`, and its deployments resolve no config file
+(`fileServiceManifest` is empty). So every setting and variable of both
+services lives in the Railway service settings, not in this repo.
+`railway.toml` is a record only.
+
+State on 2026-12-22 (project "360 Ghar", environment `production`):
+
+- `web` (the API): start command `python run.py`; pre-deploy command
+  `python scripts/run_supabase_migrations.py` (set on 2026-12-22; before that
+  date no deploy ran the migrations); no health check path; restart
+  `ON_FAILURE` with 10 retries; app sleeping on; 1 replica in
+  `asia-southeast1`. Pool variables: `DB_POOL_SIZE=4`, `DB_MAX_OVERFLOW=10`,
+  `DB_BG_POOL_SIZE=2`, `DB_BG_MAX_OVERFLOW=8`, `DB_RESERVED_CLIENT_SLOTS=5`.
+- `worker`: created on 2026-12-22 with the steps below. Its variables are
+  references (`${{web.KEY}}`) to every `web` variable except the `RAILWAY_*`
+  system variables and `DB_RESERVED_CLIENT_SLOTS`, plus its own
+  `WORKER_CONCURRENCY=2`, `DB_REPLICA_COUNT=1` and
+  `DB_RESERVED_CLIENT_SLOTS=24`. A reference copies no secret value and
+  follows changes to the `web` variable.
+
+To set up the worker service again:
 
 1. In the API project, add a service from the same GitHub repo and branch.
    Builder: Dockerfile (the same `Dockerfile` as the API).
@@ -264,7 +284,8 @@ Set up the worker service in the Railway dashboard:
    - `WORKER_CONCURRENCY` (default 2);
    - `DB_REPLICA_COUNT` = the worker replica count (normally 1). Set it
      explicitly: a shared variable can copy the API value;
-   - `DB_RESERVED_CLIENT_SLOTS` = 12 × the API replica count.
+   - `DB_RESERVED_CLIENT_SLOTS` = the API clients per replica × the API
+     replica count (24 × 1 in production; see the budget below).
 7. Replicas: 1 to start. More worker replicas need a larger
    `DB_RESERVED_CLIENT_SLOTS` on the API (see the budget below).
 
@@ -302,17 +323,21 @@ Set the restart policy `ALWAYS` in the dashboard. The snippet has no
 Every process on the Supabase pooler counts toward `DB_POOLER_CLIENT_BUDGET`
 (120 in production).
 
-- API, per replica: `8 + 2 + 2 + 0 = 12` clients (`railway.toml`).
+- API, per replica: `DB_POOL_SIZE + DB_MAX_OVERFLOW + DB_BG_POOL_SIZE +
+  DB_BG_MAX_OVERFLOW`. The production service variables give
+  `4 + 10 + 2 + 8 = 24` clients. (The code defaults and `railway.toml` give
+  `8 + 2 + 2 + 0 = 12`, but production does not use them.)
 - Worker, per replica: `worker_client_total(c) = 2 + 0 + (c + 1) + 0`, so 5 at
   `WORKER_CONCURRENCY=2`.
-- Rule: `12 × API replicas + worker_client_total(c) × worker replicas ≤ DB_POOLER_CLIENT_BUDGET`.
+- Rule: `24 × API replicas + worker_client_total(c) × worker replicas ≤ DB_POOLER_CLIENT_BUDGET`.
 - Each process checks its own part at import of `app/core/database.py`:
   `DB_REPLICA_COUNT × own pools + DB_RESERVED_CLIENT_SLOTS ≤ DB_POOLER_CLIENT_BUDGET`.
   Production refuses to start when the check fails.
-- `railway.toml` sets `DB_RESERVED_CLIENT_SLOTS=5` on the API (one worker
-  replica at concurrency 2). With 5 reserved, up to 9 API replicas fit
-  (`9 × 12 + 5 = 113`). Change it when the worker count or the concurrency
-  changes.
+- The `web` service variable `DB_RESERVED_CLIENT_SLOTS=5` reserves one worker
+  replica at concurrency 2. With 5 reserved, up to 4 API replicas fit
+  (`4 × 24 + 5 = 101`). The `worker` variable `DB_RESERVED_CLIENT_SLOTS=24`
+  reserves one API replica. Change both when a replica count, a pool
+  variable or the concurrency changes.
 
 ### Railway Config-as-Code deprecation
 
@@ -327,8 +352,9 @@ After the queue change, the API only enqueues tour AI jobs. No job runs until
 the worker service exists.
 
 1. Deploy the API release that has the queue. Its pre-deploy command
-   (`scripts/run_supabase_migrations.py`) adds the queue columns before the
-   new API starts.
+   (`scripts/run_supabase_migrations.py`, a `web` service setting) adds the
+   queue columns before the new API starts. A failed migration fails the
+   deploy, and the old deployment stays live.
 2. Create the worker service (steps above) and deploy the same commit with
    that API release. A worker that starts before the migration waits for the
    queue columns.

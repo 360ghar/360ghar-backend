@@ -1,3 +1,11 @@
+# NOT READ BY RAILWAY. The `web` service has `usesConfigAsCode: false`, and its
+# deployments resolve no config file (checked 2026-12-22 with the Railway API).
+# The real settings and variables live in the Railway service settings; see
+# docs/tours-v2.md ("Railway setup"). Production differs from this file: the
+# pool variables are 4/10/2/8, there is no health check path, and the restart
+# policy allows 10 retries. tests/unit/worker/test_worker_pool_budget.py reads
+# the values below, so do not edit them to match production.
+
 [build]
 builder = "DOCKERFILE"
 

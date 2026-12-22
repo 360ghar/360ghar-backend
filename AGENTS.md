@@ -135,8 +135,8 @@ GitHub Actions (`.github/workflows/tests.yml`) runs on push/PR to `main`/`develo
 2. **lint** — `ruff check app/` and `mypy app/`
 
 ### Deployment
-- **Railway**: `railway.toml` with healthcheck on `/health`, `ON_FAILURE` restart policy (API service only)
-- **Tour job worker**: a second Railway service from the same image, start command `python -m app.worker`, restart `ALWAYS`, no health check, no pre-deploy command. It is set up by hand (Railway does not read Config as Code for a new service); steps and the DB client budget are in `docs/tours-v2.md`
+- **Railway**: the `web` service (API) does not read `railway.toml` (`usesConfigAsCode: false`, checked 2026-12-22). Its settings and variables live in the Railway service settings; `railway.toml` is a record only. The `web` pre-deploy command `python scripts/run_supabase_migrations.py` applies new migrations before each deploy; a failed migration fails the deploy. Current settings are in `docs/tours-v2.md` ("Railway setup")
+- **Tour job worker**: a second Railway service from the same image, start command `python -m app.worker`, restart `ALWAYS`, no health check, no pre-deploy command. The `worker` service exists since 2026-12-22; its setup, its variables and the DB client budget are in `docs/tours-v2.md`
 - **Docker**: `Dockerfile` uses `python:3.12-slim` with `uv sync` entry point
 
 ## Database Migrations
