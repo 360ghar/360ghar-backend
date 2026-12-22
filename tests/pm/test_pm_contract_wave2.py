@@ -586,8 +586,17 @@ async def _document(db, owner: User, **kwargs) -> Document:
     return doc
 
 
-async def test_file_url_only_for_permitted_viewers(db_session):
-    cloudinary.config(cloud_name="demo", api_key="k", api_secret="s")
+@pytest.fixture
+def delivery_config(monkeypatch):
+    """Initialize the lazy SDK before setting test values. Restore them after each test."""
+    get_cloudinary_service()
+    config = cloudinary.config()
+    monkeypatch.setattr(config, "cloud_name", "demo")
+    monkeypatch.setattr(config, "api_key", "k")
+    monkeypatch.setattr(config, "api_secret", "s")
+
+
+async def test_file_url_only_for_permitted_viewers(db_session, delivery_config):
     owner = await _user(db_session, role=UserRole.user.value, name="Owner")
     tenant = await _user(db_session, name="Tenant")
     agent = await _user(db_session, role=UserRole.agent.value, name="Agent")
@@ -618,8 +627,7 @@ async def test_file_url_only_for_permitted_viewers(db_session):
     assert await viewer_file_url(db_session, doc=doc, actor=tenant) is not None
 
 
-async def test_private_delivery_url_is_authenticated_and_signed():
-    cloudinary.config(cloud_name="demo", api_key="k", api_secret="s")
+async def test_private_delivery_url_is_authenticated_and_signed(delivery_config):
     url = get_cloudinary_service().private_delivery_url(
         "documents/general/x.pdf", resource_type="raw"
     )
@@ -676,8 +684,7 @@ async def test_legacy_public_document_keeps_its_stored_url(db_session):
     assert await viewer_file_url(db_session, doc=doc, actor=owner) == legacy_url
 
 
-def test_pdf_delivery_uses_the_raw_resource_type_of_its_upload():
-    cloudinary.config(cloud_name="demo", api_key="k", api_secret="s")
+def test_pdf_delivery_uses_the_raw_resource_type_of_its_upload(delivery_config):
     service = get_cloudinary_service()
     assert "/raw/authenticated/" in service.private_delivery_url(
         "documents/general/x.pdf", resource_type="raw"
