@@ -9,7 +9,6 @@ This module contains SQLAlchemy models for the 360 virtual tour platform:
 """
 
 from datetime import datetime
-from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -21,7 +20,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    Numeric,
     String,
     Text,
 )
@@ -30,17 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func, text
 
 from app.core.database import Base, db_enum
-from app.models.enums import (
-    AIJobQueue,
-    HotspotAutoSource,
-    HotspotType,
-    SceneProvenance,
-    TourLocationSource,
-    TourModerationStatus,
-    TourSourceMode,
-    TourStatus,
-    TourVisibility,
-)
+from app.models.enums import HotspotType, TourStatus, TourVisibility
 
 if TYPE_CHECKING:
     from app.models.users import User
@@ -72,18 +60,6 @@ class Tour(Base):
             "short_code",
             unique=True,
             postgresql_where=text("short_code IS NOT NULL"),
-        ),
-        # Mirrors supabase/migrations/20261216000000_tours_v2_schema.sql.
-        Index(
-            "idx_tours_storage_prefix",
-            "storage_prefix",
-            unique=True,
-            postgresql_where=text("storage_prefix IS NOT NULL"),
-        ),
-        Index(
-            "idx_tours_moderation_flagged",
-            "moderation_status",
-            postgresql_where=text("moderation_status = 'flagged'"),
         ),
     )
 
@@ -120,28 +96,9 @@ class Tour(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Tours v2 (20261216000000_tours_v2_schema.sql).
-    source_mode: Mapped[TourSourceMode | None] = mapped_column(
-        db_enum(TourSourceMode, "tour_source_mode"), nullable=True
-    )
-    # Random R2 key prefix (24 hex characters). Set once on first use; never changes.
-    storage_prefix: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    moderation_status: Mapped[TourModerationStatus] = mapped_column(
-        db_enum(TourModerationStatus, "tour_moderation_status"),
-        default=TourModerationStatus.none,
-        server_default=text("'none'"),
-        nullable=False,
-    )
-    moderation_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    moderated_by: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
-    )
-    moderated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # Relationships. moderated_by is a second FK to users, so user names user_id.
-    # tour_worlds and plan_models have no ORM link: the DB FKs cascade, and services
-    # query TourWorld and PlanModel directly (no async lazy load).
-    user: Mapped["User"] = relationship("User", back_populates="tours", foreign_keys=[user_id])
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="tours")
     scenes: Mapped[list["Scene"]] = relationship(
         "Scene", back_populates="tour", cascade="all, delete-orphan", order_by="Scene.order_index"
     )
@@ -184,16 +141,6 @@ class Scene(Base):
     scene_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     is_processed: Mapped[bool] = mapped_column(Boolean, default=False)
     processing_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    # Tours v2 (20261216000000_tours_v2_schema.sql). Shapes: app/schemas/tour_assets.py.
-    position_m: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # {x, y, z, estimated}
-    heading_deg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    floor_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    room_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    assets: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    provenance: Mapped[SceneProvenance | None] = mapped_column(
-        db_enum(SceneProvenance, "scene_provenance"), nullable=True
-    )
-    capture_meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -254,10 +201,6 @@ class Hotspot(Base):
     custom_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    # Who placed the hotspot. NULL on rows written before tours v2 (clients treat it as manual).
-    auto_source: Mapped[HotspotAutoSource | None] = mapped_column(
-        db_enum(HotspotAutoSource, "hotspot_auto_source"), nullable=True
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -326,19 +269,6 @@ class AIJob(Base):
         Index("idx_ai_jobs_user_id", "user_id"),
         Index("idx_ai_jobs_status", "status"),
         Index("idx_ai_jobs_tour_id", "tour_id"),
-        # Mirrors supabase/migrations/20261216000100_tours_v2_queue_and_credits.sql.
-        Index(
-            "idx_ai_jobs_claim",
-            "queue",
-            "run_after",
-            postgresql_where=text("status = 'pending'"),
-        ),
-        Index(
-            "idx_ai_jobs_lease",
-            "lease_until",
-            postgresql_where=text("status = 'processing'"),
-        ),
-        Index("idx_ai_jobs_type_created", "job_type", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
@@ -365,36 +295,6 @@ class AIJob(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
-    # Durable queue (20261216000100_tours_v2_queue_and_credits.sql).
-    queue: Mapped[AIJobQueue] = mapped_column(
-        db_enum(AIJobQueue, "ai_job_queue"),
-        default=AIJobQueue.cpu,
-        server_default=text("'cpu'"),
-        nullable=False,
-    )
-    # Handler arguments. NULL marks a legacy row written before the queue; it never runs.
-    # none_as_null: Python None is stored as SQL NULL, never as JSON null, so
-    # ``payload IS NULL`` finds every row without arguments.
-    payload: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
-    input_ref: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    attempts: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=text("0"), nullable=False
-    )
-    max_attempts: Mapped[int] = mapped_column(
-        Integer, default=3, server_default=text("3"), nullable=False
-    )
-    run_after: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=func.now(), server_default=func.now(), nullable=False
-    )
-    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    locked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    cost_credits: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=text("0"), nullable=False
-    )
-    gpu_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
-    gpu_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
 
 
 # ====================
@@ -466,14 +366,6 @@ class TourLocation(Base):
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     timezone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     elevation: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # Compass bearing (true north, clockwise, 0 <= h < 360) of plan +z.
-    heading_deg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # Tours v2 P1: who wrote the row, and the accuracy of the GPS fix and heading.
-    source: Mapped[TourLocationSource | None] = mapped_column(
-        db_enum(TourLocationSource, "tour_location_source"), nullable=True
-    )
-    accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
-    heading_accuracy_deg: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

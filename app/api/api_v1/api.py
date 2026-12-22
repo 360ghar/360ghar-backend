@@ -52,10 +52,7 @@ from app.api.api_v1.endpoints import (
     stays_chat,
     swipes,
     # 360 Virtual Tours
-    tour_uploads,
-    tour_worlds,
     tours,
-    tours_admin,
     upload,
     users,
     vastu,
@@ -127,9 +124,6 @@ api_router.include_router(vastu.router, prefix="/vastu", tags=["vastu"])
 
 # 360 Virtual Tours
 api_router.include_router(tours.router, prefix="/tours", tags=["tours"])
-api_router.include_router(tour_uploads.router, prefix="/tours", tags=["tours"])
-api_router.include_router(tour_worlds.router, prefix="/tours", tags=["tours"])
-api_router.include_router(tours_admin.router, prefix="/admin/tours", tags=["tours-admin"])
 api_router.include_router(scenes.router, prefix="/scenes", tags=["scenes"])
 api_router.include_router(hotspots.router, prefix="/hotspots", tags=["hotspots"])
 api_router.include_router(floor_plans.router, tags=["floor-plans"])
@@ -155,6 +149,6 @@ api_router.include_router(agent_chat.router, prefix="/agent", tags=["ai-agent"])
 # Data Hub
 api_router.include_router(data_hub.router, prefix="/data-hub", tags=["data-hub"])
 
-# Webhooks (inbound integrations). The routers already carry their prefixes
-# (/webhooks/auth, /webhooks/gpu), so the full paths are /api/v1/webhooks/...
+# Webhooks (inbound integrations). The router already carries the
+# /webhooks/auth prefix, so the full path is /api/v1/webhooks/auth/...
 api_router.include_router(webhooks.router)

@@ -1,11 +1,8 @@
 """
-Queued tour AI jobs and apply-suggestion functions for tour AI operations.
+Background task runners and apply-suggestion functions for tour AI operations.
 
-The public functions (``generate_tour``, ``optimize_tour``,
-``spatial_connect_existing_tour``, ``analyze_floor_plan_ai``) enqueue an
-``ai_jobs`` row. The worker process runs the matching ``_run_x`` runner
-(``app/services/tour_ai/handlers.py``) with the row payload. The file also has
-the functions that apply AI suggestions to scenes and hotspots.
+Contains tour generation, tour optimization background runners,
+and functions to apply AI-generated suggestions to scenes/hotspots.
 """
 
 from __future__ import annotations
@@ -19,7 +16,7 @@ from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.core.exceptions import BadRequestException, ForbiddenException
 from app.core.logging import get_logger
-from app.models.enums import AIJobType, HotspotAutoSource, HotspotType, TourStatus, TourVisibility
+from app.models.enums import AIJobType, HotspotType, TourStatus, TourVisibility
 from app.models.tours import AIJob, Hotspot, Scene, Tour
 from app.schemas.tour import (
     SceneMetadata,
@@ -37,9 +34,10 @@ from .helpers import (
     _download_image_as_base64,
     _ensure_navigation_hotspots,
     _get_ai_provider_safe,
-    ready_scenes,
+    _run_with_semaphore,
+    _track_background_task,
 )
-from .jobs import enqueue_job, get_ai_job, update_job_status
+from .jobs import create_ai_job, get_ai_job, update_job_status
 from .spatial import analyze_and_build_scenes, graph_summary
 
 logger = get_logger(__name__)
@@ -135,9 +133,7 @@ async def apply_hotspot_suggestions(
                 description=suggestion.get("reasoning"),
             )
 
-            hotspot = await create_hotspot(
-                db, scene_id, user_id, hotspot_data, auto_source=HotspotAutoSource.llm
-            )
+            hotspot = await create_hotspot(db, scene_id, user_id, hotspot_data)
             created_hotspots.append(hotspot)
 
         except Exception as e:
@@ -220,31 +216,27 @@ async def generate_tour(
         )
         db.add(scene)
 
-    # Flush, not commit: enqueue_job commits the tour, the scenes, the job and
-    # its credit reserve together. When the user has too few credits, it rolls
-    # all of them back (402), so no empty draft tour remains.
-    await db.flush()
-
-    # The worker runs _run_tour_generation(job.id, **payload).
-    job = await enqueue_job(
-        db,
-        user_id=user_id,
-        job_type=AIJobType.generate_tour,
-        tour_id=tour.id,
-        payload={
-            "tour_id": tour.id,
-            "user_id": user_id,
-            "options": {
-                "generate_titles": data.generate_titles,
-                "generate_descriptions": data.generate_descriptions,
-                "suggest_hotspots": data.suggest_hotspots,
-                "apply_to_scenes": data.apply_to_scenes,
-                "language": data.language,
-                "spatial": data.spatial,
-            },
-        },
-    )
+    await db.commit()
     await db.refresh(tour)
+
+    job = await create_ai_job(db, user_id, AIJobType.generate_tour, tour_id=tour.id)
+    _track_background_task(
+        _run_with_semaphore(
+            _run_tour_generation(
+                job.id,
+                tour.id,
+                user_id,
+                {
+                    "generate_titles": data.generate_titles,
+                    "generate_descriptions": data.generate_descriptions,
+                    "suggest_hotspots": data.suggest_hotspots,
+                    "apply_to_scenes": data.apply_to_scenes,
+                    "language": data.language,
+                    "spatial": data.spatial,
+                },
+            )
+        )
+    )
 
     return job, tour, scene_ids
 
@@ -255,9 +247,9 @@ async def _run_tour_generation(
     user_id: int,
     options: dict[str, Any],
 ) -> None:
-    """Run AI-driven enhancements for a generated tour. The worker calls it (queue handler).
+    """Run AI-driven enhancements for a generated tour.
 
-    Creates its own database session.
+    Creates its own database session for the background task.
     """
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
@@ -268,8 +260,7 @@ async def _run_tour_generation(
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
             provider = await _get_ai_provider_safe()
 
-            # Ready scenes only: a scene without an image waits for its derive job.
-            scenes = ready_scenes(tour.scenes)
+            scenes = tour.scenes or []
             total_scenes = len(scenes)
             generated: list[dict[str, Any]] = []
             apply_to_scenes = bool(options.get("apply_to_scenes", True))
@@ -448,7 +439,7 @@ async def _apply_spatial_navigation(
     """
     from uuid import uuid4
 
-    scenes = sorted(ready_scenes(tour.scenes), key=lambda s: s.order_index)
+    scenes = sorted(tour.scenes or [], key=lambda s: s.order_index)
     if len(scenes) < 2:
         return [], {}
 
@@ -534,7 +525,6 @@ async def _apply_spatial_navigation(
                 custom_data={"auto_generated": True, "spatial": True},
                 order_index=next_order,
                 is_active=True,
-                auto_source=HotspotAutoSource.llm,
             )
             next_order += 1
             db.add(hotspot)
@@ -561,7 +551,7 @@ async def _apply_spatial_tour_plan(
     """Generate one tour.json-style plan and save it to the current DB tour."""
     from uuid import uuid4
 
-    scenes = sorted(ready_scenes(tour.scenes), key=lambda s: s.order_index)
+    scenes = sorted(tour.scenes or [], key=lambda s: s.order_index)
     if not scenes:
         return [], [], {}
 
@@ -743,7 +733,6 @@ async def _apply_spatial_tour_plan(
                     },
                     order_index=next_order,
                     is_active=True,
-                    auto_source=HotspotAutoSource.llm,
                 )
             )
             next_order += 1
@@ -788,17 +777,19 @@ async def optimize_tour(
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    if not ready_scenes(tour.scenes):
-        raise BadRequestException(detail="Tour has no ready scenes to optimize")
+    job = await create_ai_job(db, user_id, AIJobType.optimize_tour, tour_id=tour_id)
 
-    # The worker runs _run_tour_optimization(job.id, **payload).
-    return await enqueue_job(
-        db,
-        user_id=user_id,
-        job_type=AIJobType.optimize_tour,
-        tour_id=tour_id,
-        payload={"tour_id": tour.id, "user_id": user_id, "options": options or {}},
+    _track_background_task(
+        _run_with_semaphore(
+            _run_tour_optimization(
+                job.id,
+                tour.id,
+                user_id,
+                options or {},
+            )
+        )
     )
+    return job
 
 
 async def _run_tour_optimization(
@@ -807,9 +798,9 @@ async def _run_tour_optimization(
     user_id: int,
     options: dict[str, Any],
 ) -> None:
-    """Run AI optimization for a tour. The worker calls it (queue handler).
+    """Run AI optimization for a tour.
 
-    Creates its own database session.
+    Creates its own database session for the background task.
     """
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
@@ -820,8 +811,7 @@ async def _run_tour_optimization(
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
             provider = await _get_ai_provider_safe()
 
-            # Ready scenes only: the download of an empty image_url would fail the job.
-            scenes = ready_scenes(tour.scenes)
+            scenes = tour.scenes or []
             total_scenes = len(scenes)
             suggestions: list[dict[str, Any]] = []
             update_titles = bool(options.get("update_titles"))
@@ -972,14 +962,9 @@ async def spatial_connect_existing_tour(
     if tour.user_id != user_id:
         raise ForbiddenException(detail="Access denied")
 
-    # The worker runs _run_spatial_connect(job.id, **payload).
-    return await enqueue_job(
-        db,
-        user_id=user_id,
-        job_type=AIJobType.spatial_connect,
-        tour_id=tour_id,
-        payload={"tour_id": tour_id, "user_id": user_id},
-    )
+    job = await create_ai_job(db, user_id, AIJobType.spatial_connect, tour_id=tour_id)
+    _track_background_task(_run_with_semaphore(_run_spatial_connect(job.id, tour_id, user_id)))
+    return job
 
 
 async def _run_spatial_connect(
@@ -987,7 +972,7 @@ async def _run_spatial_connect(
     tour_id: str,
     user_id: int,
 ) -> None:
-    """Queue runner: delete spatial hotspots then rebuild via spatial pipeline."""
+    """Background runner: delete spatial hotspots then rebuild via spatial pipeline."""
     from sqlalchemy import delete
 
     session_factory = get_bg_session_factory()
@@ -1080,19 +1065,13 @@ async def analyze_floor_plan_ai(
     if not floor_plan.image_url:
         raise BadRequestException(detail="Floor plan has no image")
 
-    # The worker runs _run_floor_plan_analysis(job.id, **payload).
-    return await enqueue_job(
-        db,
-        user_id=user_id,
-        job_type=AIJobType.analyze_floor_plan,
-        tour_id=tour_id,
-        payload={
-            "tour_id": tour_id,
-            "floor_plan_id": floor_plan_id,
-            "image_url": floor_plan.image_url,
-            "user_id": user_id,
-        },
+    job = await create_ai_job(db, user_id, AIJobType.analyze_floor_plan, tour_id=tour_id)
+    _track_background_task(
+        _run_with_semaphore(
+            _run_floor_plan_analysis(job.id, tour_id, floor_plan_id, floor_plan.image_url, user_id)
+        )
     )
+    return job
 
 
 async def _run_floor_plan_analysis(
@@ -1102,7 +1081,7 @@ async def _run_floor_plan_analysis(
     image_url: str,
     user_id: int,
 ) -> None:
-    """Queue runner: vision AI on floor plan image → room detection → marker placement."""
+    """Background runner: vision AI on floor plan image → room detection → marker placement."""
     from app.services.tour import get_tour, update_floor_plan_markers
     from app.services.tour_ai.floor_plan_ai import analyze_floor_plan as _analyze_fp
     from app.services.tour_ai.floor_plan_ai import match_rooms_to_scenes
@@ -1123,8 +1102,7 @@ async def _run_floor_plan_analysis(
             await update_job_status(db, job_id, "processing", 70)
 
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
-            # Markers point at ready scenes only: the viewer cannot open the others yet.
-            markers = match_rooms_to_scenes(floor_plan_rooms, ready_scenes(tour.scenes))
+            markers = match_rooms_to_scenes(floor_plan_rooms, tour.scenes or [])
 
             # Update floor plan markers
             if markers:

@@ -1,6 +1,6 @@
 # Tour
 
-Tours are the 360 Virtual Tours primitive. A tour is a collection of 360-degree panoramic scenes that a viewer navigates by clicking hotspots. Tours can be published publicly, embedded on custom domains, and instrumented with analytics. The Tour model file (`app/models/tours.py`, 544 lines) is one of the largest in `app/models/`, covering tours, scenes, hotspots, analytics, AI jobs, media, branding, and custom domains.
+Tours are the 360 Virtual Tours primitive. A tour is a collection of 360-degree panoramic scenes that a viewer navigates by clicking hotspots. Tours can be published publicly, embedded on custom domains, and instrumented with analytics. The Tour model file is the largest in `app/models/` at 482 lines, covering tours, scenes, hotspots, analytics, AI jobs, media, branding, and custom domains.
 
 Active contributors: Saksham, Ravi
 

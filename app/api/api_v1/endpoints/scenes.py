@@ -12,7 +12,6 @@ from app.api.api_v1.dependencies.auth import get_current_active_user
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException, SceneNotFoundException
 from app.core.logging import get_logger
-from app.middleware.ai_limits import ai_limit
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     AIJobResponse,
@@ -28,9 +27,6 @@ from app.services import tour_ai
 
 router = APIRouter()
 logger = get_logger(__name__)
-
-# Per-IP burst limit of the stitch route, which enqueues a panorama_stitch job.
-_stitch_limit = ai_limit("tours-ai:stitch", per_minute=6)
 
 
 @router.patch("/{scene_id}", response_model=Scene, summary="Update scene")
@@ -86,11 +82,6 @@ async def delete_scene(
     response_model=AIJobResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Stitch scene frames",
-    dependencies=[Depends(_stitch_limit)],
-    responses={
-        402: {"description": "Not enough tour credits for the job (code QUOTA_EXCEEDED)."},
-        429: {"description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED)."},
-    },
 )
 async def stitch_scene(
     scene_id: str,
@@ -105,8 +96,7 @@ async def stitch_scene(
     equirect blend runs and the scene image is replaced only when quality
     validation passes. Legacy requests (frame_urls only) use the OpenCV
     path. Returns a job ID for tracking progress (also broadcast over the
-    jobs WebSocket). The job reserves tour credits; too few credits give 402
-    QUOTA_EXCEEDED.
+    jobs WebSocket).
     """
     try:
         scene = await tour_service.get_scene(db=db, scene_id=scene_id, user_id=current_user.id)

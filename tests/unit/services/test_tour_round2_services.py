@@ -6,13 +6,12 @@ Rows are written in db_session, which rolls back at the end of each test.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlalchemy import select
 
-from app.models.enums import AIJobType, HotspotType, TourStatus, TourVisibility
-from app.models.tours import AIJob, Tour
+from app.models.enums import HotspotType, TourStatus, TourVisibility
+from app.models.tours import Tour
 from app.schemas.tour import TourGenerationRequest
 from app.services.tour.tours import _apply_publish_state
 from app.services.tour_ai.background import generate_tour
@@ -45,13 +44,8 @@ def test_publish_state_makes_a_private_tour_public():
 @pytest.mark.asyncio
 async def test_ai_navigation_hotspot_order_index_follows_the_last_hotspot():
     existing = SimpleNamespace(order_index=3, type=HotspotType.info, target_scene_id=None)
-    # Both scenes are ready (image_url set): the fallback links ready scenes only.
-    scene = SimpleNamespace(
-        id="scene-a", order_index=0, title="A", image_url="https://x/a.jpg", hotspots=[existing]
-    )
-    next_scene = SimpleNamespace(
-        id="scene-b", order_index=1, title="B", image_url="https://x/b.jpg", hotspots=[]
-    )
+    scene = SimpleNamespace(id="scene-a", order_index=0, title="A", hotspots=[existing])
+    next_scene = SimpleNamespace(id="scene-b", order_index=1, title="B", hotspots=[])
     tour = SimpleNamespace(scenes=[scene, next_scene])
     db = MagicMock()
     db.add = MagicMock()
@@ -85,14 +79,16 @@ async def test_generate_tour_is_public_follows_visibility(
         scenes=[{"image_url": _IMG}],
     )
 
-    # generate_tour only enqueues the AI work; the worker process runs it.
-    job, tour, _scene_ids = await generate_tour(db_session, test_user.id, data)
+    def _close(coro):
+        coro.close()
+
+    # The worker never runs here: its coroutine is replaced and the task is closed.
+    with (
+        patch("app.services.tour_ai.background._run_tour_generation", MagicMock()),
+        patch("app.services.tour_ai.background._track_background_task", side_effect=_close),
+    ):
+        _job, tour, _scene_ids = await generate_tour(db_session, test_user.id, data)
 
     assert tour.visibility == visibility
     assert tour.is_public is expected
     assert tour.status == TourStatus.draft
-    stored = (await db_session.execute(select(AIJob).where(AIJob.id == job.id))).scalar_one()
-    assert stored.job_type == AIJobType.generate_tour.value
-    assert stored.status == "pending"
-    assert stored.payload["tour_id"] == tour.id
-    assert stored.payload["user_id"] == test_user.id

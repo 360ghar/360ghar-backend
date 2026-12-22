@@ -113,8 +113,6 @@ venv/
 ENV/
 env.bak/
 venv.bak/
-# GPU worker package (workers/gpu) has its own uv environment.
-workers/gpu/.venv/
 
 # Spyder project settings
 .spyderproject

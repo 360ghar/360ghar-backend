@@ -7,7 +7,6 @@ Stitcher for deterministic success/failure), and the background runner.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import cv2
@@ -27,17 +26,13 @@ def _jpeg(width: int, height: int, seed: int = 0) -> bytes:
     return encoded.tobytes()
 
 
-def _bg_db(scalar, deleted_at=None) -> tuple[MagicMock, MagicMock]:
-    """Mock bg session factory returning a session whose execute() yields scalar.
-
-    A row query (scene, tour deleted_at) yields ``(scalar, deleted_at)``.
-    """
+def _bg_db(scalar) -> tuple[MagicMock, MagicMock]:
+    """Mock bg session factory returning a session whose execute() yields scalar."""
     db = MagicMock(spec=AsyncSession)
     db.commit = AsyncMock()
     db.rollback = AsyncMock()
     result = MagicMock()
     result.scalar_one_or_none.return_value = scalar
-    result.one_or_none.return_value = None if scalar is None else (scalar, deleted_at)
     db.execute = AsyncMock(return_value=result)
     factory_cm = MagicMock()
     factory_cm.__aenter__ = AsyncMock(return_value=db)
@@ -121,13 +116,8 @@ class TestRunSceneStitch:
                 "app.services.cloudinary.get_cloudinary_service",
                 return_value=fake_cloudinary,
             ),
-            patch(
-                "app.services.tour.process_scene_image_background", new_callable=AsyncMock
-            ) as mock_process,
+            patch("app.services.tour.schedule_scene_processing") as mock_schedule,
         ):
-            order = MagicMock()
-            order.attach_mock(mock_process, "process")
-            order.attach_mock(mock_update, "update")
             await stitch._run_scene_stitch(
                 "job-1",
                 "tour-1",
@@ -137,15 +127,7 @@ class TestRunSceneStitch:
             )
 
         assert scene.image_url == "https://cdn.example.com/stitched.jpg"
-        # The worker awaits the thumbnail pipeline before the final status (no detached task).
-        mock_process.assert_awaited_once_with(
-            scene_id="scene-1",
-            tour_id="tour-1",
-            image_url="https://cdn.example.com/stitched.jpg",
-            user_id=1,
-        )
-        names = [call[0] for call in order.mock_calls]
-        assert names[-2:] == ["process", "update"]
+        mock_schedule.assert_called_once()
         final_call = mock_update.await_args_list[-1]
         assert final_call.args[2] == "completed"
         assert final_call.args[3] == 100
@@ -154,93 +136,6 @@ class TestRunSceneStitch:
             "width": 800,
             "height": 400,
         }
-
-    @pytest.mark.asyncio
-    async def test_stitch_drops_the_derived_files_of_the_old_image(self):
-        """assets and vr_url show the old panorama, so the new image clears them."""
-        scene = Scene(
-            id="scene-1",
-            tour_id="tour-1",
-            image_url="https://old.example.com/p.jpg",
-            thumbnail_url="https://old.example.com/p-thumb.jpg",
-            vr_url="https://media.example.com/t/x/scenes/scene-1/r/vr.jpg",
-            assets={"vr": {"url": "https://media.example.com/t/x/vr.jpg", "width": 8192, "height": 4096}},
-        )
-        db, factory = _bg_db(scene)
-        fake_cloudinary = MagicMock()
-        fake_cloudinary.upload_file.return_value = {"secure_url": "https://cdn.example.com/s.jpg"}
-
-        with (
-            patch("app.services.tour_ai.stitch.get_bg_session_factory", return_value=factory),
-            patch(
-                "app.services.tour_ai.stitch._download_image_bytes",
-                new_callable=AsyncMock,
-                return_value=b"frame-bytes",
-            ),
-            patch(
-                "app.services.tour_ai.stitch._stitch_frames",
-                return_value=(b"jpeg-bytes", 800, 400),
-            ),
-            patch("app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock),
-            patch("app.services.cloudinary.get_cloudinary_service", return_value=fake_cloudinary),
-            patch("app.services.tour.process_scene_image_background", new_callable=AsyncMock),
-        ):
-            await stitch._run_scene_stitch(
-                "job-1", "tour-1", "scene-1", 1, ["https://cdn.example.com/f1.jpg"]
-            )
-
-        assert scene.image_url == "https://cdn.example.com/s.jpg"
-        assert scene.vr_url is None
-        assert scene.assets is None
-        # The scene pipeline (mocked here) makes the new thumbnail; the old one goes.
-        assert scene.thumbnail_url is None
-
-    @pytest.mark.asyncio
-    async def test_slow_scene_refresh_does_not_time_out_the_stitch(self):
-        """The scene already has the new panorama, so the refresh runs after the stitch limit."""
-        import asyncio
-
-        scene = Scene(id="scene-1", tour_id="tour-1", image_url="https://old.example.com/p.jpg")
-        db, factory = _bg_db(scene)
-        fake_cloudinary = MagicMock()
-        fake_cloudinary.upload_file.return_value = {
-            "secure_url": "https://cdn.example.com/stitched.jpg"
-        }
-
-        async def slow_refresh(**_kwargs):
-            await asyncio.sleep(1.0)
-
-        with (
-            patch.object(stitch, "STITCH_TIMEOUT_SECONDS", 0.5),
-            patch("app.services.tour_ai.stitch.get_bg_session_factory", return_value=factory),
-            patch(
-                "app.services.tour_ai.stitch._download_image_bytes",
-                new_callable=AsyncMock,
-                return_value=b"frame-bytes",
-            ),
-            patch(
-                "app.services.tour_ai.stitch._stitch_frames",
-                return_value=(b"jpeg-bytes", 800, 400),
-            ),
-            patch(
-                "app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock
-            ) as mock_update,
-            patch(
-                "app.services.cloudinary.get_cloudinary_service",
-                return_value=fake_cloudinary,
-            ),
-            patch(
-                "app.services.tour.process_scene_image_background",
-                new=AsyncMock(side_effect=slow_refresh),
-            ),
-        ):
-            await stitch._run_scene_stitch(
-                "job-1", "tour-1", "scene-1", 1, ["https://cdn.example.com/f1.jpg"]
-            )
-
-        statuses = [call.args[2] for call in mock_update.await_args_list]
-        assert statuses[-1] == "completed"
-        assert "failed" not in statuses
 
     @pytest.mark.asyncio
     async def test_stitch_failure_marks_job_failed(self):
@@ -401,15 +296,13 @@ class TestMetadataBlendPath:
             patch("app.services.tour_ai.stitch._decode_and_downscale", return_value=np.zeros((400, 400, 3), dtype=np.uint8)),
             blend_patch, sharp_patch, metrics_patch,
             patch("app.services.cloudinary.get_cloudinary_service", return_value=fake_cloudinary),
-            patch(
-                "app.services.tour.process_scene_image_background", new_callable=AsyncMock
-            ) as mock_process,
+            patch("app.services.tour.schedule_scene_processing") as mock_schedule,
             patch("app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock) as mock_update,
         ):
             await self._run(db, factory)
 
         assert scene.image_url == "https://cdn.example.com/refined.jpg"
-        mock_process.assert_awaited_once()
+        mock_schedule.assert_called_once()
         final_call = mock_update.await_args_list[-1]
         assert final_call.args[2] == "completed"
         result = final_call.kwargs["result"]
@@ -439,140 +332,3 @@ class TestMetadataBlendPath:
         assert final_call.args[2] == "failed"
         assert "quality validation" in final_call.kwargs["error_message"]
         assert final_call.kwargs["result"]["quality"]["coverage_percent"] == 20.0
-
-
-class TestSceneProcessingKeepsTheCurrentImage:
-    """A slow thumbnail step of an older image must not write over a newer image."""
-
-    @pytest.mark.parametrize(
-        "current", ["https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"]
-    )
-    async def test_result_is_written_only_for_the_current_image(self, current):
-        from app.services.tour import scenes as scene_service
-
-        scene = Scene(
-            id="scene-1",
-            tour_id="tour-1",
-            image_url=current,
-            thumbnail_url="https://cdn.example.com/old-thumb.jpg",
-            is_processed=False,
-        )
-        db, factory = _bg_db(scene)
-        fake_storage = MagicMock()
-        fake_storage.process_existing_scene_image = AsyncMock(
-            return_value={"thumbnail_url": "https://cdn.example.com/a-thumb.jpg"}
-        )
-
-        with (
-            patch("app.core.database.get_bg_session_factory", return_value=factory),
-            patch("app.services.storage.storage_service", fake_storage),
-        ):
-            await scene_service.process_scene_image_background(
-                "scene-1", "tour-1", "https://cdn.example.com/a.jpg", 1
-            )
-
-        if current.endswith("a.jpg"):
-            assert scene.thumbnail_url == "https://cdn.example.com/a-thumb.jpg"
-            assert scene.is_processed is True
-            db.commit.assert_awaited()
-        else:  # stale: a newer image b replaced a
-            assert scene.thumbnail_url == "https://cdn.example.com/old-thumb.jpg"
-            assert scene.scene_metadata is None
-            assert scene.is_processed is True  # the processing state ends, as before
-
-    async def test_error_of_an_older_image_does_not_mark_the_scene(self):
-        from app.services.tour import scenes as scene_service
-
-        scene = Scene(
-            id="scene-1",
-            tour_id="tour-1",
-            image_url="https://cdn.example.com/b.jpg",
-            is_processed=False,
-        )
-        db, factory = _bg_db(scene)
-        fake_storage = MagicMock()
-        fake_storage.process_existing_scene_image = AsyncMock(side_effect=RuntimeError("cdn down"))
-
-        with (
-            patch("app.core.database.get_bg_session_factory", return_value=factory),
-            patch("app.services.storage.storage_service", fake_storage),
-        ):
-            await scene_service.process_scene_image_background(
-                "scene-1", "tour-1", "https://cdn.example.com/a.jpg", 1
-            )
-
-        assert scene.processing_error is None
-        assert scene.is_processed is True
-
-
-class TestMediaOfADeletedTour:
-    """A tour deleted while its media is made: the purge may have run already, so
-    the new files go and nothing is written."""
-
-    DELETED_AT = datetime(2026, 12, 22, tzinfo=UTC)
-
-    async def test_stitch_deletes_its_upload_when_the_tour_was_deleted(self):
-        scene = Scene(id="scene-1", tour_id="tour-1", image_url="https://old.example.com/p.jpg")
-        db, factory = _bg_db(scene, deleted_at=self.DELETED_AT)
-        fake_cloudinary = MagicMock()
-        fake_cloudinary.upload_file.return_value = {"secure_url": "https://cdn.example.com/s.jpg"}
-        fake_storage = MagicMock()
-
-        with (
-            patch("app.services.tour_ai.stitch.get_bg_session_factory", return_value=factory),
-            patch(
-                "app.services.tour_ai.stitch._download_image_bytes",
-                new_callable=AsyncMock,
-                return_value=b"frame-bytes",
-            ),
-            patch(
-                "app.services.tour_ai.stitch._stitch_frames",
-                return_value=(b"jpeg-bytes", 800, 400),
-            ),
-            patch(
-                "app.services.tour_ai.stitch.update_job_status", new_callable=AsyncMock
-            ) as mock_update,
-            patch("app.services.cloudinary.get_cloudinary_service", return_value=fake_cloudinary),
-            patch("app.services.storage.storage_service", fake_storage),
-            patch(
-                "app.services.tour.process_scene_image_background", new_callable=AsyncMock
-            ) as mock_process,
-        ):
-            await stitch._run_scene_stitch(
-                "job-1", "tour-1", "scene-1", 1, ["https://cdn.example.com/f1.jpg"]
-            )
-
-        assert scene.image_url == "https://old.example.com/p.jpg"
-        fake_storage.delete_file.assert_called_once_with("https://cdn.example.com/s.jpg")
-        mock_process.assert_not_awaited()
-        final_call = mock_update.await_args_list[-1]
-        assert final_call.args[2] == "failed"
-        assert "deleted" in final_call.kwargs["error_message"]
-
-    async def test_thumbnail_is_deleted_when_the_tour_was_deleted(self):
-        from app.services.tour import scenes as scene_service
-
-        scene = Scene(
-            id="scene-1",
-            tour_id="tour-1",
-            image_url="https://cdn.example.com/a.jpg",
-            thumbnail_url=None,
-            is_processed=False,
-        )
-        db, factory = _bg_db(scene, deleted_at=self.DELETED_AT)
-        fake_storage = MagicMock()
-        fake_storage.process_existing_scene_image = AsyncMock(
-            return_value={"thumbnail_url": "https://cdn.example.com/a-thumb.jpg"}
-        )
-
-        with (
-            patch("app.core.database.get_bg_session_factory", return_value=factory),
-            patch("app.services.storage.storage_service", fake_storage),
-        ):
-            await scene_service.process_scene_image_background(
-                "scene-1", "tour-1", "https://cdn.example.com/a.jpg", 1
-            )
-
-        assert scene.thumbnail_url is None
-        assert scene.is_processed is False
-        fake_storage.delete_file.assert_called_once_with("https://cdn.example.com/a-thumb.jpg")

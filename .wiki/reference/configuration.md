@@ -113,21 +113,6 @@ Active contributors: Saksham, Ravi
 |---|---|
 | `CORS_ORIGINS_STR` | Comma-separated origins that override the default `CORS_ORIGINS` list. Useful for per-environment CORS without code changes. |
 
-## Tours v2 (job worker, credits, R2, GPU)
-
-Details and defaults: `docs/tours-v2.md`. Placeholders: `.env.example`.
-
-| Variable | Purpose |
-|---|---|
-| `WORKER_QUEUES`, `WORKER_CONCURRENCY`, `WORKER_POLL_INTERVAL_S`, `WORKER_LEASE_S`, `WORKER_HEARTBEAT_S`, `WORKER_RECOVERY_INTERVAL_S`, `WORKER_SHUTDOWN_GRACE_S`, `WORKER_SCHEMA_WAIT_MAX_S` | Tour job worker (`python -m app.worker`). The worker sets its DB pools from `WORKER_CONCURRENCY`. |
-| `JOB_RETRY_BASE_S`, `JOB_RETRY_MAX_S`, `JOB_STALE_PROCESSING_S` | Job retry backoff and the age at which recovery fails a legacy job row. |
-| `DB_RESERVED_CLIENT_SLOTS` | Pooler clients that other services hold (the API reserves the worker clients). Added to the startup budget check. |
-| `TOUR_CREDITS_GRANT_FREE`, `TOUR_CREDITS_GRANT_AGENT`, `TOUR_CREDITS_GRANT_BUILDER`, `TOUR_CREDITS_GRANT_TEAM` | Monthly tour credit grant of each tier (provisional). |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PRIVATE_BUCKET`, `R2_PUBLIC_BUCKET`, `R2_PUBLIC_BASE_URL`, `R2_ENDPOINT` | Cloudflare R2 for tour media. Blank turns R2 off (503 `R2_NOT_CONFIGURED`). |
-| `GPU_BACKEND`, `MODAL_GPU_BASE_URL`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `GPU_WEBHOOK_SECRET`, `GPU_JOB_TIMEOUT_S`, `GPU_CALLBACK_BASE_URL` | GPU jobs (`disabled`, `fake` or `modal`) and the signed GPU webhook. |
-| `WORLD_PROVIDER` | 3D world build provider (`self_hosted` or `atlas`). |
-| `DEEPLINK_TOURS_*` | 360 Tours app deep link (`/tours/create/{propertyId}`). See `docs/deep-linking.md`. |
-
 ## Per-environment files
 
 The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` templates. Use `.env.example` as the canonical reference; the others are starting points for each environment. Never commit real secrets - the `.gitignore` excludes `.env` (but not the example templates).

@@ -25,16 +25,8 @@ DB_MAX_OVERFLOW = "2"
 DB_BG_POOL_SIZE = "2"
 DB_BG_MAX_OVERFLOW = "0"
 DB_POOL_TIMEOUT = "5"
-# Budget: DB_REPLICA_COUNT × 12 API clients + DB_RESERVED_CLIENT_SLOTS must stay
-# at or below DB_POOLER_CLIENT_BUDGET (up to 9 API replicas with 5 reserved).
-# DB_REPLICA_COUNT must match the actual Railway replica count so startup can
-# enforce it.
+# Budget allows up to 10 replicas at 12 clients each; DB_REPLICA_COUNT must
+# match the actual Railway replica count so startup can enforce it.
 DB_POOLER_CLIENT_BUDGET = "120"
 DB_REPLICA_COUNT = "1"
-# Clients of the tour job worker service (python -m app.worker) at 1 worker
-# replica and WORKER_CONCURRENCY=2: main pool 2 + background pool 3 = 5.
-# Railway does not read Config as Code for a new service, so this file
-# configures the API only. The worker sets its pools in code
-# (app/worker/env.py); set it up by hand as docs/tours-v2.md describes.
-DB_RESERVED_CLIENT_SLOTS = "5"
 PUBLIC_BASE_URL = "https://api.360ghar.com"

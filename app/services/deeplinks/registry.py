@@ -19,8 +19,6 @@ from dataclasses import dataclass
 from enum import Enum
 from urllib.parse import quote
 
-from app.config import Settings, settings
-
 
 class Platform(str, Enum):
     ANDROID = "android"
@@ -47,7 +45,7 @@ class EntityPattern:
 class AppLinkConfig:
     """Deep link contract for one app."""
 
-    key: str  # stable identifier: ghar / estate / flatmates / stays / tours
+    key: str  # stable identifier: ghar / estate / flatmates / stays
     name: str  # human-readable name shown on fallback pages
     # Android
     android_packages: tuple[str, ...]  # primary first; extras = legacy aliases
@@ -65,10 +63,6 @@ class AppLinkConfig:
     play_store_url: str = ""
     app_store_url: str = ""
     web_fallback_url: str = ""
-    # Optional web page for one link, e.g. ``https://host/create?id={id}``.
-    # ``{id}`` becomes the percent-encoded identifier. Empty: the fallback
-    # page links to the canonical HTTPS path.
-    web_link_template: str = ""
     # Cosmetic fallback-page branding.
     emoji: str = "🏠"
     gradient_from: str = "#667eea"
@@ -122,18 +116,6 @@ class AppLinkConfig:
             return ""
         return f"{self.custom_scheme}://{quote(entity, safe='')}/{quote(identifier, safe='')}"
 
-    def web_link(self, identifier: str) -> str:
-        """Web page for ``identifier`` from :attr:`web_link_template`.
-
-        Returns ``""`` when the app has no template. The identifier is
-        percent-encoded (same encoder as :meth:`https_path`). The template is
-        filled with ``str.replace``, not ``str.format``, so other braces in a
-        configured value do not raise.
-        """
-        if not self.web_link_template:
-            return ""
-        return self.web_link_template.replace("{id}", quote(identifier, safe=""))
-
     def aasa_paths(self) -> list[str]:
         """Path globs claimed by this app for the AASA ``paths`` array.
 
@@ -149,53 +131,8 @@ class AppLinkConfig:
         return [f"/{e.entity}/*" for e in self.entities]
 
 
-def _setting_or_default(cfg: Settings, name: str) -> str:
-    """Stripped string setting ``name``; the field default when it is blank.
-
-    A blank bundle id or package would emit ``TEAMID.`` in the AASA file or an
-    empty ``package_name`` in ``assetlinks.json``.
-    """
-    value = str(getattr(cfg, name, "") or "").strip()
-    if value:
-        return value
-    return str(Settings.model_fields[name].default)
-
-
-def build_tours_app(cfg: Settings) -> AppLinkConfig:
-    """Deep link contract of the 360 Tours app (tours v2, WS7).
-
-    Fixed contract: ``https://api.360ghar.com/tours/create/{propertyId}``
-    (``new`` when there is no property) and the custom-scheme fallback
-    ``tours360://create/{propertyId}``. The app ids, store pages and web link
-    template come from ``cfg``; the key, scheme, path prefix and entity do not.
-    The app declares ``api.360ghar.com`` (iOS ``applinks:``, Android host with
-    path prefix ``/tours/``), so its links verify on the API host directly.
-    """
-    return AppLinkConfig(
-        key="tours",
-        name="360 Tours",
-        android_packages=(_setting_or_default(cfg, "DEEPLINK_TOURS_ANDROID_PACKAGE"),),
-        ios_bundle_id=_setting_or_default(cfg, "DEEPLINK_TOURS_IOS_BUNDLE_ID"),
-        use_webcredentials=False,
-        custom_scheme="tours360",
-        path_prefix="tours",
-        entities=(
-            EntityPattern("create", "Create a 360 tour for a property id or 'new'", public=True),
-        ),
-        play_store_url=(cfg.DEEPLINK_TOURS_PLAY_STORE_URL or "").strip(),
-        app_store_url=(cfg.DEEPLINK_TOURS_APP_STORE_URL or "").strip(),
-        web_fallback_url="https://tours.360ghar.com",
-        web_link_template=(cfg.DEEPLINK_TOURS_WEB_LINK_TEMPLATE or "").strip(),
-        emoji="🎥",
-        gradient_from="#0f766e",
-        gradient_to="#1d4ed8",
-        fingerprint_setting="DEEPLINK_TOURS_ANDROID_SHA256",
-    )
-
-
 # ---------------------------------------------------------------------------
 # The registry. Order is irrelevant; ``key`` and ``path_prefix`` must be unique.
-# The lookups below are built once from this tuple, so every app must be in it.
 # ---------------------------------------------------------------------------
 
 APP_REGISTRY: tuple[AppLinkConfig, ...] = (
@@ -311,7 +248,6 @@ APP_REGISTRY: tuple[AppLinkConfig, ...] = (
         gradient_to="#7c3aed",
         fingerprint_setting="DEEPLINK_STAYS_ANDROID_SHA256",
     ),
-    build_tours_app(settings),
 )
 
 # Fast lookups -------------------------------------------------------------
@@ -334,7 +270,7 @@ for _app in APP_REGISTRY:
 
 
 def get_app(key: str) -> AppLinkConfig | None:
-    """Return the app config for ``key`` (ghar/estate/flatmates/stays/tours)."""
+    """Return the app config for ``key`` (ghar/estate/flatmates/stays)."""
     return _BY_KEY.get(key)
 
 

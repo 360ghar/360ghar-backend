@@ -28,7 +28,6 @@ from urllib.parse import parse_qs, urlparse
 import bleach  # type: ignore[import-untyped,unused-ignore]  # bleach ships no type stubs
 from pydantic import (
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
     ValidationError,
@@ -42,44 +41,18 @@ from pydantic import (
 
 from app.core.logging import get_logger
 from app.models.enums import (
-    AIJobQueue,
     AIJobStatus,
     AIJobType,
-    HotspotAutoSource,
     HotspotType,
-    PlanSource,
-    SceneProvenance,
-    TourModerationStatus,
-    TourSourceMode,
     TourStatus,
     TourVisibility,
-    WorldFormat,
-    WorldKind,
-    WorldProvenance,
-    WorldStatus,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
-from app.schemas.tour_assets import (
-    ALLOWED_FRAME_HOSTS,
-    CaptureMeta,
-    GeoAnchor,
-    PlanModelData,
-    PublicSceneAssets,
-    SceneAssets,
-    ScenePosition,
-)
-from app.schemas.tour_pipeline import (
-    PanoDeriveResult,
-    PanoPreprocessResult,
-    TourAssemblyReport,
-)
 
 logger = get_logger(__name__)
 
-# ALLOWED_FRAME_HOSTS (the SSRF guard of user-supplied frame and scene image URLs)
-# lives in app.schemas.tour_assets. This module imports it and keeps the name, so
-# ``from app.schemas.tour import ALLOWED_FRAME_HOSTS`` still works.
-# PanoDeriveResult lives in app.schemas.tour_pipeline; this module re-exports it.
+# Allowed hosts for user-supplied frame/scene image URLs (SSRF guard).
+ALLOWED_FRAME_HOSTS = {"res.cloudinary.com"}
 
 # The one list of schemes a hotspot link may use. The client keeps its own copy.
 ALLOWED_LINK_SCHEMES = frozenset({"http", "https", "mailto", "tel"})
@@ -578,13 +551,6 @@ class Hotspot(BaseModel):
     custom_data: dict[str, Any] = Field(default_factory=dict)
     order_index: int
     is_active: bool
-    auto_source: HotspotAutoSource | None = Field(
-        default=None,
-        description=(
-            "Who placed the hotspot. Show geometry and llm as estimated until the owner "
-            "moves or re-targets it (then manual). null on rows from before tours v2."
-        ),
-    )
     created_at: UtcDateTime
     updated_at: UtcDateTime
 
@@ -726,49 +692,16 @@ class SceneCreate(WriteModel):
     image_url: str = Field(..., max_length=500)
     thumbnail_url: str | None = Field(default=None, max_length=500)
     scene_metadata: SceneMetadata | None = None
-    position_m: ScenePosition | None = None
-    heading_deg: float | None = Field(default=None, ge=0, lt=360)
-    floor_index: int | None = Field(default=None, ge=0, le=200)
-    room_key: str | None = Field(default=None, min_length=1, max_length=64)
-    provenance: SceneProvenance | None = None
-    capture_meta: CaptureMeta | None = None
 
 
 class SceneUpdate(PatchModel):
-    """Schema for updating a scene. scene_metadata is deep-merged, and null clears it.
-
-    The tours v2 fields replace the stored value; null clears it.
-    """
+    """Schema for updating a scene. scene_metadata is deep-merged, and null clears it."""
 
     title: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
     image_url: Annotated[str | None, NotNullable] = Field(default=None, max_length=500)
     thumbnail_url: str | None = Field(default=None, max_length=500)
     scene_metadata: dict[str, Any] | None = None
-    position_m: ScenePosition | None = None
-    heading_deg: float | None = Field(default=None, ge=0, lt=360)
-    floor_index: int | None = Field(default=None, ge=0, le=200)
-    room_key: str | None = Field(default=None, min_length=1, max_length=64)
-    provenance: SceneProvenance | None = None
-    capture_meta: CaptureMeta | None = None
-
-
-class SceneFromUpload(WriteModel):
-    """Body of POST /tours/{tour_id}/scenes/from-upload: a scene from an R2 panorama original.
-
-    original_key is the key of a confirmed pano_original upload of this tour. The
-    server never guesses provenance: without it the scene stores null (unknown).
-    """
-
-    original_key: str = Field(..., min_length=1, max_length=500)
-    title: str | None = Field(default=None, max_length=255)
-    description: str | None = Field(default=None, max_length=2000)
-    provenance: SceneProvenance | None = None
-    capture_meta: CaptureMeta | None = None
-    position_m: ScenePosition | None = None
-    heading_deg: float | None = Field(default=None, ge=0, lt=360)
-    floor_index: int | None = Field(default=None, ge=0, le=200)
-    room_key: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class SceneReorder(WriteModel):
@@ -791,13 +724,6 @@ class Scene(BaseModel):
     scene_metadata: Annotated[SceneMetadata | None, read_json(SceneMetadata)] = None
     is_processed: bool
     processing_error: str | None = None
-    position_m: Annotated[ScenePosition | None, read_json(ScenePosition)] = None
-    heading_deg: float | None = None
-    floor_index: int | None = None
-    room_key: str | None = None
-    assets: Annotated[SceneAssets | None, read_json(SceneAssets)] = None
-    provenance: SceneProvenance | None = None
-    capture_meta: dict[str, Any] | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime
     hotspots: list[Hotspot] = Field(default_factory=list)
@@ -830,13 +756,6 @@ class PublicScene(BaseModel):
     order_index: int
     scene_metadata: Annotated[PublicSceneMetadata | None, read_json(PublicSceneMetadata)] = None
     is_processed: bool
-    position_m: Annotated[ScenePosition | None, read_json(ScenePosition)] = None
-    heading_deg: float | None = None
-    floor_index: int | None = None
-    room_key: str | None = None
-    # No original (private bucket key) and no capture_meta for viewers.
-    assets: Annotated[PublicSceneAssets | None, read_json(PublicSceneAssets)] = None
-    provenance: SceneProvenance | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime
     hotspots: list[Hotspot] = Field(default_factory=list)
@@ -860,7 +779,6 @@ class TourCreate(WriteModel):
     property_id: int | None = Field(
         default=None, gt=0, description="Listing this tour shows. The caller must own it."
     )
-    source_mode: TourSourceMode | None = None
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"title": "TourCreate"})
 
@@ -877,7 +795,6 @@ class TourUpdate(PatchModel):
     property_id: int | None = Field(
         default=None, gt=0, description="Listing this tour shows. null unlinks it."
     )
-    source_mode: TourSourceMode | None = None
 
 
 class TourCore(BaseModel):
@@ -903,131 +820,14 @@ class TourCore(BaseModel):
     updated_at: UtcDateTime
     deleted_at: UtcDateTime | None = None
     scene_count: int | None = None
-    source_mode: TourSourceMode | None = None
 
     model_config = ConfigDict(from_attributes=True)
-
-
-def _default_when_none(default: Any) -> BeforeValidator:
-    """Read None as the column default. An ORM object gets its default only at flush."""
-    return BeforeValidator(lambda value: default if value is None else value)
 
 
 class Tour(TourCore):
-    """Tour response schema for the owner. Adds the internal user_id and the moderation state."""
+    """Tour response schema for the owner. Adds the internal user_id."""
 
     user_id: int
-    moderation_status: Annotated[
-        TourModerationStatus, _default_when_none(TourModerationStatus.none)
-    ] = TourModerationStatus.none
-    moderation_note: str | None = None
-
-
-# ====================
-# Tour worlds and plan models (tours v2)
-# ====================
-
-WORLD_URL_MAX_LENGTH = 500
-# tour_worlds.splat_count is an INTEGER column.
-_INT4_MAX = 2**31 - 1
-
-FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
-Transform4x4 = Annotated[
-    list[FiniteFloat],
-    Field(min_length=16, max_length=16, description="4x4 matrix, 16 numbers, row-major."),
-]
-
-
-def _https_world_url(value: str) -> str:
-    """An https URL with a host and no user name or password."""
-    try:
-        parsed = urlparse(value)
-    except ValueError as exc:
-        raise ValueError("url must be an https URL") from exc
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise ValueError("url must be an https URL with a host")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError("url must not contain a user name or password")
-    return value
-
-
-class TourWorldCreate(WriteModel):
-    """Body of POST /tours/{tour_id}/worlds: a 3D world file of the tour.
-
-    The url must be https. It must not point into the storage of another tour
-    (an R2 key prefix ``t/{prefix}/`` or a Cloudinary folder ``/tours/{id}/``).
-    """
-
-    kind: WorldKind
-    format: WorldFormat
-    url: str = Field(..., min_length=1, max_length=WORLD_URL_MAX_LENGTH)
-    transform_4x4: Transform4x4 | None = None
-    geo_anchor: GeoAnchor | None = None
-    splat_count: int | None = Field(default=None, ge=0, le=_INT4_MAX)
-    provenance: WorldProvenance
-    status: WorldStatus = WorldStatus.ready
-
-    @field_validator("url")
-    @classmethod
-    def _check_url(cls, value: str) -> str:
-        return _https_world_url(value)
-
-
-class PublicTourWorld(BaseModel):
-    """A 3D world of a tour as a viewer sees it. Viewers get ready worlds only."""
-
-    id: str
-    tour_id: str
-    kind: WorldKind
-    format: WorldFormat
-    url: str | None = None
-    transform_4x4: list[float] | None = None
-    geo_anchor: Annotated[GeoAnchor | None, read_json(GeoAnchor)] = None
-    splat_count: int | None = None
-    provenance: WorldProvenance
-    status: WorldStatus
-    created_at: UtcDateTime
-    updated_at: UtcDateTime
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class TourWorld(PublicTourWorld):
-    """A 3D world of a tour (owner shape). job_id names the build job, if any.
-
-    A world from a build job is pending until its job ends. It becomes failed
-    when the job fails or is cancelled.
-    """
-
-    job_id: str | None = None
-
-
-class PlanModelPut(WriteModel):
-    """Body of PUT /tours/{tour_id}/plan-model. The stored plan is unverified until confirmed."""
-
-    floor_index: int = Field(default=0, ge=0, le=200)
-    source: PlanSource
-    floor_plan_id: str | None = Field(
-        default=None, max_length=36, description="A floor plan of the same tour, or null."
-    )
-    plan: PlanModelData
-
-
-class PlanModelResponse(BaseModel):
-    """The metric plan of one floor. verified is true after a person confirms it."""
-
-    id: str
-    tour_id: str
-    floor_index: int
-    floor_plan_id: str | None = None
-    source: PlanSource
-    plan: PlanModelData
-    verified: bool
-    verified_at: UtcDateTime | None = None
-    created_at: UtcDateTime
-    updated_at: UtcDateTime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 def _main_scene_id(scenes: Sequence[Scene | PublicScene]) -> str | None:
@@ -1040,13 +840,11 @@ class TourWithScenes(Tour):
     """Tour with scenes and floor plans (owner detail shape).
 
     main_scene_id is the scene with the lowest order_index, or null when the tour has no scenes.
-    Clients read it instead of assuming a fixed position. worlds holds every
-    world of the tour, in any status.
+    Clients read it instead of assuming a fixed position.
     """
 
     scenes: list[Scene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
-    worlds: list[TourWorld] = Field(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1058,13 +856,11 @@ class PublicTourWithScenes(TourCore):
     """Public tour detail. Same as TourWithScenes, without the owner's user_id.
 
     Scenes are PublicScene: no processing_error and no EXIF. Inactive hotspots are removed
-    by the service (tour_service.public_tour_view). worlds holds the ready
-    worlds only, without job_id.
+    by the service (tour_service.public_tour_view).
     """
 
     scenes: list[PublicScene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
-    worlds: list[PublicTourWorld] = Field(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1227,11 +1023,6 @@ class AIJobBase(BaseModel):
     completed_at: UtcDateTime | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime | None = None
-    queue: Annotated[AIJobQueue, _default_when_none(AIJobQueue.cpu)] = AIJobQueue.cpu
-    attempts: Annotated[int, _default_when_none(0)] = 0
-    max_attempts: Annotated[int, _default_when_none(3)] = 3
-    cost_credits: Annotated[int, _default_when_none(0)] = 0
-    run_after: UtcDateTime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -1247,16 +1038,6 @@ class AIJobBase(BaseModel):
 class AIJobResponse(BaseModel):
     """Response containing an AI job."""
 
-    job: AIJobBase
-
-
-class SceneDeriveResponse(BaseModel):
-    """202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its pano_derive job.
-
-    The scene has image_url "" and is_processed false until the job ends.
-    """
-
-    scene: Scene
     job: AIJobBase
 
 
@@ -1431,8 +1212,6 @@ class TourGenerationResult(BaseModel):
     created_hotspots: list[str] = Field(default_factory=list)
     # Null when the run did no spatial linking, so the wizard shows no report.
     spatial_summary: SpatialGraphSummary | None = None
-    # Assembly v2 report (options.assembly="v2"). Null for a v1 run.
-    assembly: TourAssemblyReport | None = None
 
 
 class OptimizeTourResult(BaseModel):
@@ -1533,64 +1312,6 @@ class StitchResult(BaseModel):
     quality: dict[str, Any] | None = None
 
 
-class TourMediaPurgeResult(BaseModel):
-    """ai_jobs.result for tour_media_purge (DPDP purge after a tour delete).
-
-    A ``*_skipped_reason`` is ``no_storage_prefix`` (the tour has no R2 objects)
-    or ``referenced_by_live_tour`` (a live tour, for example a duplicate, still
-    uses the media). ``skipped_reason`` is ``tour_not_deleted`` when the tour was
-    not deleted, and then nothing is purged.
-    """
-
-    tour_id: str
-    r2_private_deleted: int = Field(default=0, ge=0)
-    r2_public_deleted: int = Field(default=0, ge=0)
-    cloudinary_deleted: int = Field(default=0, ge=0)
-    r2_skipped_reason: str | None = None
-    cloudinary_skipped_reason: str | None = None
-    skipped_reason: str | None = None
-
-
-class GpuJobResult(BaseModel):
-    """ai_jobs.result of the GPU job types (pano_stitch_v3, floorplan_build,
-    floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).
-
-    ``outputs`` maps an output name to its R2 key in the private bucket
-    (``t/{prefix}/jobs/{job_id}/{name}``), never to a URL. ``metrics`` holds the
-    GPU metrics of the event (``gpu_seconds``, ``gpu_type``, ``cost_usd``; the job
-    row also stores ``gpu_seconds`` and ``gpu_cost_usd``). ``data`` holds small
-    values of the job type.
-    """
-
-    outputs: dict[str, str] = Field(default_factory=dict)
-    metrics: dict[str, Any] = Field(default_factory=dict)
-    data: dict[str, Any] = Field(default_factory=dict)
-
-
-class GpuEventAck(BaseModel):
-    """Answer of ``POST /api/v1/webhooks/gpu/events``.
-
-    ``applied`` is false when the job was already final or waits for a retry,
-    so the event changed nothing.
-    """
-
-    job_id: str
-    status: AIJobStatus
-    applied: bool
-
-
-GPU_RESULT_JOB_TYPES = (
-    AIJobType.pano_stitch_v3,
-    AIJobType.floorplan_build,
-    AIJobType.floorplan_render,
-    AIJobType.video_to_tour,
-    AIJobType.video_to_world,
-    AIJobType.depth,
-    AIJobType.blur,
-    AIJobType.inpaint,
-)
-
-
 AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.generate_tour.value: TourGenerationResult,
     AIJobType.optimize_tour.value: OptimizeTourResult,
@@ -1603,10 +1324,6 @@ AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.generate_description.value: DescriptionJobResult,
     AIJobType.generate_descriptions.value: DescriptionJobResult,
     AIJobType.panorama_stitch.value: StitchResult,
-    AIJobType.tour_media_purge.value: TourMediaPurgeResult,
-    AIJobType.pano_derive.value: PanoDeriveResult,
-    AIJobType.pano_preprocess.value: PanoPreprocessResult,
-    **{job_type.value: GpuJobResult for job_type in GPU_RESULT_JOB_TYPES},
 }
 
 
@@ -1653,10 +1370,6 @@ AIJobResultUnion = (
     | SceneAnalysisJobResult
     | DescriptionJobResult
     | StitchResult
-    | TourMediaPurgeResult
-    | PanoDeriveResult
-    | PanoPreprocessResult
-    | GpuJobResult
 )
 
 

@@ -1,16 +1,14 @@
 """
 Shared helpers for tour AI operations.
 
-Contains retry configuration, AI provider wrappers, prompt templates, image
-download utilities, and navigation hotspot helpers. The worker process runs
-the tour AI jobs (``app/services/tour_ai/handlers.py``); its
-``WORKER_CONCURRENCY`` limits how many run at the same time.
+Contains retry configuration, concurrency semaphore, AI provider wrappers,
+prompt templates, image download utilities, and navigation hotspot helpers.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
-from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,8 +23,8 @@ from tenacity import (
 from app.core.constants import DEFAULT_VISION_PROVIDER
 from app.core.exceptions import ServiceUnavailableException
 from app.core.logging import get_logger
-from app.models.enums import HotspotAutoSource, HotspotType
-from app.models.tours import Hotspot, Scene, Tour
+from app.models.enums import HotspotType
+from app.models.tours import Hotspot, Tour
 from app.schemas.tour import ai_hotspot_position
 from app.services.ai import (
     AIMessage,
@@ -36,27 +34,38 @@ from app.services.ai import (
     VisionInput,
     get_ai_provider,
 )
+from app.services.tour_ai.jobs import AIJobCancelledError
 
 logger = get_logger(__name__)
-
-
-def scene_is_ready(scene: Scene) -> bool:
-    """True when the scene has an image.
-
-    A scene from an uploaded original (POST /tours/{id}/scenes/from-upload) has
-    image_url "" until its pano_derive job ends. AI jobs do not use it before then.
-    """
-    return bool(scene.image_url)
-
-
-def ready_scenes(scenes: Iterable[Scene] | None) -> list[Scene]:
-    """The scenes that have an image (``scene_is_ready``), in their given order."""
-    return [scene for scene in scenes or () if scene_is_ready(scene)]
 
 # Retry configuration — keep short to avoid 429 cascade storms on free-tier quota.
 MAX_RETRIES = 3
 MIN_WAIT_SECONDS = 2
 MAX_WAIT_SECONDS = 20
+
+# Limit concurrent background AI tasks to avoid starving PgBouncer connections.
+_AI_TASK_SEMAPHORE = asyncio.Semaphore(5)
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _track_background_task(coro) -> asyncio.Task[Any]:
+    """Retain a background task reference until it completes."""
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
+
+
+async def _run_with_semaphore(coro):
+    """Run a background AI coroutine under the concurrency semaphore."""
+    async with _AI_TASK_SEMAPHORE:
+        try:
+            await coro
+        except AIJobCancelledError:
+            logger.info("Background AI task stopped: its job was cancelled")
+        except Exception:
+            logger.warning("Unhandled exception in background AI task", exc_info=True)
+
 
 def _is_retryable_ai_provider_error(exc: BaseException) -> bool:
     """Retry only failures without an HTTP status (e.g. unparseable JSON).
@@ -226,13 +235,10 @@ async def _ensure_navigation_hotspots(
     db: AsyncSession,
     tour: Tour,
 ) -> list[Hotspot]:
-    """Create basic navigation hotspots for ready scenes lacking them.
-
-    The links go from each ready scene to the next ready scene by order_index.
-    """
+    """Create basic navigation hotspots for scenes lacking them."""
     from uuid import uuid4
 
-    scenes = sorted(ready_scenes(tour.scenes), key=lambda s: s.order_index)
+    scenes = sorted(tour.scenes or [], key=lambda s: s.order_index)
     if len(scenes) < 2:
         return []
 
@@ -265,8 +271,6 @@ async def _ensure_navigation_hotspots(
             custom_data={"auto_generated": True},
             order_index=next_order,
             is_active=True,
-            # Sequential fallback link at yaw 0: placed by a rule, not by a person.
-            auto_source=HotspotAutoSource.geometry,
         )
         db.add(hotspot)
         created.append(hotspot)

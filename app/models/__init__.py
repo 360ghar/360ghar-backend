@@ -121,8 +121,6 @@ from .social import (
     UserMatch,
     UserReport,
 )
-from .tour_credits import AICreditLedger, TourEntitlement
-from .tour_v2 import PlanModel, TourWorld
 from .tours import (
     AIJob,
     CustomDomain,
@@ -191,11 +189,6 @@ __all__ = [
     "FloorPlan",
     "TourLike",
     "CustomDomain",
-    # Tours v2
-    "TourWorld",
-    "PlanModel",
-    "TourEntitlement",
-    "AICreditLedger",
     # Guided capture
     "CaptureSession",
     "CaptureFrame",

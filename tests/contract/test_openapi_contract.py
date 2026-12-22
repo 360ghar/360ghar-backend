@@ -18,7 +18,6 @@ from app.factory import create_app, openapi_servers
 from app.infrastructure.errors import ErrorEnvelope, ValidationErrorEnvelope, is_oauth_route
 from app.infrastructure.openapi import (
     BEARER_SCHEME,
-    GPU_WEBHOOK_SCHEME,
     HTTP_METHODS,
     WEBHOOK_SCHEME,
     customize_openapi,
@@ -208,12 +207,6 @@ def test_security_schemes_are_declared(spec):
         "name": "X-Supabase-Signature",
         "description": schemes[WEBHOOK_SCHEME]["description"],
     }
-    assert schemes[GPU_WEBHOOK_SCHEME] == {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-Tours-GPU-Signature",
-        "description": schemes[GPU_WEBHOOK_SCHEME]["description"],
-    }
     assert "security" not in spec  # public routes stay public: security is per operation
 
 
@@ -229,20 +222,6 @@ def test_security_follows_the_auth_dependency(spec):
     assert "security" not in paths["/api/v1/amenities"]["get"]
     webhook = paths["/api/v1/webhooks/auth/password-changed"]["post"]
     assert webhook["security"] == [{WEBHOOK_SCHEME: []}]
-    gpu_webhook = paths["/api/v1/webhooks/gpu/events"]["post"]
-    assert gpu_webhook["security"] == [{GPU_WEBHOOK_SCHEME: []}]
-
-
-def test_gpu_webhook_documents_its_signed_body(spec):
-    """The route reads the raw body (signature first), so the body schema is added by hand."""
-    operation = spec["paths"]["/api/v1/webhooks/gpu/events"]["post"]
-    body = operation["requestBody"]["content"]["application/json"]["schema"]
-    assert body == {"$ref": "#/components/schemas/GpuEvent"}
-    schemas = spec["components"]["schemas"]
-    event = schemas["GpuEvent"]
-    assert "schema" in event["properties"]
-    assert {"GpuError", "GpuMetrics", "GpuResult"} <= set(schemas)
-    assert {"401", "404", "409", "422", "503"} <= set(operation["responses"])
 
 
 def test_security_names_a_declared_scheme_and_the_header_parameter_is_gone(spec):

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar
 
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -52,14 +52,9 @@ class Settings(BaseSettings):
             "GEMINI_API_KEY",
             "GOOGLE_API_KEY",
             "GOOGLE_APPLICATION_CREDENTIALS",
-            "GPU_WEBHOOK_SECRET",
-            "MODAL_TOKEN_ID",
-            "MODAL_TOKEN_SECRET",
             "PERPLEXITY_API_KEY",
             "PEXELS_API_KEY",
             "PIXABAY_API_KEY",
-            "R2_ACCESS_KEY_ID",
-            "R2_SECRET_ACCESS_KEY",
             "RAZORPAY_SECRET",
             "RAZORPAY_WEBHOOK_SECRET",
             "REDIS_URL",
@@ -226,10 +221,6 @@ class Settings(BaseSettings):
     # Expected number of application replicas. Set explicitly because the
     # process cannot discover Railway's replica count.
     DB_REPLICA_COUNT: int = 1
-    # Client slots that other services of this project hold on the same pooler
-    # (for example the tour job worker). Startup adds them to the total that it
-    # compares with DB_POOLER_CLIENT_BUDGET.
-    DB_RESERVED_CLIENT_SLOTS: int = Field(default=0, ge=0)
     # Hard bound (seconds) for opening a request session. Covers NullPool
     # connect + Supavisor checkout wait. Must stay below typical mobile
     # receive timeouts so clients get a 503 instead of hanging.
@@ -321,56 +312,6 @@ class Settings(BaseSettings):
     # Gemini key injected into the Daytona sandbox agent only. Not an app LLM provider.
     GEMINI_API_KEY: str | None = None
 
-    # ── Tour job queue and worker (python -m app.worker) ───────────────────────
-    # Comma-separated ai_jobs queues that this worker claims (cpu, gpu).
-    WORKER_QUEUES: str = "cpu,gpu"
-    # Jobs that one worker process runs at the same time. The worker sets
-    # DB_BG_POOL_SIZE to this value + 1 (app/worker/env.py).
-    WORKER_CONCURRENCY: int = Field(default=2, ge=1)
-    WORKER_POLL_INTERVAL_S: float = Field(default=2.0, gt=0)
-    # A claim holds the row for this time. Heartbeats extend it.
-    WORKER_LEASE_S: int = Field(default=120, ge=1)
-    WORKER_HEARTBEAT_S: float = Field(default=30, gt=0)
-    WORKER_RECOVERY_INTERVAL_S: float = Field(default=60, gt=0)
-    # After SIGTERM, running jobs get this time to end before the worker releases them.
-    WORKER_SHUTDOWN_GRACE_S: float = Field(default=25, ge=0)
-    # Longest wait between two checks for the ai_jobs queue columns at start.
-    WORKER_SCHEMA_WAIT_MAX_S: float = Field(default=60, gt=0)
-    # Retry backoff: min(JOB_RETRY_BASE_S × 2^(attempts − 1), JOB_RETRY_MAX_S).
-    JOB_RETRY_BASE_S: int = Field(default=30, ge=0)
-    JOB_RETRY_MAX_S: int = Field(default=900, ge=0)
-    # Recovery fails a legacy row (payload NULL) that did not change for this time.
-    JOB_STALE_PROCESSING_S: int = Field(default=900, ge=0)
-
-    # ── Tour credits (app/services/tour_credits/) ──────────────────────────────
-    # Monthly credit grant of each tier, used when tour_entitlements.monthly_grant
-    # is NULL. Provisional values; the launch numbers are an open decision.
-    TOUR_CREDITS_GRANT_FREE: int = Field(default=30, ge=0)
-    TOUR_CREDITS_GRANT_AGENT: int = Field(default=200, ge=0)
-    TOUR_CREDITS_GRANT_BUILDER: int = Field(default=1000, ge=0)
-    TOUR_CREDITS_GRANT_TEAM: int = Field(default=10000, ge=0)
-
-    # ── GPU jobs (app/services/compute/gpu.py, workers/gpu) ────────────────────
-    # disabled: GPU jobs fail without retry and refund their credits.
-    # fake: LocalFakeGpuBackend in this process (local runs and tests only).
-    # modal: ModalHttpGpuBackend (needs MODAL_GPU_BASE_URL, MODAL_TOKEN_ID,
-    # MODAL_TOKEN_SECRET and GPU_WEBHOOK_SECRET).
-    GPU_BACKEND: Literal["disabled", "fake", "modal"] = "disabled"
-    # Base URL of the Modal web app (the api function of workers/gpu/modal_app.py).
-    MODAL_GPU_BASE_URL: str = ""
-    # Modal proxy auth token (headers Modal-Key and Modal-Secret).
-    MODAL_TOKEN_ID: str = ""
-    MODAL_TOKEN_SECRET: str = ""
-    # Signs the submit body and the webhook events (X-Tours-GPU-Signature).
-    # Empty: POST /webhooks/gpu/events gives 503 GPU_WEBHOOK_DISABLED.
-    GPU_WEBHOOK_SECRET: str = ""
-    # GPU time limit of one job. The hard cap is 14400 s (4 h).
-    GPU_JOB_TIMEOUT_S: int = Field(default=3600, ge=60, le=14400)
-    # Base URL of this API for the GPU webhook. Empty: PUBLIC_BASE_URL.
-    GPU_CALLBACK_BASE_URL: str = ""
-    # Provider of 3D world builds (app/services/tour_ai/world_providers/).
-    WORLD_PROVIDER: Literal["self_hosted", "atlas"] = "self_hosted"
-
     # ── AI Providers ─────────────────────────────────────────────────────────────
     # Agnes AI (OpenAI-compatible) — chat, vision, agent and image generation
     AGNES_AI_API_KEY: str | None = None
@@ -451,19 +392,6 @@ class Settings(BaseSettings):
     CLOUDINARY_API_KEY: str = ""
     CLOUDINARY_API_SECRET: str = ""
     MAX_UPLOAD_SIZE_MB: int = 50
-    # Cloudflare R2 (S3 API) for full-resolution tour media (app/services/r2/).
-    # R2 is configured only when the keys, both buckets, the public base URL and
-    # R2_ENDPOINT or R2_ACCOUNT_ID are set. Otherwise the R2 routes give 503
-    # R2_NOT_CONFIGURED. The endpoint is R2_ENDPOINT (tests, local S3) or
-    # https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com.
-    R2_ACCOUNT_ID: str = ""
-    R2_ACCESS_KEY_ID: str = ""
-    R2_SECRET_ACCESS_KEY: str = ""
-    R2_PRIVATE_BUCKET: str = ""
-    R2_PUBLIC_BUCKET: str = ""
-    # Base URL of the public bucket, for example https://media.360ghar.com.
-    R2_PUBLIC_BASE_URL: str = ""
-    R2_ENDPOINT: str = ""
 
     # ── Reverse-proxy / IP extraction ──────────────────────────────────────────
     # Number of trusted reverse-proxy hops in front of the app. Each proxy appends
@@ -530,23 +458,6 @@ class Settings(BaseSettings):
     DEEPLINK_FLATMATES_LEGACY_ANDROID_SHA256: str = ""
     DEEPLINK_STAYS_ANDROID_SHA256: str = (
         "EE:6D:96:51:3A:2C:53:0D:33:66:6B:26:02:C4:1B:20:F3:5B:5D:65:94:CE:46:EF:B9:16:53:B3:5A:13:96:0D"
-    )
-    # 360 Tours app ("Create 360 tour" link: /tours/create/{propertyId} and
-    # tours360://create/{propertyId}). The ids default to the current app ids;
-    # an empty value also gives the default. The registry reads these values
-    # once, at import; only the fingerprints are read for each request.
-    DEEPLINK_TOURS_IOS_BUNDLE_ID: str = "app.agentpilot.tours360"
-    DEEPLINK_TOURS_ANDROID_PACKAGE: str = "app.agentpilot.tours360"
-    # Empty until the Play App Signing SHA-256 is known: the assetlinks entry
-    # then has an empty fingerprint list and does not verify.
-    DEEPLINK_TOURS_ANDROID_SHA256: str = ""
-    # Store pages. When both are empty, the fallback page has no store button.
-    DEEPLINK_TOURS_APP_STORE_URL: str = ""
-    DEEPLINK_TOURS_PLAY_STORE_URL: str = ""
-    # "View on Website" link of the fallback page. "{id}" becomes the
-    # percent-encoded property id (or "new"). Empty: the canonical HTTPS path.
-    DEEPLINK_TOURS_WEB_LINK_TEMPLATE: str = (
-        "https://tours.360ghar.com/tours/create?property_id={id}"
     )
     # When True, the lifespan startup hook raises if DEEPLINK_APPLE_TEAM_ID is
     # the placeholder "TEAMID" (or otherwise malformed). Defaults False so

@@ -95,10 +95,6 @@ Both authenticate with the `X-Cron-Secret` header (`CRON_SECRET`) and skip with 
 
 `ReraProjectScraper` is not scheduled anywhere: HRERA's project search is CAPTCHA-gated, so it can never succeed and a permanent weekly failure would only teach operators to ignore failures. It reports `HRERA_SEARCH_REQUIRES_CAPTCHA` when triggered by hand. Discovery runs through `rera_portal_scan`, which is deliberately not a cron job either — it walks a government portal's identifier space, so an operator states a range, each run is capped, requests are paced, and a run without an `end_id` fails rather than defaulting to an unbounded crawl.
 
-### Tour job worker
-
-Tour AI and tour media jobs do not run in the API process. The API writes a row to `ai_jobs` (`enqueue_job`), and a separate process, `python -m app.worker` (`app/worker/`), claims it with `FOR UPDATE SKIP LOCKED`, holds a lease, sends heartbeats, retries with backoff and recovers expired leases. The worker never runs the FastAPI lifespan, and it turns the schedulers off and sets its own DB pools in code (`app/worker/env.py`). It runs as a second Railway service from the same image, set up by hand. See `docs/tours-v2.md`.
-
 ## Integration points
 
 - **Core** supplies the cache, DB engines, HTTP clients, and logging that lifespan initializes and shuts down. See [core-cross-cutting](core-cross-cutting.md).

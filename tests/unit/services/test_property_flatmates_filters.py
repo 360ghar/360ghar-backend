@@ -7,18 +7,13 @@ and compile them with the PostgreSQL dialect (no DB required).
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.core.cache import PropertyCacheManager
-from app.schemas.pagination import keyset_payload
 from app.schemas.property import UnifiedPropertyFilter
 from app.services.property.search import get_unified_properties_optimized
-from tests.fixtures.factories import PropertyFactory
 
 
 class _Scalars:
@@ -245,60 +240,3 @@ async def test_anonymous_first_page_cache_hit_skips_the_database(mock_db_session
     assert next_payload is None
     assert total is None
     mock_db_session.execute.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("with_total", [False, True])
-@pytest.mark.parametrize("has_more", [False, True])
-async def test_first_page_cache_round_trip_keeps_total_and_cursor(
-    mock_db_session, with_total, has_more
-):
-    created = datetime(2026, 1, 1, tzinfo=UTC)
-    result = MagicMock()
-    result.scalar.return_value = 42
-    result.all.return_value = [
-        SimpleNamespace(
-            _mapping={
-                "Property": PropertyFactory.build(
-                    id=pk,
-                    owner_id=4,
-                    created_at=created,
-                    updated_at=created,
-                    view_count=1,
-                    like_count=1,
-                    interest_count=1,
-                ),
-                "sk0": created,
-            }
-        )
-        for pk in ([9, 8, 7] if has_more else [9, 8])
-    ]
-    mock_db_session.execute.return_value = MagicMock()
-    filters = UnifiedPropertyFilter(city="Mumbai", sort_by="newest")
-    args = mock_db_session, filters, None, {}, 2
-    with (
-        patch(
-            "app.services.property.search.execute_with_transient_retry", return_value=result
-        ) as query,
-        patch("app.services.property.search.apply_statement_timeout") as timeout,
-        patch.object(PropertyCacheManager, "get_cached_properties", return_value=None) as read,
-        patch.object(PropertyCacheManager, "cache_properties") as write,
-    ):
-        first = await get_unified_properties_optimized(*args, with_total=with_total)
-        assert [row.id for row in first[0]] == [9, 8]
-        assert first[1] == (keyset_payload([created.isoformat()], 8) if has_more else None)
-        assert first[2] == (42 if with_total else None)
-        assert read.await_args.args == write.await_args.args[:4]
-        assert read.await_args.args[0]["include_total"] is with_total
-        read.return_value = write.await_args.args[4]
-        assert read.return_value["has_more"] is has_more
-
-        query.reset_mock()
-        mock_db_session.execute.reset_mock()
-        timeout.reset_mock()
-        cached = await get_unified_properties_optimized(*args, with_total=with_total)
-        assert cached == first
-        query.assert_not_awaited()
-        timeout.assert_not_awaited()
-        mock_db_session.execute.assert_not_awaited()
-        write.assert_awaited_once()

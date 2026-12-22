@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 
 from fastapi import HTTPException, Request, status
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -25,15 +24,7 @@ class RateLimitMiddleware:
 
     Implemented as pure ASGI middleware to avoid BaseHTTPMiddleware
     deprecation in Starlette 1.0+ and to support streaming responses.
-
-    ``PATH_LIMITS`` gives a path its own per-IP limit (calls per period) in its
-    own counter, instead of the global one. The path is still counted here, so
-    a 413 of the inner BodyLimitMiddleware counts too.
     """
-
-    # The GPU worker sends every job event from a few egress IPs; its route
-    # allows 600 calls a minute (app/api/api_v1/endpoints/webhooks/gpu.py).
-    PATH_LIMITS: Mapping[str, int] = MappingProxyType({"/api/v1/webhooks/gpu/events": 600})
 
     def __init__(self, app: ASGIApp, calls: int = 100, period: int = 60, scope: str = "global"):
         self.app = app
@@ -61,16 +52,14 @@ class RateLimitMiddleware:
         client_id = self._get_client_id_from_scope(scope)
 
         # Check rate limit
-        path_limit = self.PATH_LIMITS.get(path)
-        limit = self.calls if path_limit is None else path_limit
-        if not await self.check_rate_limit(client_id, path, calls=path_limit):
+        if not await self.check_rate_limit(client_id, path):
             response = error_response(
                 status.HTTP_429_TOO_MANY_REQUESTS,
                 "RATE_LIMIT_EXCEEDED",
                 "Rate limit exceeded",
                 headers={
                     "Retry-After": str(self.period),
-                    "X-RateLimit-Limit": str(limit),
+                    "X-RateLimit-Limit": str(self.calls),
                     "X-RateLimit-Period": str(self.period),
                 },
             )
@@ -86,7 +75,7 @@ class RateLimitMiddleware:
             if message["type"] == "http.response.start" and not headers_added:
                 headers_added = True
                 headers = list(message.get("headers", []))
-                headers.append((b"X-RateLimit-Limit", str(limit).encode()))
+                headers.append((b"X-RateLimit-Limit", str(self.calls).encode()))
                 headers.append((b"X-RateLimit-Period", str(self.period).encode()))
                 message["headers"] = headers
             await original_send(message)
@@ -146,12 +135,11 @@ class RateLimitMiddleware:
 
         return f"ip:{get_client_ip(request)}"
 
-    async def check_rate_limit(self, client_id: str, path: str, calls: int | None = None) -> bool:
+    async def check_rate_limit(self, client_id: str, path: str) -> bool:
         """Check rate limit using fixed-window counter approach.
 
         Uses two windows (current and previous) to approximate
-        a sliding window in O(1) time and space. ``calls`` (a ``PATH_LIMITS``
-        value) uses that limit and a counter of its own for ``path``.
+        a sliding window in O(1) time and space.
         """
         cache = get_cache_manager()
         # Serverless mode uses an in-memory backend per instance. Redis shares
@@ -161,10 +149,8 @@ class RateLimitMiddleware:
         current_window = now // self.period
         previous_window = current_window - 1
 
-        limit = self.calls if calls is None else calls
-        bucket = client_id if calls is None else f"{client_id}:{path}"
-        current_key = f"rate_limit:{self.scope}:{bucket}:{current_window}"
-        previous_key = f"rate_limit:{self.scope}:{bucket}:{previous_window}"
+        current_key = f"rate_limit:{self.scope}:{client_id}:{current_window}"
+        previous_key = f"rate_limit:{self.scope}:{client_id}:{previous_window}"
 
         # INCR is atomic on Redis and the in-memory backend. Increment first so
         # concurrent requests cannot all observe the same current-window count.
@@ -180,7 +166,7 @@ class RateLimitMiddleware:
         weight = 1.0 - (elapsed_in_window / self.period)
         estimated_count = math.ceil(previous_count * weight) + current_count
 
-        if estimated_count > limit:
+        if estimated_count > self.calls:
             await cache.decr(current_key)
             logger.warning("Rate limit exceeded for %s on %s", client_id, path)
             return False

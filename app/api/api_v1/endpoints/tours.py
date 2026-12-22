@@ -8,7 +8,7 @@ including CRUD operations, publishing, duplication, and analytics.
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Protocol
+from typing import Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -17,16 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.api_v1.dependencies.auth import get_current_active_user
 from app.core.database import get_db
 from app.core.logging import get_logger
-from app.middleware.ai_limits import ai_limit
 from app.models.enums import TourStatus, UserRole
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
-    AIJobBase,
     PublicTourWithScenes,
     Scene,
     SceneCreate,
-    SceneDeriveResponse,
-    SceneFromUpload,
     SceneReorder,
     Tour,
     TourAnalytics,
@@ -37,27 +33,9 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
-from app.services.tour_media import derive as derive_service
 
 router = APIRouter()
 logger = get_logger(__name__)
-
-# Per-IP burst limit of the route that queues a pano_derive job.
-_derive_limit = ai_limit("tours-media:derive", per_minute=30)
-
-_FROM_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
-    404: {
-        "description": "Not a tour of the caller, or the key is not a panorama original "
-        "of this tour (code UPLOAD_NOT_FOUND)."
-    },
-    409: {"description": "The original is not in storage (code UPLOAD_NOT_IN_STORAGE)."},
-    422: {
-        "description": "The stored original breaks the pano_original limits "
-        "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
-    },
-    429: {"description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED)."},
-    503: {"description": "R2 storage is not configured (code R2_NOT_CONFIGURED)."},
-}
 
 
 @router.get(
@@ -130,17 +108,18 @@ async def get_tour(
     """
     Get a tour by ID with all scenes and hotspots.
 
-    The owner gets the owner shape (user_id, inactive hotspots, floor plans, every
-    world, moderation state). Any other caller gets the public shape of a published
-    tour: no user_id, inactive hotspots removed, ready worlds only. A tour the caller
-    cannot see (also a flagged or rejected tour of another user) returns 404.
+    The owner gets the owner shape (user_id, inactive hotspots, floor plans). Any other
+    caller gets the public shape of a published tour: no user_id, and inactive hotspots
+    removed. A tour the caller cannot see returns 404.
     """
     tour = await tour_service.get_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
-    return await tour_service.tour_detail_view(db, tour, current_user.id)
+    if tour.user_id == current_user.id:
+        return TourWithScenes.model_validate(tour)
+    return tour_service.public_tour_view(tour)
 
 
 @router.patch("/{tour_id}", response_model=Tour, summary="Update tour")
@@ -174,8 +153,6 @@ async def delete_tour(
     Delete a tour (soft delete).
 
     The tour is marked as deleted but not permanently removed from the database.
-    A background job then deletes its media files (R2 storage and its Cloudinary
-    folder), except files that another live tour (for example a copy) still uses.
     """
     await tour_service.delete_tour(
         db=db,
@@ -236,8 +213,7 @@ async def duplicate_tour(
     Duplicate an existing tour.
 
     Creates a complete copy of the tour including all scenes and hotspots.
-    The new tour will be in draft status. A tour that moderation flagged or
-    rejected gives 409 `TOUR_UNDER_MODERATION`.
+    The new tour will be in draft status.
     """
     return await tour_service.duplicate_tour(
         db=db,
@@ -278,9 +254,6 @@ async def list_scenes(
 ):
     """
     List the scenes of a tour, in order_index order.
-
-    A caller who does not own the (published) tour gets no capture_meta and no
-    assets.original.
     """
     items, next_payload, total = await tour_service.get_scenes_page(
         db=db,
@@ -290,12 +263,7 @@ async def list_scenes(
         limit=page.limit,
         include_total=page.include_total,
     )
-    scenes = [Scene.model_validate(item) for item in items]
-    if scenes:
-        tour = await tour_service.get_tour(db, tour_id, current_user.id, include_scenes=False)
-        if tour.user_id != current_user.id:
-            scenes = [tour_service.scene_for_non_owner(scene) for scene in scenes]
-    return build_cursor_page(scenes, limit=page.limit, next_payload=next_payload, total=total)
+    return build_cursor_page(items, limit=page.limit, next_payload=next_payload, total=total)
 
 
 @router.post(
@@ -321,36 +289,6 @@ async def create_scene(
         user_id=current_user.id,
         data=scene_data,
     )
-
-
-@router.post(
-    "/{tour_id}/scenes/from-upload",
-    response_model=SceneDeriveResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Create a scene from an uploaded panorama",
-    dependencies=[Depends(_derive_limit)],
-    responses=_FROM_UPLOAD_RESPONSES,
-)
-async def create_scene_from_upload(
-    tour_id: str,
-    body: SceneFromUpload,
-    db: AsyncSession = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_active_user),
-) -> SceneDeriveResponse:
-    """
-    Add a scene from a panorama original that the owner uploaded to R2.
-
-    Upload the original first (POST /tours/{tour_id}/uploads, kind pano_original,
-    then /uploads/complete). The scene goes last. It has image_url "" and
-    is_processed false until its pano_derive job makes the 4096 px web image, the
-    thumbnail, the VR texture and the tiles. Follow the job on /ws/jobs/{job_id}.
-    Public views do not show the scene before then. Send the provenance that you
-    know; without it the scene stores null.
-    """
-    scene, job = await derive_service.create_scene_from_upload(
-        db, tour_id=tour_id, user_id=current_user.id, data=body
-    )
-    return SceneDeriveResponse(scene=Scene.model_validate(scene), job=AIJobBase.model_validate(job))
 
 
 @router.post(

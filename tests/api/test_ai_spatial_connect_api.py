@@ -1,20 +1,21 @@
 """API tests for POST /ai/tours/{tour_id}/connect-spatial.
 
-The route only queues the work: it verifies ownership and enqueues a
-`spatial_connect` row whose payload holds the runner arguments. The worker runs
-the pipeline (its behaviour is covered by the spatial unit tests), so these
-tests pin the route contract: path, response shape, job type, payload, tour
-scoping and the ownership check.
+The route only queues the work: it verifies ownership, creates a
+`spatial_connect` AIJob and hands the heavy lifting to a background task. The
+background task is dropped here (its own behaviour is covered by the spatial
+unit tests), so these tests pin the route contract: path, response shape, job
+type, tour scoping and the ownership check.
 """
 
 from __future__ import annotations
 
 import uuid
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import select
 
-from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, TourStatus, TourVisibility
+from app.models.enums import AIJobStatus, AIJobType, TourStatus, TourVisibility
 from app.models.tours import AIJob, Tour
 
 _IMG = "https://res.cloudinary.com/demo/image/upload/room.jpg"
@@ -34,8 +35,34 @@ async def _tour(db_session, owner) -> Tour:
     return tour
 
 
+def _drop_background_task(coro):
+    """Close the queued coroutine instead of running the pipeline."""
+    coro.close()
+    return None
+
+
+@pytest.fixture
+def queued_job_only():
+    """Keep the route's real logic but never run the background pipeline.
+
+    `_run_spatial_connect` is replaced with a sync mock so calling it creates no
+    coroutine, and the task tracker is replaced so the outer coroutine is closed
+    rather than scheduled.
+    """
+    with (
+        patch("app.services.tour_ai.background._run_spatial_connect", new=MagicMock()),
+        patch(
+            "app.services.tour_ai.background._track_background_task",
+            side_effect=_drop_background_task,
+        ),
+    ):
+        yield
+
+
 @pytest.mark.asyncio
-async def test_connect_spatial_queues_a_spatial_connect_job(user_client, db_session, test_user):
+async def test_connect_spatial_queues_a_spatial_connect_job(
+    user_client, db_session, test_user, queued_job_only
+):
     tour = await _tour(db_session, test_user)
 
     response = await user_client.post(f"/api/v1/ai/tours/{tour.id}/connect-spatial")
@@ -53,12 +80,12 @@ async def test_connect_spatial_queues_a_spatial_connect_job(user_client, db_sess
     ).scalar_one()
     assert stored.job_type == AIJobType.spatial_connect
     assert stored.status == AIJobStatus.pending
-    assert stored.queue == AIJobQueue.cpu
-    assert stored.payload == {"tour_id": tour.id, "user_id": test_user.id}
 
 
 @pytest.mark.asyncio
-async def test_connect_spatial_is_scoped_to_the_owner(user_client, db_session, test_user_2):
+async def test_connect_spatial_is_scoped_to_the_owner(
+    user_client, db_session, test_user_2, queued_job_only
+):
     tour = await _tour(db_session, test_user_2)
 
     response = await user_client.post(f"/api/v1/ai/tours/{tour.id}/connect-spatial")

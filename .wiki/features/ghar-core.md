@@ -73,7 +73,7 @@ Service functions fetch `limit + 1` rows to detect `has_more`, slice back to `li
 
 `owner_contact` shows the owner's number only to the owner and to admins. A signed-in viewer gets their own relationship manager's `contact_number` (`users.agent_id`, active agents only). Agents get the owner's agent. Guests and viewers with no manager get the company number (`COMPANY_CONTACT_NUMBER`, default `+919999900876`). An agent whose listing owner has no active agent with a number also gets the company number. `agent` on the detail response names the same person as `owner_contact`: the owner's agent for the owner, admins and agents (null for agents when that agent has no number), the viewer's own manager for other signed-in users, and null for guests and users with no manager. `listing_preferences` shows only the public keys to non-admin viewers. `agent` (PropertyAgent) is returned on the detail response only, because the detail screen reads it. List, search, recommendation and write responses do not carry it.
 
-Anonymous first-page search results are cached per filter set. The service uses the same key for reads and writes. It includes `include_total` and the requested limit. Signed-in searches and later pages bypass this cache. A cached entry keeps the raw `owner_contact` and the agent, and the response is masked for the current viewer at read time.
+Anonymous first-page search results are cached per filter set. The cache key includes `include_total`. A cached entry keeps the raw `owner_contact` and the agent, and the response is masked for the current viewer at read time.
 
 Swipes are idempotent: `record_swipe` looks up an existing `UserSwipe` row by `(user_id, property_id)` and updates it in place, only incrementing `Property.like_count` on the first like transition. If the property has been deleted, the endpoint silently returns success to avoid client errors. Visits support both `property_tour` and `flatmate_meet` contexts; the latter requires a canonical pair `(user_one_id, user_two_id)` and either an existing `UserConversation` or `UserMatch`.
 
@@ -97,7 +97,7 @@ Add a new filter by extending `UnifiedPropertyFilter` in `app/schemas/property.p
 | `app/api/api_v1/endpoints/swipes.py` | Swipe endpoints (8.3 KB) |
 | `app/api/api_v1/endpoints/visits.py` | Visit endpoints (9.3 KB) |
 | `app/api/api_v1/endpoints/agents.py` | Agent endpoints (13.3 KB) |
-| `app/services/property/search.py` | Anonymous page cache, keyset pagination and hybrid ranking |
+| `app/services/property/search.py` | Unified search (708 lines) |
 | `app/services/property/crud.py` | CRUD + keyset pagination (649 lines) |
 | `app/services/property/recommendations.py` | Recommendations + anon cache |
 | `app/services/property/keyset.py` | Keyset predicate and cursor key checks |

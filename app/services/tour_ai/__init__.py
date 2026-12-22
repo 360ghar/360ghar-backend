@@ -9,13 +9,7 @@ Existing imports like ``from app.services.tour_ai import process_ai_job``
 continue to work unchanged.
 """
 
-# ---- handlers (queue specs) ----
-# Registers a JobSpec for each tour AI job type when it is imported. The API
-# process enqueues, so it needs the specs too: enqueue_job reads the queue and
-# max_attempts of a job type from them. ``handlers`` imports the runner modules
-# below; a submodule import works while this package is still loading.
-from . import handlers
-
+# ---- helpers (constants & utility functions) ----
 # ---- background (tour generation, optimization, apply suggestions) ----
 from .background import (
     _run_tour_generation,
@@ -27,9 +21,8 @@ from .background import (
     optimize_tour,
     spatial_connect_existing_tour,
 )
-
-# ---- helpers (constants & utility functions) ----
 from .helpers import (
+    _AI_TASK_SEMAPHORE,
     MAX_RETRIES,
     MAX_WAIT_SECONDS,
     MIN_WAIT_SECONDS,
@@ -42,6 +35,7 @@ from .helpers import (
     _download_image_as_base64,
     _ensure_navigation_hotspots,
     _get_ai_provider_safe,
+    _run_with_semaphore,
 )
 
 # ---- hotspot_suggestions (AI hotspot placement) ----
@@ -52,11 +46,10 @@ from .hotspot_suggestions import (
     suggest_tour_hotspots,
 )
 
-# ---- jobs (AI job CRUD and the durable queue) ----
+# ---- jobs (AI job CRUD) ----
 from .jobs import (
     cancel_ai_job,
     create_ai_job,
-    enqueue_job,
     get_ai_job,
     get_user_ai_jobs,
     update_job_status,
@@ -87,6 +80,7 @@ __all__ = [
     "MAX_WAIT_SECONDS",
     "ROOM_TYPES",
     "SCENE_ANALYSIS_PROMPT",
+    "_AI_TASK_SEMAPHORE",
     "_build_hotspot_suggestion_prompt",
     "_call_ai_with_retry",
     "_complete_json_with_retry",
@@ -94,10 +88,10 @@ __all__ = [
     "_download_image_as_base64",
     "_ensure_navigation_hotspots",
     "_get_ai_provider_safe",
+    "_run_with_semaphore",
     # jobs
     "cancel_ai_job",
     "create_ai_job",
-    "enqueue_job",
     "get_ai_job",
     "get_user_ai_jobs",
     "update_job_status",
@@ -128,6 +122,4 @@ __all__ = [
     # stitch
     "request_scene_stitch",
     "_run_scene_stitch",
-    # handlers
-    "handlers",
 ]

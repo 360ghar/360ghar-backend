@@ -103,7 +103,6 @@ def _validate_database_pooler_config(
     db_max_overflow: int,
     db_bg_pool_size: int,
     db_bg_max_overflow: int,
-    reserved_client_slots: int = 0,
 ) -> None:
     """Guard against Supabase pooler modes that can exhaust client slots.
 
@@ -111,10 +110,6 @@ def _validate_database_pooler_config(
     scheduler flag: under NullPool every concurrent request opens a physical
     Supavisor client, so the per-replica budget is meaningless and only the
     replica count bounds concurrency.
-
-    ``reserved_client_slots`` (``DB_RESERVED_CLIENT_SLOTS``) are the clients
-    that other services hold on the same pooler, for example the tour job
-    worker. They count toward ``client_budget``.
     """
     host, port = _database_url_host_port(database_url)
     is_supabase_pooler = bool(host and host.endswith(_SUPABASE_POOLER_HOST_SUFFIX))
@@ -128,8 +123,7 @@ def _validate_database_pooler_config(
         db_bg_pool_size,
         db_bg_max_overflow,
     )
-    reserved = max(0, reserved_client_slots)
-    total_budget = 0 if use_null_pool else budget_per_replica * replicas + reserved
+    total_budget = 0 if use_null_pool else budget_per_replica * replicas
 
     if is_production and is_supabase_pooler and not is_transaction_pooler:
         raise RuntimeError(
@@ -156,10 +150,9 @@ def _validate_database_pooler_config(
     if not use_null_pool and total_budget > client_budget:
         message = (
             "Database client budget exceeds DB_POOLER_CLIENT_BUDGET: "
-            f"{replicas} replica(s) × {budget_per_replica} + {reserved} reserved "
-            f"= {total_budget} > {client_budget}. "
+            f"{replicas} replica(s) × {budget_per_replica} = {total_budget} > {client_budget}. "
             "Supavisor rejects new clients with EMAXCONN once its limit is reached. "
-            "Reduce the pool sizes, DB_REPLICA_COUNT or DB_RESERVED_CLIENT_SLOTS."
+            "Reduce the pool sizes or DB_REPLICA_COUNT."
         )
         if is_production:
             raise RuntimeError(message)
@@ -184,7 +177,6 @@ def _validate_database_pooler_config(
             "replicas": replicas,
             "budget_per_replica": 0 if use_null_pool else budget_per_replica,
             "client_budget": total_budget,
-            "reserved_client_slots": reserved,
             "pooler_client_budget": client_budget,
         },
     )
@@ -200,7 +192,6 @@ _validate_database_pooler_config(
     db_max_overflow=settings.DB_MAX_OVERFLOW,
     db_bg_pool_size=settings.DB_BG_POOL_SIZE,
     db_bg_max_overflow=settings.DB_BG_MAX_OVERFLOW,
-    reserved_client_slots=settings.DB_RESERVED_CLIENT_SLOTS,
 )
 
 

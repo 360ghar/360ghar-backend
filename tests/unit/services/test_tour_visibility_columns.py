@@ -43,30 +43,21 @@ def test_set_visibility_writes_both_columns() -> None:
 @pytest.mark.asyncio
 async def test_delete_state_uses_one_archive_timestamp(monkeypatch) -> None:
     archived_at = datetime(2026, 10, 14, tzinfo=UTC)
-    tour = SimpleNamespace(
-        id="tour-id",
-        user_id=1,
-        storage_prefix=None,
-        archived_at=None,
-        deleted_at=None,
-        status=None,
-    )
-    db = SimpleNamespace()
-    enqueued: list[dict] = []
+    tour = SimpleNamespace(archived_at=None, deleted_at=None, status=None)
+    db = SimpleNamespace(commit=lambda: None)
+
+    async def commit() -> None:
+        return None
+
+    db.commit = commit
 
     async def get_tour(*_args, **_kwargs):
         return tour
 
-    async def enqueue_job(_db, **kwargs):
-        # delete_tour commits through enqueue_job (the tour_media_purge job).
-        enqueued.append(kwargs)
-
     monkeypatch.setattr(tours, "utc_now", lambda: archived_at)
     monkeypatch.setattr(tours, "get_tour", get_tour)
     monkeypatch.setattr(tours, "_ensure_tour_ownership", lambda *_args: None)
-    monkeypatch.setattr(tours, "enqueue_job", enqueue_job)
 
     assert await tours.delete_tour(db, "tour-id", 1) is True
 
     assert tour.archived_at is tour.deleted_at
-    assert len(enqueued) == 1

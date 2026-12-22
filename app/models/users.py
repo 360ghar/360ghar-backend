@@ -165,9 +165,8 @@ class User(Base):
     bookings: Mapped[list[Booking]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
-    # tours.moderated_by is a second FK to users, so name the owner column.
     tours: Mapped[list[Tour]] = relationship(
-        "Tour", back_populates="user", cascade="all, delete-orphan", foreign_keys="Tour.user_id"
+        "Tour", back_populates="user", cascade="all, delete-orphan"
     )
 
 

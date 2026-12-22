@@ -108,30 +108,3 @@ def test_development_non_session_pooler_warns_oversized_session_pool_budget(capl
     )
 
     assert "client budget is too high" in caplog.text
-
-
-def test_reserved_slots_count_toward_budget(caplog) -> None:
-    """Slots that the tour job worker holds count toward the same pooler budget."""
-    # 1 replica × 12 + 108 reserved = 120: within the budget.
-    _validate(environment="production", client_budget=120, reserved_client_slots=108)
-
-    # 1 replica × 12 + 109 reserved = 121: over the budget.
-    with pytest.raises(RuntimeError, match="109 reserved"):
-        _validate(environment="production", client_budget=120, reserved_client_slots=109)
-
-    caplog.set_level(logging.WARNING, logger="app.core.database")
-    _validate(environment="development", client_budget=120, reserved_client_slots=109)
-    assert "exceeds DB_POOLER_CLIENT_BUDGET" in caplog.text
-
-
-def test_reserved_slots_do_not_apply_to_null_pool(caplog) -> None:
-    caplog.set_level(logging.WARNING, logger="app.core.database")
-
-    _validate(
-        use_null_pool=True,
-        environment="production",
-        client_budget=1,
-        reserved_client_slots=500,
-    )
-
-    assert "exceeds DB_POOLER_CLIENT_BUDGET" not in caplog.text

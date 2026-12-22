@@ -1,6 +1,6 @@
 # Data models
 
-The 360Ghar backend has 96 ORM tables across 22 model files, plus 100 enums in `app/models/enums.py`. This page maps the model inventory, the relationships between key entities, and the conventions that hold it all together.
+The 360Ghar backend has 92 ORM tables across 20 model files, plus 50+ enums in `app/models/enums.py`. This page maps the model inventory, the relationships between key entities, and the conventions that hold it all together.
 
 Active contributors: Saksham, Ravi
 
@@ -20,8 +20,6 @@ Active contributors: Saksham, Ravi
 | `app/models/leads.py` | `Lead` |
 | `app/models/capture.py` | `CaptureSession`, `CaptureFrame` |
 | `app/models/tours.py` | `Tour`, `Scene`, `Hotspot`, `TourAnalyticsEvent`, `AIJob`, `MediaFile`, `TourLocation`, `FloorPlan`, `CustomDomain`, `TourLike` |
-| `app/models/tour_v2.py` | `TourWorld`, `PlanModel` |
-| `app/models/tour_credits.py` | `TourEntitlement`, `AICreditLedger` |
 | `app/models/pm_leases.py` | `Lease` |
 | `app/models/pm_tenants.py` | `RentalApplicationForm`, `RentalApplication` |
 | `app/models/pm_finance.py` | `RentCharge`, `RentPayment`, `Expense` |
@@ -33,20 +31,15 @@ Active contributors: Saksham, Ravi
 
 ## Enums
 
-`app/models/enums.py` (980 lines) defines 100 string enums, all inheriting from `(str, Enum)`. They are stored as `SQLEnum` columns with DB-level `CHECK` constraints. Notable families:
+`app/models/enums.py` (563 lines) defines 50+ string enums, all inheriting from `(str, Enum)`. They are stored as `SQLEnum` columns with DB-level `CHECK` constraints. Notable families:
 
 - **Property**: `PropertyType`, `PropertyPurpose`, `PropertyStatus`, `ImageCategory`, `ManagedPropertyStatus`
 - **Booking/Visit**: `BookingStatus`, `PaymentStatus`, `VisitStatus`, `VisitContext`
 - **Flatmates/Social**: `FlatmatesMode`, `FlatmatesProfileStatus`, `SwipeAction`, `SwipeTargetType`, `ConversationSource`, `ConversationStatus`, `UserMatchStatus`, `MessageType`, `ListingGenderPreference`, `ListingSharingType`, `UserReportReason`, `UserReportStatus`, `ListingModerationStatus`, `ModerationAction`, `ReportAction`
 - **PM**: `LeaseStatus`, `RentalApplicationStatus`, `ApplicationFieldType`, `TenantStatus`, `RentChargeStatus`, `ExpenseCategory`, `MaintenanceCategory`, `MaintenanceUrgency`, `MaintenanceRequestStatus`, `WorkOrderStatus`, `DocumentType`, `InspectionType`
-- **Tours**: `TourStatus`, `TourVisibility`, `HotspotType`, `AIJobStatus`, `AIJobType` (`analyze_scene`, `analyze_scenes`, `generate_description`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `analyze_floor_plan`, `suggest_hotspots`, `suggest_tour_hotspots`, `panorama_stitch`; tours v2 adds `pano_derive`, `tour_media_purge`, `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint`, `pano_preprocess`), `CustomDomainVerificationStatus`, `CustomDomainSSLStatus`
-- **Tours v2**: `SceneProvenance` (`camera_360`, `phone_stitch`, `rendered_from_plan`, `video_keyframe`, `ai_edited`, `ai_generated`), `TourSourceMode` (`capture`, `upload`, `video`, `floor_plan`, `mixed`, `map`), `TourModerationStatus` (`none`, `flagged`, `approved`, `rejected`), `TourModerationAction` (`flag`, `approve`, `reject`; API only), `HotspotAutoSource` (`geometry`, `llm`, `manual`), `WorldKind` (`splat`, `mesh`, `dollhouse`, `massing`, `exterior`), `WorldFormat` (`sog`, `spz`, `rad`, `glb`), `WorldStatus` (`pending`, `processing`, `ready`, `failed`), `WorldProvenance` (`video_capture`, `rendered_from_plan`, `map_data`, `ai_generated`, `uploaded`), `PlanSource` (`image`, `roomplan`, `video`, `panoramas`), `TourUploadKind` (`pano_original`, `video`, `capture_log`, `floor_plan`, `roomplan`, `capture_frame`; API only), `TourLocationSource` (`capture`, `exif`, `owner`), `AIJobQueue` (`cpu`, `gpu`)
-- **Tour credits**: `TourTier` (`free`, `agent`, `builder`, `team`), `CreditLedgerReason` (`monthly_grant`, `reserve`, `refund`, `adjust`)
-- **Capture**: `CaptureSessionStatus`, `CaptureTrackingBackend` (tours v2 adds `coremotion`, `game_rotation_vector`, `synthetic`), `CaptureMode`
+- **Tours**: `TourStatus`, `TourVisibility`, `HotspotType`, `AIJobStatus`, `AIJobType` (`analyze_scene`, `analyze_scenes`, `generate_description`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `analyze_floor_plan`, `suggest_hotspots`, `suggest_tour_hotspots`, `panorama_stitch`), `CustomDomainVerificationStatus`, `CustomDomainSSLStatus`
 - **Data Hub**: `ScraperStatus`, `AuctionSource`, `GazetteType`, `ComplaintNature`
 - **Identity**: `UserRole`, `AuthMethod`, `AgentType`, `ExperienceLevel`, `AgentInteractionType`
-
-The stored tours v2 enums use native Postgres enum types through `db_enum(<Enum>, "<type name>")` in `app/core/database.py`. `docs/tours-v2.md` ("Schema v2") has their rules.
 
 The `PG_FLATMATE_TYPES` constant `{PropertyType.pg, PropertyType.flatmate}` marks property types routed through the Flatmates module.
 
@@ -90,17 +83,12 @@ erDiagram
     Tour ||--o{ TourAnalyticsEvent : "tracked by"
     Tour ||--o{ AIJob : "processed by"
     Tour ||--o{ CustomDomain : "served at"
-    Tour ||--o{ TourWorld : "has 3D world"
-    Tour ||--o{ PlanModel : "one per floor"
-    User ||--o| TourEntitlement : "has credit tier"
-    User ||--o{ AICreditLedger : "credit changes"
-    AIJob ||--o{ AICreditLedger : "reserve, refund"
 ```
 
 ## Conventions
 
 - **Base class**: all models inherit from `app.core.database.Base`.
-- **Primary keys**: integer auto-incrementing for most tables; UUID strings for tour-related tables (`Tour`, `Scene`, `Hotspot`, `AIJob`, `TourWorld`, `PlanModel`, etc.) via `generate_uuid()` or `uuid4()`. `TourEntitlement` uses `user_id` as its key; `AICreditLedger` uses a `BigInteger` id.
+- **Primary keys**: integer auto-incrementing for most tables; UUID strings for tour-related tables (`Tour`, `Scene`, `Hotspot`, `AIJob`, etc.) via `generate_uuid()`.
 - **Timestamps**: `created_at` with `server_default=func.now()`, `updated_at` with `onupdate=func.now()`. Both `DateTime(timezone=True)`.
 - **Foreign keys**: `ON DELETE CASCADE` for ownership edges (user -> property -> visit). `ON DELETE SET NULL` for soft edges (agent assigned to a visit, tenant user on a lease). `ON DELETE RESTRICT` (default) where referential integrity must block deletion.
 - **Enums**: `SQLEnum` columns with DB-level `CHECK` constraints. Some columns (e.g. `Visit.visit_context`) are stored as `String` with a CHECK constraint rather than `SQLEnum` for forward compatibility, typed via the enum at the Python layer.
@@ -158,28 +146,3 @@ New first-class entities alongside them:
 `rera_projects` gained three things for this work. `slug` is the public URL key, unique via `idx_rera_projects_slug`; Postgres allows repeated NULLs in a unique index, so rows written before the column existed keep a null slug until a filing pass backfills it. `idx_rera_projects_portal_project_id` is a **partial** unique index on `raw_data ->> 'portal_project_id'`, and it is the conflict target for the portal-id scan. The key is the portal id rather than `rera_number` because a filing page states only the portal's pre-registration id and never the registration number; the index is partial so rows from other sources, which carry no portal id, stay unconstrained. Both indexes are declared on the model as well as in the migration, and `verify_schema_drift.py` checks unique indexes including partial ones — expression indexes are skipped on both sides, so the two cannot disagree about them.
 
 `micro_market_id` is a nullable FK to `micro_markets` (`ON DELETE SET NULL`, indexed). It is what a micro-market's project count and average rate are scoped by. Scoping by `district` instead gave every micro-market in one district identical numbers under a different name. The value is written by `MicroMarketScraper` from the project's own filed location, and it is `NULL` when that address names no readable locality — the invariant is that the link always equals the derivation, so a refusal clears the link rather than leaving a stale one.
-
-## Tours v2
-
-Tours v2 adds four tables. The FK to the owning tour or user cascades on delete; the other FKs (`job_id`, `floor_plan_id`, `verified_by`, `granted_by`, `created_by`) set NULL. `Tour` has no ORM relationship to `tour_worlds` or `plan_models`, and services query them directly, so no async lazy load occurs.
-
-| Table | Holds |
-|---|---|
-| `tour_worlds` (`TourWorld`) | A 3D world of a tour: `kind`, `format`, `url`, `transform_4x4` (16 numbers, row-major), `geo_anchor`, `splat_count`, `provenance`, `status` (default `pending`), `job_id` (FK `ai_jobs`, `ON DELETE SET NULL`) |
-| `plan_models` (`PlanModel`) | The metric plan (walls, openings, rooms in metres) of one floor, unique on `(tour_id, floor_index)`: `floor_plan_id`, `source`, `plan` (JSON `tours360.plan-model/1`), `verified`, `verified_by`, `verified_at`. AI output stays unverified until a person confirms it |
-| `tour_entitlements` (`TourEntitlement`) | 1:1 with a user (`user_id` is the key): `tier`, `monthly_grant` (NULL means the tier default), `granted_by` (NULL means the tier follows the user's role). Created lazily |
-| `ai_credit_ledger` (`AICreditLedger`) | One credit change: `delta`, `reason`, `period` (UTC month, `YYYY-MM`), `job_id`, `note`, `created_by`. The balance is `SUM(delta)` over the rows of the current period. Partial unique indexes allow one `monthly_grant` for each user and period, and one row for each job and reason |
-
-New columns on existing tables:
-
-| Table | New columns |
-|---|---|
-| `tours` | `source_mode`, `storage_prefix` (random R2 key prefix, set once, unique when set), `moderation_status` (default `none`), `moderation_note`, `moderated_by`, `moderated_at`. `moderated_by` is a second FK to `users`, so `Tour.user` and `User.tours` name `user_id` in `foreign_keys` |
-| `scenes` | `position_m`, `heading_deg`, `floor_index`, `room_key`, `assets` (server-written), `provenance`, `capture_meta` |
-| `hotspots` | `auto_source` (set by the server; NULL on older rows, which clients treat as `manual`) |
-| `ai_jobs` | The durable queue: `queue` (default `cpu`), `payload` (NULL marks a legacy row that never runs), `input_ref`, `attempts`, `max_attempts` (default 3), `run_after`, `lease_until`, `heartbeat_at`, `locked_by`, `external_id`, `cost_credits`, `gpu_seconds`, `gpu_cost_usd`. Partial indexes serve claim (`status = 'pending'`) and lease recovery (`status = 'processing'`) |
-| `tour_locations` | `heading_deg`. P1 adds `source` (`TourLocationSource`), `accuracy_m` and `heading_accuracy_deg` |
-| `capture_sessions` | P1: `capture_meta` (client data, at most 16 KB), `processing` (server data of complete), `created_tour` (default `false`) |
-| `capture_frames` | P1: `r2_key` (private R2 key of a `capture_frame` upload) |
-
-The migrations are `20261216000000_tours_v2_schema.sql`, `20261216000100_tours_v2_queue_and_credits.sql`, `20261217000000_plan_model_source_panoramas.sql` and `20261217000100_tours_v2_p1_capture_and_location.sql`. All are additive. `docs/tours-v2.md` ("Schema v2", "Job queue" and "Credits and quotas") has the column rules and the enum values.

@@ -102,66 +102,6 @@ async def test_list_ai_jobs_filters_owner_and_returns_cursor_page(
 
 
 @pytest.mark.asyncio
-async def test_list_ai_jobs_tour_filter_includes_single_scene_jobs(
-    user_client, db_session, test_user
-):
-    """analyze_scene, generate_description and suggest_hotspots store only scene_id."""
-    import uuid
-
-    from app.models.enums import TourStatus, TourVisibility
-    from app.models.tours import Scene, Tour
-
-    tour = Tour(
-        id=str(uuid.uuid4()),
-        user_id=test_user.id,
-        title="Jobs Tour",
-        status=TourStatus.draft,
-        is_public=False,
-        visibility=TourVisibility.private,
-    )
-    other = Tour(
-        id=str(uuid.uuid4()),
-        user_id=test_user.id,
-        title="Other Tour",
-        status=TourStatus.draft,
-        is_public=False,
-        visibility=TourVisibility.private,
-    )
-    scene = Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url="https://x/a.jpg")
-    other_scene = Scene(id=str(uuid.uuid4()), tour_id=other.id, image_url="https://x/b.jpg")
-    db_session.add_all([tour, other, scene, other_scene])
-    await db_session.flush()
-    now = datetime.now(UTC)
-    for job_id, tour_id, scene_id in (
-        ("job-tour", tour.id, None),
-        ("job-scene", None, scene.id),
-        ("job-other-scene", None, other_scene.id),
-    ):
-        db_session.add(
-            AIJob(
-                id=job_id,
-                user_id=test_user.id,
-                tour_id=tour_id,
-                scene_id=scene_id,
-                job_type=AIJobType.analyze_scene.value,
-                status=AIJobStatus.pending.value,
-                progress=0,
-                created_at=now,
-            )
-        )
-    await db_session.flush()
-
-    response = await user_client.get(
-        "/api/v1/ai/jobs", params={"tour_id": tour.id, "include_total": "true"}
-    )
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert sorted(item["id"] for item in body["items"]) == ["job-scene", "job-tour"]
-    assert body["total"] == 2
-
-
-@pytest.mark.asyncio
 async def test_list_ai_jobs_rejects_a_cursor_bound_to_other_filters(
     user_client, db_session, test_user
 ):

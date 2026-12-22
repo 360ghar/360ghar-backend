@@ -16,10 +16,9 @@ import os
 os.environ["SENTRY_DSN"] = ""
 os.environ.setdefault("ENVIRONMENT", "test")
 
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator
 from unittest.mock import patch
 
-import pytest
 import pytest_asyncio
 import sentry_sdk
 from httpx import ASGITransport, AsyncClient
@@ -275,23 +274,6 @@ pytest_plugins = [
     "tests.fixtures.common",
     "tests.fixtures.content",
 ]
-
-
-@pytest.fixture(autouse=True)
-def _fresh_global_cache_manager() -> Iterator[None]:
-    """Give each test a new global cache manager (``app.core.cache.get_cache_manager``).
-
-    Tests do not run the app lifespan, so the cache is never connected. With
-    ``SERVERLESS_ENABLED`` false (CI has no ``.env.test``), the manager then
-    serves its in-memory fallback, which lives for the whole process. Without a
-    reset, a page that one test caches (for example the anonymous property list,
-    TTL 12 h) is served to a later test with the same filters.
-    """
-    from app.core.cache import reset_cache_manager
-
-    reset_cache_manager()
-    yield
-    reset_cache_manager()
 
 
 @pytest_asyncio.fixture(autouse=True)

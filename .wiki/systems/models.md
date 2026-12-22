@@ -2,14 +2,14 @@
 
 Active contributors: Saksham, Ravi
 
-The models layer defines the database schema as SQLAlchemy 2.0 declarative ORM classes. There are 96 `__tablename__` tables spread across 22 model files, plus a 980-line `enums.py` with 100 string enums. The `app/models/__init__.py` re-exports every model and enum for convenient imports. Models are the source of truth for table structure; migrations live in `supabase/migrations/`.
+The models layer defines the database schema as SQLAlchemy 2.0 declarative ORM classes. There are 92 `__tablename__` tables spread across 20 model files, plus a 564-line `enums.py` with 50+ string enums. The `app/models/__init__.py` re-exports every model and enum for convenient imports. Models are the source of truth for table structure; migrations live in `supabase/migrations/`.
 
 ## Directory layout
 
 ```
 app/models/
 ├── __init__.py             # Re-exports all models and enums
-├── enums.py                # 100 string enums (980 lines)
+├── enums.py                # 50+ string enums (564 lines)
 ├── users.py                # User, UserSearchHistory, UserSwipe
 ├── agents.py               # Agent, AgentInteraction
 ├── properties.py           # Property, PropertyImage, Amenity, PropertyAmenity, Visit
@@ -17,10 +17,7 @@ app/models/
 ├── core.py                 # BugReport, Page, AppVersion, FAQ
 ├── blogs.py                # BlogPost, BlogCategory, BlogTag, BlogPostCategory, BlogPostTag
 ├── content.py              # ContentBlock, Locality, GeneratedImage (AI content engine)
-├── capture.py              # CaptureSession, CaptureFrame
-├── tours.py                # Tour, Scene, Hotspot, AIJob, MediaFile, ... (544 lines)
-├── tour_v2.py              # TourWorld, PlanModel (tours v2 3D worlds and metric plans)
-├── tour_credits.py         # TourEntitlement, AICreditLedger (tours v2 credits)
+├── tours.py                # Tour, Scene, Hotspot, AIJob, MediaFile, ... (482 lines, largest model file)
 ├── social.py               # UserMatch, UserConversation, UserMessage, UserBlock, UserReport, AppCatalog, ...
 ├── pm_leases.py            # Lease
 ├── pm_tenants.py           # RentalApplication, RentalApplicationForm
@@ -50,9 +47,7 @@ Models inherit from `Base` (a `DeclarativeBase` in `app/core/database.py`) and u
 
 The `properties.py` file demonstrates the geospatial pattern: a `Geography` column stores `Point` geometries in SRID 4326. Because GeoAlchemy2's `Geography` type is not supported by SQLite (used in tests), the file registers `@compiles(Geography, "sqlite")` and `@compiles(ST_GeogFromText, "sqlite")` shims so `Base.metadata.create_all` works in the test runner.
 
-The `User` model anchors identity: `supabase_user_id` is unique, `email` has a partial unique index (`postgresql_where=email IS NOT NULL`), and `phone` is the primary identifier. The `Tour` model (`tours.py`, 544 lines) owns scenes, hotspots, floor plans, analytics events, AI jobs, media files, branding, custom domains, and search index entries. `Tour.short_code` (nullable `VARCHAR(12)`, partial unique index) holds the short share-link code assigned on first publish and never cleared on unpublish.
-
-Tours v2 adds four tables and new columns. `tour_v2.py` holds `TourWorld` (`tour_worlds`, the 3D worlds of a tour) and `PlanModel` (`plan_models`, the metric plan of one floor, unique on `(tour_id, floor_index)`). `Tour` has no ORM relationship to them: the database FKs cascade on tour delete, and services query the two models directly, so no async lazy load occurs. `tour_credits.py` holds `TourEntitlement` (`tour_entitlements`, the credit tier of a user, created lazily) and `AICreditLedger` (`ai_credit_ledger`). The credit balance of a user is `SUM(delta)` over the ledger rows of the current UTC month (`period`, `YYYY-MM`). Partial unique indexes allow one monthly grant for each user and period, and one reserve and one refund for each job. `tours` gets `source_mode`, `storage_prefix` and the moderation columns. `moderated_by` is a second FK to `users`, so `Tour.user` and `User.tours` name `user_id` in `foreign_keys`. `scenes` gets the position, asset and provenance columns, `hotspots` gets `auto_source`, and `ai_jobs` gets the durable queue columns with partial indexes for claim and lease. Tours v2 P1 adds columns to `capture_sessions`, `capture_frames` and `tour_locations`, and the `TourLocationSource` enum. The stored v2 enums use native Postgres enum types through `db_enum`. See [data-models](../reference/data-models.md#tours-v2) for the per-table breakdown and `docs/tours-v2.md` ("Schema v2") for the rules and enum values.
+The `User` model anchors identity: `supabase_user_id` is unique, `email` has a partial unique index (`postgresql_where=email IS NOT NULL`), and `phone` is the primary identifier. The `Tour` model is the largest (482 lines) and owns scenes, hotspots, floor plans, analytics events, AI jobs, media files, branding, custom domains, and search index entries. `Tour.short_code` (nullable `VARCHAR(12)`, partial unique index) holds the short share-link code assigned on first publish and never cleared on unpublish.
 
 Enum columns use SQLAlchemy's `Enum` type with the string enums from `enums.py`. The first 100 lines of `enums.py` show the pattern: `class PropertyType(str, Enum)`, `class PropertyPurpose(str, Enum)`, and so on. The `PG_FLATMATE_TYPES` set constant is used across the flatmates module to distinguish PG/flatmate listings from other property types.
 
@@ -84,13 +79,10 @@ RERA project intelligence adds twelve filing detail tables hanging off `rera_pro
 | File | Role |
 |---|---|
 | `app/models/__init__.py` | Re-exports all models and enums |
-| `app/models/enums.py` | 100 string enums + `PG_FLATMATE_TYPES` |
+| `app/models/enums.py` | 50+ string enums + `PG_FLATMATE_TYPES` |
 | `app/models/users.py` | User identity, partial unique email index |
 | `app/models/properties.py` | Property with PostGIS geography, FTS vector, SQLite compile shims |
-| `app/models/tours.py` | Tour scene graph (544 lines), with the tours v2 columns and the `ai_jobs` queue columns |
-| `app/models/tour_v2.py` | Tours v2 `TourWorld` and `PlanModel`; no ORM link from `Tour` |
-| `app/models/tour_credits.py` | Tours v2 `TourEntitlement` and the monthly `AICreditLedger` |
-| `app/models/capture.py` | Capture sessions and frames; P1 adds `capture_meta`, `processing`, `created_tour` and `r2_key` |
+| `app/models/tours.py` | Largest model file (482 lines), tour scene graph |
 | `app/models/social.py` | Flatmates social primitives (matches, conversations, blocks, reports) |
 | `app/models/data_hub.py` | Data Hub records, RERA project intelligence, source evidence, and immutable revisions |
 | `app/core/database.py` | `Base` declarative base, async engines |

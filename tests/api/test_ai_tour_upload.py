@@ -47,16 +47,9 @@ async def ai_client(test_app, test_user):
         return user_schema
 
     test_app.dependency_overrides[get_current_active_user_short_session] = _override
-    # These tests replace the session factory with a MagicMock, so the credit check
-    # before the upload is stubbed (tests/api/test_tour_ai_limits_and_credits.py covers it).
     try:
-        with patch(
-            "app.api.api_v1.endpoints.ai.tour_credits.assert_can_afford", AsyncMock(return_value=None)
-        ):
-            async with AsyncClient(
-                transport=ASGITransport(app=test_app), base_url="http://test"
-            ) as c:
-                yield c
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
+            yield c
     finally:
         test_app.dependency_overrides.pop(get_current_active_user_short_session, None)
 

@@ -554,10 +554,6 @@ class CaptureTrackingBackend(str, Enum):
     imu_pdr = "imu_pdr"
     arkit = "arkit"
     arcore = "arcore"
-    # Tours v2 P1 (capture log v1 names). JSON only (frame_metadata), no PG enum.
-    coremotion = "coremotion"
-    game_rotation_vector = "game_rotation_vector"
-    synthetic = "synthetic"
 
 
 class CaptureMode(str, Enum):
@@ -575,124 +571,6 @@ class HotspotType(str, Enum):
     video = "video"
     link = "link"
     custom = "custom"
-
-
-class HotspotAutoSource(str, Enum):
-    """Who placed a hotspot. The server sets it; clients show geometry and llm as estimated."""
-
-    geometry = "geometry"
-    llm = "llm"
-    manual = "manual"
-
-
-class SceneProvenance(str, Enum):
-    """Where the pixels of a scene come from (scenes.provenance)."""
-
-    camera_360 = "camera_360"
-    phone_stitch = "phone_stitch"
-    rendered_from_plan = "rendered_from_plan"
-    video_keyframe = "video_keyframe"
-    ai_edited = "ai_edited"
-    ai_generated = "ai_generated"
-
-
-class TourSourceMode(str, Enum):
-    """How the tour was made (tours.source_mode)."""
-
-    capture = "capture"
-    upload = "upload"
-    video = "video"
-    floor_plan = "floor_plan"
-    mixed = "mixed"
-    map = "map"
-
-
-class TourModerationStatus(str, Enum):
-    """Moderation state of a tour. flagged and rejected tours are hidden on public paths."""
-
-    none = "none"
-    flagged = "flagged"
-    approved = "approved"
-    rejected = "rejected"
-
-
-class TourModerationAction(str, Enum):
-    """Moderation actions (API only, not stored)."""
-
-    flag = "flag"
-    approve = "approve"
-    reject = "reject"
-
-
-class WorldKind(str, Enum):
-    """Kind of 3D world attached to a tour (tour_worlds.kind)."""
-
-    splat = "splat"
-    mesh = "mesh"
-    dollhouse = "dollhouse"
-    massing = "massing"
-    exterior = "exterior"
-
-
-class WorldFormat(str, Enum):
-    """File format of a tour world (tour_worlds.format)."""
-
-    sog = "sog"
-    spz = "spz"
-    rad = "rad"
-    glb = "glb"
-
-
-class WorldStatus(str, Enum):
-    """Build state of a tour world (tour_worlds.status)."""
-
-    pending = "pending"
-    processing = "processing"
-    ready = "ready"
-    failed = "failed"
-
-
-class WorldProvenance(str, Enum):
-    """Where a tour world comes from (tour_worlds.provenance)."""
-
-    video_capture = "video_capture"
-    rendered_from_plan = "rendered_from_plan"
-    map_data = "map_data"
-    ai_generated = "ai_generated"
-    uploaded = "uploaded"
-
-
-class PlanSource(str, Enum):
-    """Input of a metric plan model (plan_models.source)."""
-
-    image = "image"
-    roomplan = "roomplan"
-    video = "video"
-    # Tours v2 P1: a plan estimated from the panoramas of the tour (assembly v2).
-    panoramas = "panoramas"
-
-
-class TourUploadKind(str, Enum):
-    """Kinds of presigned tour upload (API only, not stored)."""
-
-    pano_original = "pano_original"
-    video = "video"
-    capture_log = "capture_log"
-    floor_plan = "floor_plan"
-    roomplan = "roomplan"
-    # Tours v2 P1: one JPEG frame of a capture session (R2 folder frames).
-    capture_frame = "capture_frame"
-
-
-class TourLocationSource(str, Enum):
-    """Who wrote a tour location (tour_locations.source).
-
-    capture and exif fill only empty fields; owner always wins.
-    """
-
-    capture = "capture"
-    exif = "exif"
-    owner = "owner"
 
 
 # --------------------
@@ -855,44 +733,6 @@ class AIJobType(str, Enum):
     suggest_hotspots = "suggest_hotspots"
     suggest_tour_hotspots = "suggest_tour_hotspots"
     panorama_stitch = "panorama_stitch"
-    # Tours v2 (WS0). Result models arrive with their handlers.
-    pano_derive = "pano_derive"
-    tour_media_purge = "tour_media_purge"
-    pano_stitch_v3 = "pano_stitch_v3"
-    floorplan_build = "floorplan_build"
-    floorplan_render = "floorplan_render"
-    video_to_tour = "video_to_tour"
-    video_to_world = "video_to_world"
-    depth = "depth"
-    blur = "blur"
-    inpaint = "inpaint"
-    # Tours v2 (P1): level, privacy blur, nadir patch and depth, then derive.
-    pano_preprocess = "pano_preprocess"
-
-
-class AIJobQueue(str, Enum):
-    """Worker queue of an ai_jobs row (ai_jobs.queue)."""
-
-    cpu = "cpu"
-    gpu = "gpu"
-
-
-class TourTier(str, Enum):
-    """Tour credit tier (tour_entitlements.tier)."""
-
-    free = "free"
-    agent = "agent"
-    builder = "builder"
-    team = "team"
-
-
-class CreditLedgerReason(str, Enum):
-    """Reason of an ai_credit_ledger row."""
-
-    monthly_grant = "monthly_grant"
-    reserve = "reserve"
-    refund = "refund"
-    adjust = "adjust"
 
 
 class TourEventType(str, Enum):

@@ -7,10 +7,7 @@
 - Every operation has a ``default`` response with ``ErrorEnvelope``. The OAuth routes can
   also return the RFC 6749 body, so their default is ``OAuthErrorResponse`` or ``ErrorEnvelope``.
 - ``components.securitySchemes`` declares the bearer scheme, and each operation gets
-  ``security`` from the auth dependency it uses (required or optional). The webhook
-  routes use their signature header schemes instead.
-- The GPU webhook reads its raw body (it checks the signature first), so its body
-  schema ``GpuEvent`` and the models that it uses are added to the components here.
+  ``security`` from the auth dependency it uses (required or optional).
 - Numeric bounds use the standard JSON schema keywords. Pydantic writes ``ge``, ``gt``,
   ``le`` and ``lt`` for a bound on a ``Money`` field, which no client understands.
 """
@@ -37,16 +34,12 @@ from app.infrastructure.errors import (
     ValidationErrorEnvelope,
     is_oauth_route,
 )
-from app.services.compute.contract import SIGNATURE_HEADER as GPU_SIGNATURE_HEADER
-from app.services.compute.contract import GpuEvent
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
 BEARER_SCHEME = "HTTPBearer"
 WEBHOOK_SCHEME = "SupabaseWebhookSignature"
 WEBHOOK_PATH_PREFIX = "/api/v1/webhooks/auth/"
-GPU_WEBHOOK_SCHEME = "GpuWebhookSignature"
-GPU_WEBHOOK_PATH_PREFIX = "/api/v1/webhooks/gpu/"
 
 # A dependency that reads the Authorization header and rejects a missing or bad token.
 _REQUIRED_AUTH = frozenset(
@@ -74,15 +67,6 @@ _SECURITY_SCHEMES: dict[str, dict[str, Any]] = {
         "description": (
             "HMAC-SHA256 of the raw request body with the webhook secret, as a hex digest "
             "(base64 when SUPABASE_WEBHOOK_SIGNATURE_ENCODING is base64)."
-        ),
-    },
-    GPU_WEBHOOK_SCHEME: {
-        "type": "apiKey",
-        "in": "header",
-        "name": GPU_SIGNATURE_HEADER,
-        "description": (
-            "t=<unix seconds>,v1=<hex HMAC-SHA256(GPU_WEBHOOK_SECRET, '<t>.' + raw body)>. "
-            "The time must be within 300 s."
         ),
     },
 }
@@ -158,14 +142,6 @@ def _add_error_components(schemas: dict[str, Any]) -> None:
     schemas.update(definitions["$defs"])
 
 
-def _add_webhook_body_components(schemas: dict[str, Any]) -> None:
-    """``GpuEvent`` (the GPU webhook body) and the models that it references."""
-    _, definitions = models_json_schema(
-        [(GpuEvent, "validation")], ref_template=f"{_REF_PREFIX}{{model}}"
-    )
-    schemas.update(definitions["$defs"])
-
-
 def _error_schema(path: str) -> dict[str, Any]:
     if is_oauth_route(path):
         return {"anyOf": [_ref("OAuthErrorResponse"), _ref("ErrorEnvelope")]}
@@ -219,8 +195,6 @@ def _called_functions(dependant: Dependant) -> set[Any]:
 def _operation_security(route: APIRoute) -> list[dict[str, list[str]]] | None:
     if route.path_format.startswith(WEBHOOK_PATH_PREFIX):
         return [{WEBHOOK_SCHEME: []}]
-    if route.path_format.startswith(GPU_WEBHOOK_PATH_PREFIX):
-        return [{GPU_WEBHOOK_SCHEME: []}]
     calls = _called_functions(route.dependant)
     if calls & _REQUIRED_AUTH:
         return [{BEARER_SCHEME: []}]
@@ -282,7 +256,6 @@ def customize_openapi(app: FastAPI, schema: dict[str, Any]) -> dict[str, Any]:
     schemas = components.setdefault("schemas", {})
     paths = schema.get("paths", {})
     _add_error_components(schemas)
-    _add_webhook_body_components(schemas)
     _apply_error_responses(paths)
     _apply_security(app, schema)
     _drop_unused_validation_schemas(schemas, paths)

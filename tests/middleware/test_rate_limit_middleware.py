@@ -237,54 +237,6 @@ class TestRateLimitIntegration:
         assert await manager.get_counter("rate_limit:global:ip:test:1") == 2
 
 
-class TestPathLimits:
-    """A path with its own limit is still counted by the global middleware."""
-
-    GPU_PATH = "/api/v1/webhooks/gpu/events"
-
-    def test_gpu_webhook_has_its_own_limit_and_is_not_exempt(self):
-        from app.middleware.rate_limit import RateLimitMiddleware
-
-        middleware = RateLimitMiddleware(FastAPI(), calls=500, period=60)
-        assert middleware._is_exempt_path(self.GPU_PATH) is False
-        assert middleware.PATH_LIMITS[self.GPU_PATH] == 600
-
-    @pytest.mark.asyncio
-    async def test_a_413_on_the_gpu_webhook_is_counted(self, monkeypatch):
-        """BodyLimitMiddleware refuses a large body inside this middleware. Those
-        refusals must use up the path limit, or they are not limited at all."""
-        from fastapi import HTTPException
-
-        from app.core.cache.backends.memory import InMemoryCacheBackend
-        from app.core.cache.manager import CacheManager
-        from app.middleware.rate_limit import RateLimitMiddleware
-
-        manager = CacheManager(backend=InMemoryCacheBackend(max_size=10))
-        await manager.connect()
-        monkeypatch.setattr("app.middleware.rate_limit.get_cache_manager", lambda: manager)
-        monkeypatch.setattr(RateLimitMiddleware, "PATH_LIMITS", {self.GPU_PATH: 2})
-
-        app = FastAPI()
-
-        @app.post(self.GPU_PATH)
-        async def too_large():
-            raise HTTPException(status_code=413, detail="too large")
-
-        @app.get("/other")
-        async def other():
-            return {"ok": True}
-
-        app.add_middleware(RateLimitMiddleware, calls=1, period=60)
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            statuses = [(await client.post(self.GPU_PATH)).status_code for _ in range(3)]
-            # The path counter is its own: the global budget of 1 is still free.
-            other = await client.get("/other")
-
-        assert statuses == [413, 413, 429]
-        assert other.status_code == 200
-
-
 class TestRateLimitScopes:
     """Tests for rate limit scopes."""
 

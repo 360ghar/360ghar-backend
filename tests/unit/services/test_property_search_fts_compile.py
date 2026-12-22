@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.exc import CompileError
 
 from app.models.properties import Property
-from app.repositories.property_query_builder import property_ts_vector_column
+from app.services.property.search import _property_ts_vector_column
 
 
 def test_nameless_tsvector_column_reproduces_sentry_compile_error():
@@ -22,7 +22,7 @@ def test_nameless_tsvector_column_reproduces_sentry_compile_error():
 
 
 def test_property_search_uses_named_table_tsvector_for_match_and_rank():
-    search_vector = property_ts_vector_column()
+    search_vector = _property_ts_vector_column()
     search_query = func.plainto_tsquery("english", "apartment")
     statement = (
         select(Property.id)

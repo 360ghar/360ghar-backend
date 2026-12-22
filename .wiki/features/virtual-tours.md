@@ -34,7 +34,7 @@ app/services/
 │   ├── floor_plan_ai.py   # AI floor plan room detection + scene matching
 │   ├── stitch.py          # cloud panorama stitching for scene frames
 │   ├── panorama.py        # metadata-driven equirect blend + quality metrics (numpy)
-│   └── helpers.py         # retry decorator, image download, scene readiness
+│   └── helpers.py         # retry decorator, semaphore, image download
 └── custom_domain.py       # domain creation, verification token, SSL status
 app/models/
 └── tours.py               # Tour, Scene, Hotspot, FloorPlan, AIJob, MediaFile, TourAnalyticsEvent, CustomDomain, TourLike
@@ -50,7 +50,7 @@ app/models/
 | `_sanitize_hotspot_html` | `app/services/tour/helpers.py` | Allowlist-based HTML sanitization for hotspot content |
 | `analyze_scene` | `app/services/tour_ai/scene_analysis.py` | AI scene analysis returning room type + quality score |
 | `suggest_scene_hotspots` | `app/services/tour_ai/hotspot_suggestions.py` | AI-powered hotspot placement |
-| `enqueue_job` / `JobSpec` | `app/services/tour_ai/jobs.py`, `handlers.py` | Durable `ai_jobs` queue and per-type handler specs; the worker (`python -m app.worker`) runs the jobs |
+| `_AI_TASK_SEMAPHORE` | `app/services/tour_ai/helpers.py` | Concurrency limiter for AI background tasks |
 | `create_custom_domain` | `app/services/custom_domain.py` | Domain registration with DNS TXT verification token |
 | `record_analytics_event` | `app/services/tour/analytics.py` | Public viewer event ingest |
 | `generate_short_code` | `app/services/tour/tours.py` | Unique 6-char share code assigned on first publish (`/v/{code}`) |
@@ -63,21 +63,21 @@ Tour CRUD is straightforward keyset pagination on `(created_at, id)`. Scenes bel
 **Schematic floor plan from a tour** (`POST /tours/{tour_id}/floor-plans/generate`): no AI call — it reuses what the tour already knows. `tour/floorplan_layout.py` places each scene on a grid from the tour's navigation edges, draws walls with doorway openings, renders the PNG with Pillow (a "schematic, not to scale" footer is burned in), and returns marker rows in image percentages. `tour/floor_plans.generate_floor_plan` uploads the PNG to Cloudinary and creates the `Estimated layout (AI)` row, replacing that row's image and markers when it already exists (a user-uploaded plan is never touched). It needs at least two scenes.
 **Linking quality** (`graph_summary` in `tour_ai/spatial.py`): reports `scene_count`, `link_count`, `rooms_without_links`, `one_way_links`, `unreachable_scenes`, `unmatched_openings` (doorways whose room has no scene at all), `unlinked_openings` (a room exists but the matcher refused the link, e.g. stairs with no counterpart) and human-readable `warnings`. `generate_tour`, `optimize_tour` and `POST /ai/tours/{tour_id}/connect-spatial` return it as `spatial_summary`, so the editor can show what the AI could not connect instead of silently shipping a dead end. The summary is `null` when a run did no spatial linking, and every key is declared on `SpatialGraphSummary` in `app/schemas/tour.py` — a completed result is re-validated through `AI_RESULT_MODELS`, so an undeclared key is dropped silently and the review UI would show nothing. `tests/unit/schemas/test_tour_contract.py` pins that round trip.
 
-The AI layer is the complex part. Each AI operation creates an `AIJob` row with `status` (`pending, processing, completed, failed, cancelled`) and `job_type` (the `AIJobType` enum in `app/models/enums.py`: `analyze_scene, analyze_scenes, generate_description, generate_descriptions, generate_tour, optimize_tour, spatial_connect, analyze_floor_plan, suggest_hotspots, suggest_tour_hotspots, panorama_stitch`, plus the tours v2 types in `docs/tours-v2.md`). Writers pass the enum member. A cancel (`POST /ai/jobs/{job_id}/cancel`) sets `cancelled`; the worker raises `AIJobCancelledError` at its next status write and stops. A job in a terminal state ignores later writes. A completed job's `result` is validated against its job type (`AI_RESULT_MODELS`). Hotspot suggestions are checked when the job completes (`HotspotSuggestionDraft`): angles are clamped, navigation targets must be another scene in the same tour, and invalid items are dropped. The API enqueues the job (`enqueue_job`). A chargeable job reserves its credits there; a zero-cost job (`pano_derive`, `pano_preprocess`) and a system job (`tour_media_purge`, `charge=False`) reserve none. The worker process (`python -m app.worker`) claims and runs it with a background-pool session (`get_bg_session_factory`). `WORKER_CONCURRENCY` limits how many jobs run at once. Image content is downloaded as base64 and passed to the AI provider as `VisionInput`. JSON responses go through `_complete_json_with_retry`, which retries unparseable JSON responses with exponential backoff. Transient HTTP errors (429, 500, 502, 503, 504) and network failures are retried inside the provider (up to 5 attempts, 2-30 s); other HTTP errors are not retried. There is no fallback model.
+The AI layer is the complex part. Each AI operation creates an `AIJob` row with `status` (`pending, processing, completed, failed, cancelled`) and `job_type` (the `AIJobType` enum in `app/models/enums.py`: `analyze_scene, analyze_scenes, generate_description, generate_descriptions, generate_tour, optimize_tour, spatial_connect, analyze_floor_plan, suggest_hotspots, suggest_tour_hotspots, panorama_stitch`). Writers pass the enum member. A cancel (`POST /ai/jobs/{job_id}/cancel`) sets `cancelled`; the worker raises `AIJobCancelledError` at its next status write and stops. A job in a terminal state ignores later writes. A completed job's `result` is validated against its job type (`AI_RESULT_MODELS`). Hotspot suggestions are checked when the job completes (`HotspotSuggestionDraft`): angles are clamped, navigation targets must be another scene in the same tour, and invalid items are dropped. The job runs in the background under `_AI_TASK_SEMAPHORE` using a background-pool session (`get_bg_session_factory`). Image content is downloaded as base64 and passed to the AI provider as `VisionInput`. JSON responses go through `_complete_json_with_retry`, which retries unparseable JSON responses with exponential backoff. Transient HTTP errors (429, 500, 502, 503, 504) and network failures are retried inside the provider (up to 5 attempts, 2-30 s); other HTTP errors are not retried. There is no fallback model.
 
 ```mermaid
 graph TD
     Client -->|POST /tours/.../ai/analyze| EP[app/api/.../ai.py]
     EP --> AS[analyze_scene]
-    AS --> JOB[enqueue_job status=pending]
-    JOB --> BG[worker claims the job]
+    AS --> JOB[create_ai_job status=pending]
+    AS --> BG[_track_background_task _run_with_semaphore]
     BG --> DL[_download_image_as_base64]
     DL --> AI[AIProvider.complete_json]
     AI -->|JSON parse fail + retry| JSON[_complete_json_with_retry]
     JSON --> UPD[update_job_status completed]
-    UPD --> Client2[ws job status from a row poll]
+    UPD --> Client2[SSE/ws job status]
     Client -->|POST /tours/.../ai/suggest-hotspots| SH[suggest_scene_hotspots]
-    SH --> BG2[worker _run_hotspot_suggestions]
+    SH --> BG2[background _run_hotspot_suggestions]
     BG2 --> APPLY[apply_hotspot_suggestions]
     APPLY --> HP[(Hotspot rows)]
     Public -->|GET /tours/public/{slug}| PUB[public.py]
@@ -91,7 +91,7 @@ Analytics is split between owner-facing dashboards (`get_dashboard_stats`, `get_
 
 **Short share links**: publishing a tour assigns a unique 6-character `short_code` (lowercase alphabet without 0/o/1/l/i, generated with `secrets.choice`, up to 5 collision retries against a partial unique index). `GET /v/{code}` (root-level, in `app/api/share.py`) resolves the code and renders the same OG/Twitter share preview as `GET /share/tours/{tour_id}`. Codes are never cleared on unpublish so existing links survive republish cycles.
 
-**Cloud panorama stitching** (`POST /api/v1/scenes/{scene_id}/stitch`): accepts 2-32 https frame URLs, creates a `panorama_stitch` AIJob, then the worker stitches and swaps `scene.image_url`. Two paths: (a) **metadata path** - request carries `frames` (url + yaw/pitch/roll + low_quality, plus `target_index` accepted for client bookkeeping only - the blend worker reads yaw/pitch/roll/low_quality) and optionally `camera_profile`; `tour_ai/panorama.py` blends a true 2:1 equirect (roll-correct rays, bilinear sampling, coverage-aware weighted blending, per-frame exposure gains) and produces a quality report (coverage/seam/exposure/sharpness). The scene is replaced ONLY when the result passes structural + coverage validation (>=60% coverage, 2:1, encodable); otherwise the job fails with the structured quality report and the published panorama stays. (b) **legacy path** - `frame_urls` only: `cv2.Stitcher` (PANORAMA mode), padded onto a 2:1 canvas (kept for backward compatibility). A module-level `Semaphore(1)` serialises stitches (memory-heavy) and the task carries a 5-minute timeout. The mobile app polls `GET /ai/jobs/{id}` and only marks the tour refined on `completed`.
+**Cloud panorama stitching** (`POST /api/v1/scenes/{scene_id}/stitch`): accepts 2-32 https frame URLs, creates a `panorama_stitch` AIJob, then in a tracked background task stitches and swaps `scene.image_url`. Two paths: (a) **metadata path** - request carries `frames` (url + yaw/pitch/roll + low_quality, plus `target_index` accepted for client bookkeeping only - the blend worker reads yaw/pitch/roll/low_quality) and optionally `camera_profile`; `tour_ai/panorama.py` blends a true 2:1 equirect (roll-correct rays, bilinear sampling, coverage-aware weighted blending, per-frame exposure gains) and produces a quality report (coverage/seam/exposure/sharpness). The scene is replaced ONLY when the result passes structural + coverage validation (>=60% coverage, 2:1, encodable); otherwise the job fails with the structured quality report and the published panorama stays. (b) **legacy path** - `frame_urls` only: `cv2.Stitcher` (PANORAMA mode), padded onto a 2:1 canvas (kept for backward compatibility). A module-level `Semaphore(1)` serialises stitches (memory-heavy) and the task carries a 5-minute timeout. The mobile app polls `GET /ai/jobs/{id}` and only marks the tour refined on `completed`.
 
 ## Integration points
 
@@ -103,7 +103,7 @@ Analytics is split between owner-facing dashboards (`get_dashboard_stats`, `get_
 
 ## Entry points for modification
 
-Add new AI job types by extending `AIJobType` in `app/models/enums.py`, adding a runner in `tour_ai/`, registering a `JobSpec` in `tour_ai/handlers.py`, a result model in `AI_RESULT_MODELS` and a cost in `JOB_CREDIT_COSTS`, and registering the endpoint in `ai.py`. New hotspot types go in `HotspotType` and must be handled in `_normalize_hotspot_content`. Custom domain verification logic lives in `app/services/custom_domain.py` — SSL provisioning is stubbed and would need a real ACME integration to activate.
+Add new AI job types by extending `AIJobType` in `app/models/enums.py`, adding a runner in `tour_ai/`, and registering the endpoint in `ai.py`. New hotspot types go in `HotspotType` and must be handled in `_normalize_hotspot_content`. Custom domain verification logic lives in `app/services/custom_domain.py` — SSL provisioning is stubbed and would need a real ACME integration to activate.
 
 ## Key source files
 
@@ -124,9 +124,7 @@ Add new AI job types by extending `AIJobType` in `app/models/enums.py`, adding a
 | `app/services/tour_ai/scene_analysis.py` | Scene analysis (393 lines) |
 | `app/services/tour_ai/hotspot_suggestions.py` | Hotspot suggestions (232 lines) |
 | `app/services/tour_ai/background.py` | Tour generation + optimization (17 KB) |
-| `app/services/tour_ai/helpers.py` | Retry + image download + scene readiness |
-| `app/services/tour_ai/jobs.py`, `handlers.py`, `job_registry.py` | Job queue, handler specs and registry |
-| `app/worker/` | Tour job worker process |
+| `app/services/tour_ai/helpers.py` | Retry + semaphore + image download |
 | `app/services/custom_domain.py` | Domain registration + verification |
 | `app/models/tours.py` | Tour ORM models (largest model file) |
 
@@ -134,7 +132,3 @@ Add new AI job types by extending `AIJobType` in `app/models/enums.py`, adding a
 ## Tour-generation image lifetime
 
 When non-spatial title or description generation is enabled (including a single-scene run), each panorama is downloaded, consumed by the vision request, and then released; it is not retained in the spatial panorama cache for the lifetime of the job. Optimization follows the same release behavior unless in-process spatial linking is enabled for at least two scenes. Spatial linking requires at least two scenes and retains its required panorama set while building the navigation graph.
-
-## Tours v2 foundations
-
-Tours v2 adds a durable job queue and a worker process, full-resolution panorama uploads to Cloudflare R2 with a derive job (web variant, VR texture, multi-level tiles), per-user tour credits, a GPU worker contract, 3D worlds and plan models, tour moderation, an admin API and a DPDP media purge on tour delete. `docs/tours-v2.md` describes each part, and the WS0 plan in `docs/superpowers/plans/2026-12-16-tours-v2-ws0-foundations.md` holds the decisions.

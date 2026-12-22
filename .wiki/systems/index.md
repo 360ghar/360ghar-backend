@@ -11,7 +11,7 @@ The backend follows a layered architecture that runs from `app/infrastructure/` 
 - [api-layer](api-layer.md) — REST surface: 333 endpoints across 38 modules, router composition, auth dependencies, OpenAPI tags.
 - [services-layer](services-layer.md) — Async-first business logic, the service class pattern, AsyncSession injection, 50+ modules.
 - [repositories](repositories.md) — `BaseRepository`, `PropertyRepository`, `PropertyQueryBuilder` (geospatial, full-text, filters).
-- [models](models.md) — 96 ORM tables across 22 model files, 100 enums, relationships, the `EnumStringType` adapter.
+- [models](models.md) — 68 ORM tables across 18 model files, 50+ enums, relationships, the `EnumStringType` adapter.
 - [infrastructure](infrastructure.md) — Lifespan startup (cache, migrations, DNS prewarm, scheduler), graceful shutdown, middleware, exception handlers, MCP HTTP app construction.
 - [core-cross-cutting](core-cross-cutting.md) — Config (Pydantic settings), auth (Supabase JWT, 503 on provider outage), database (async engine, bounded pool + `DB_POOLER_CLIENT_BUDGET`, optional `DB_USE_NULL_POOL`, background pool), shared httpx clients, flatmates realtime, structured logging, DB resilience.
 - [vector-search](vector-search.md) — pgvector embeddings, hybrid vector+text scoring, the Gemini embedding client, sync scheduler, backfill.
