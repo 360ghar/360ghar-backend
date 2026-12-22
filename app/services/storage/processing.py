@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from fastapi import UploadFile
@@ -23,7 +24,8 @@ logger = get_logger(__name__)
 _IMAGE_PROCESSING_SEMAPHORE = asyncio.Semaphore(2)
 
 
-def _folder_for_scene(tour_id: str, scene_id: str, user_id: int) -> str:
+def _folder_for_scene(tour_id: str, scene_id: str, user_id: int | None = None) -> str:
+    """Cloudinary folder of a scene. ``user_id`` is not part of the path."""
     return f"tours/{tour_id}/scenes/{scene_id}"
 
 
@@ -59,8 +61,7 @@ async def upload_scene_image(
                 rgb_img, _ = image_processing._normalize_image_mode(img)
 
                 try:
-                    thumbnail_bytes = _thumbnail_from_image(rgb_img, max_size=512)
-                    web_bytes = _webp_from_image(rgb_img, max_dimension=4096)
+                    variants = encode_scene_variants(rgb_img)
                 finally:
                     if rgb_img is not img:
                         rgb_img.close()
@@ -79,25 +80,12 @@ async def upload_scene_image(
         original_url = original_result["secure_url"]
         del file_content
 
-        thumbnail_result = cloudinary.upload_file(
-            file_bytes=thumbnail_bytes,
-            public_id=f"{file_id}_thumb",
-            folder=f"{base_folder}/thumbnail",
-            content_type="image/webp",
-            is_image=True,
+        uploaded = upload_scene_variants(
+            cloudinary, variants, tour_id=tour_id, scene_id=scene_id, file_id=file_id
         )
-        thumbnail_url = thumbnail_result["secure_url"]
-        del thumbnail_bytes
-
-        web_result = cloudinary.upload_file(
-            file_bytes=web_bytes,
-            public_id=f"{file_id}_web",
-            folder=f"{base_folder}/web",
-            content_type="image/webp",
-            is_image=True,
-        )
-        web_url = web_result["secure_url"]
-        del web_bytes
+        thumbnail_url = uploaded["thumbnail_url"]
+        web_url = uploaded["web_url"]
+        del variants
 
         if db and create_media_record:
             await create_media_record(
@@ -135,6 +123,99 @@ async def upload_scene_image(
         ) from None
 
 
+SCENE_WEB_MAX_DIMENSION = 4096
+SCENE_THUMBNAIL_MAX_SIZE = 512
+
+
+@dataclass(frozen=True)
+class SceneVariantBytes:
+    """The encoded Cloudinary variants of one scene image (WebP)."""
+
+    thumbnail: bytes
+    web: bytes
+    web_width: int
+    web_height: int
+
+
+def encode_scene_variants(image: PILImage) -> SceneVariantBytes:
+    """Encode the 512 px thumbnail and the 4096 px web variant. CPU only; no network."""
+    web_width, web_height = fit_within(*image.size, SCENE_WEB_MAX_DIMENSION)
+    return SceneVariantBytes(
+        thumbnail=_thumbnail_from_image(image, max_size=SCENE_THUMBNAIL_MAX_SIZE),
+        web=_webp_from_image(image, max_dimension=SCENE_WEB_MAX_DIMENSION),
+        web_width=web_width,
+        web_height=web_height,
+    )
+
+
+def upload_scene_variants(
+    cloudinary: CloudinaryService,
+    variants: SceneVariantBytes,
+    *,
+    tour_id: str,
+    scene_id: str,
+    file_id: str,
+) -> dict[str, Any]:
+    """Upload the thumbnail and the web variant to the scene folder. Blocking network calls.
+
+    The public ids are ``{file_id}_thumb`` and ``{file_id}_web``. Cloudinary does
+    not overwrite an existing public id, so a repeat call with the same
+    ``file_id`` gives the stored assets again.
+    """
+    base_folder = _folder_for_scene(tour_id, scene_id)
+    thumbnail_result = cloudinary.upload_file(
+        file_bytes=variants.thumbnail,
+        public_id=f"{file_id}_thumb",
+        folder=f"{base_folder}/thumbnail",
+        content_type="image/webp",
+        is_image=True,
+    )
+    web_result = cloudinary.upload_file(
+        file_bytes=variants.web,
+        public_id=f"{file_id}_web",
+        folder=f"{base_folder}/web",
+        content_type="image/webp",
+        is_image=True,
+    )
+    return {
+        "web_url": web_result["secure_url"],
+        "web_width": variants.web_width,
+        "web_height": variants.web_height,
+        "thumbnail_url": thumbnail_result["secure_url"],
+    }
+
+
+def derive_cloudinary_variants(
+    cloudinary: CloudinaryService,
+    *,
+    image: PILImage,
+    tour_id: str,
+    scene_id: str,
+    file_id: str,
+) -> dict[str, Any]:
+    """Make and upload the 4096 px web variant and the 512 px thumbnail of a scene image.
+
+    ``image`` must be in a mode that WebP can store (RGB or RGBA). Returns
+    ``web_url``, ``web_width``, ``web_height`` and ``thumbnail_url``. The
+    function is synchronous: it encodes and uploads in the calling thread, so
+    async callers run it with ``asyncio.to_thread``.
+    """
+    variants = encode_scene_variants(image)
+    return upload_scene_variants(
+        cloudinary, variants, tour_id=tour_id, scene_id=scene_id, file_id=file_id
+    )
+
+
+def fit_within(width: int, height: int, max_dimension: int) -> tuple[int, int]:
+    """The size of an image scaled down so that its long side is at most ``max_dimension``."""
+    if width <= max_dimension and height <= max_dimension:
+        return width, height
+    ratio = width / height
+    if width > height:
+        return max_dimension, int(max_dimension / ratio)
+    return int(max_dimension * ratio), max_dimension
+
+
 def _thumbnail_from_image(img: PILImage, max_size: int = 512) -> bytes:
     import io as _io
 
@@ -170,14 +251,7 @@ def _webp_from_image(
     web_img = img.copy()
     w, h = web_img.size
     if w > max_dimension or h > max_dimension:
-        ar = w / h
-        if w > h:
-            new_w = max_dimension
-            new_h = int(max_dimension / ar)
-        else:
-            new_h = max_dimension
-            new_w = int(new_h * ar)
-        web_img = web_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        web_img = web_img.resize(fit_within(w, h, max_dimension), Image.Resampling.LANCZOS)
     try:
         buf = _io.BytesIO()
         web_img.save(buf, format="WEBP", quality=quality, optimize=True)

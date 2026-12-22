@@ -1,0 +1,14 @@
+-- =============================================================================
+-- Tours v2 P1: plan_model_source gains `panoramas`
+-- Migration: 20261217000000_plan_model_source_panoramas.sql
+--
+-- Assembly v2 writes an estimated plan model (verified=false) from the
+-- panoramas of a tour. No existing label fits that input.
+--
+-- This file holds only the ADD VALUE. PostgreSQL cannot use a new enum label
+-- in the transaction that added it, and scripts/run_supabase_migrations.py
+-- runs one file per transaction (see 20261024025000_market_sentiment_unknown_value.sql).
+--
+-- Idempotent: IF NOT EXISTS makes a second run a no-op.
+-- =============================================================================
+ALTER TYPE plan_model_source ADD VALUE IF NOT EXISTS 'panoramas';

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import os
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -67,12 +68,55 @@ def _upload_size(file: UploadFile) -> int:
     return size
 
 
+DEFAULT_OPTIMIZE_SETTING = (2048, 80)
+# Long side of a stored 2:1 panorama. A viewer needs more than 2048 px.
+PANORAMA_MAX_DIMENSION = 4096
+PANORAMA_ASPECT_TOLERANCE = 0.02
+
 OPTIMIZE_SETTINGS: dict[StorageFolder, tuple[int, int]] = {
     StorageFolder.AVATAR: (512, 85),
     StorageFolder.AGENT_AVATAR: (512, 85),
     StorageFolder.PROPERTY_IMAGE: (2048, 80),
     StorageFolder.BLOG_COVER: (2048, 80),
+    StorageFolder.SCENE_ORIGINAL: (PANORAMA_MAX_DIMENSION, 85),
+    StorageFolder.SCENE_WEB: (PANORAMA_MAX_DIMENSION, 85),
+    StorageFolder.TOUR_ORIGINAL: (PANORAMA_MAX_DIMENSION, 85),
 }
+
+# Folders that can hold tour panoramas. GENERIC_UPLOAD is where the AI tour
+# wizard puts its uploads. Other folders keep their bound for every image.
+PANORAMA_FOLDERS: frozenset[StorageFolder] = frozenset(
+    {
+        StorageFolder.TOUR_ORIGINAL,
+        StorageFolder.SCENE_ORIGINAL,
+        StorageFolder.SCENE_WEB,
+        StorageFolder.GENERIC_UPLOAD,
+    }
+)
+
+
+def _is_equirect_image(image_bytes: bytes) -> bool:
+    """True when the image is 2:1 within ``PANORAMA_ASPECT_TOLERANCE``. Reads only the header."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            width, height = img.size
+    except Exception:  # noqa: BLE001 - not a readable image: no panorama bound
+        return False
+    return height > 0 and abs(width / height - 2.0) <= PANORAMA_ASPECT_TOLERANCE
+
+
+def optimize_setting(folder: StorageFolder, image_bytes: bytes) -> tuple[int, int]:
+    """(max dimension, WebP quality) for an image upload to ``folder``.
+
+    A 2:1 panorama in a ``PANORAMA_FOLDERS`` folder keeps at least
+    ``PANORAMA_MAX_DIMENSION`` px on its long side.
+    """
+    max_dim, quality = OPTIMIZE_SETTINGS.get(folder, DEFAULT_OPTIMIZE_SETTING)
+    if folder in PANORAMA_FOLDERS and _is_equirect_image(image_bytes):
+        max_dim = max(max_dim, PANORAMA_MAX_DIMENSION)
+    return max_dim, quality
 
 
 class StorageService:
@@ -135,8 +179,8 @@ class StorageService:
             is_image = bool(content_type and content_type.startswith("image/"))
             if is_image:
                 try:
-                    # Use folder-specific settings if available, otherwise defaults
-                    max_dim, quality = OPTIMIZE_SETTINGS.get(folder, (2048, 80))
+                    # Folder bound; a 2:1 panorama in a tour folder keeps 4096 px.
+                    max_dim, quality = optimize_setting(folder, file_content)
                     optimized_bytes, new_content_type = image_processing.optimize_for_web(
                         file_content,
                         max_dimension=max_dim,

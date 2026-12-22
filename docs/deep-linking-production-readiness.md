@@ -51,6 +51,7 @@ integrity → App signing**:
 | 360 Estate | `DEEPLINK_ESTATE_ANDROID_SHA256` | `com.the360ghar.estate_app` |
 | 360 FlatMates | `DEEPLINK_FLATMATES_ANDROID_SHA256` | `com.the360ghar.flatmates360` |
 | 360 Stays | `DEEPLINK_STAYS_ANDROID_SHA256` | `com.the360ghar.stays_app` |
+| 360 Tours | `DEEPLINK_TOURS_ANDROID_SHA256` | `app.agentpilot.tours360` (empty by default; the tours link verifies on `api.360ghar.com`) |
 
 Checklist:
 - [ ] Stays: confirm the upload keystore matches the key Play expects for

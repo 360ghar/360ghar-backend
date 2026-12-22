@@ -62,6 +62,8 @@ from app.services.tour.tours import (
     get_tours,
     public_tour_view,
     publish_tour,
+    scene_for_non_owner,
+    tour_detail_view,
     unpublish_tour,
     update_tour,
 )
@@ -70,6 +72,8 @@ __all__ = [
     # Tours
     "active_hotspots_only",
     "public_tour_view",
+    "scene_for_non_owner",
+    "tour_detail_view",
     "create_tour",
     "delete_tour",
     "duplicate_tour",

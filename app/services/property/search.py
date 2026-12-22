@@ -19,7 +19,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlalchemy.sql.elements import ColumnElement
 
 from app.config import settings
 from app.core.cache import PropertyCacheManager
@@ -56,7 +55,6 @@ _OWNER_COMPAT_LOAD_ONLY = (
 _vector_metadata = MetaData()
 _property_embeddings_table: Table | None = None
 
-# Default weights for hybrid relevance scoring
 VECTOR_WEIGHT = 0.6
 TEXT_WEIGHT = 0.4
 
@@ -94,27 +92,12 @@ def __dir__() -> list[str]:
     return sorted({*globals().keys(), "property_embeddings_table"})
 
 
-def _property_ts_vector_column() -> ColumnElement[Any]:
-    """Return the named table column used for PostgreSQL full-text search."""
-    return Property.__table__.c["__ts_vector__"]
-
-
-async def cached_first_page(
-    filters: UnifiedPropertyFilter,
-    user_id: int | None,
-    cursor_payload: dict,
+def _parse_cached_page(
+    cached: dict[str, Any] | None,
     limit: int,
     *,
-    with_total: bool = False,
+    with_total: bool,
 ) -> tuple[list[PropertySchema], dict | None, int | None] | None:
-    """The cached anonymous first page, or None. Uses no DB connection, so callers check it
-    before any statement (a cache hit must not hold a pool connection)."""
-    if user_id is not None or cursor_payload:
-        return None
-    # include_total is part of the key: a page with a total and a page without one
-    # are different responses.
-    cache_filters = {**filters.model_dump(exclude_none=True, mode="json"), "include_total": with_total}
-    cached = await PropertyCacheManager.get_cached_properties(cache_filters, 0, 1, limit)
     if not cached:
         return None
     try:
@@ -124,7 +107,6 @@ async def cached_first_page(
         cached_next = cached.get("next")
         if bool(cached.get("has_more", False)) and cached_next is None:
             return None
-        # total is set only when the caller asked for it.
         return cached_items[:limit], cached_next, cached.get("total") if with_total else None
     except Exception as cache_exc:  # noqa: BLE001
         logger.warning("Ignoring invalid property search cache: %s", cache_exc)
@@ -139,16 +121,12 @@ async def get_unified_properties_optimized(
     limit: int,
     *,
     with_total: bool = False,
-    cache_checked: bool = False,
 ) -> tuple[list[PropertySchema], dict | None, int | None]:
     """Unified property search with comprehensive filtering and geospatial optimization.
-
-    ``cache_checked``: the caller already missed ``cached_first_page``; skip a second read.
 
     Pages use a keyset cursor on (sort key(s), id). Rows that are removed between
     two requests (for example by a swipe) do not shift the next page.
     """
-    first_page = not cursor_payload
     logger.debug(
         "Searching properties for user %s, limit %s, filters: %s",
         user_id,
@@ -175,17 +153,14 @@ async def get_unified_properties_optimized(
     )
 
     try:
-        # include_total is part of the key: a page with a total and a page without one
-        # are different responses.
-        cache_filters = {
-            **filters.model_dump(exclude_none=True, mode="json"),
-            "include_total": with_total,
-        }
-        cache_user_id = user_id or 0
-        # Only cache unauthenticated first-page results
-        should_cache = user_id is None and first_page
-        if should_cache and not cache_checked:
-            hit = await cached_first_page(filters, user_id, cursor_payload, limit, with_total=with_total)
+        # A cache hit must not acquire a pool connection or request an embedding.
+        cache_args = None
+        if user_id is None and not cursor_payload:
+            cache_filters = filters.model_dump(exclude_none=True, mode="json")
+            cache_filters["include_total"] = with_total
+            cache_args = (cache_filters, 0, 1, limit)
+            cached = await PropertyCacheManager.get_cached_properties(*cache_args)
+            hit = _parse_cached_page(cached, limit, with_total=with_total)
             if hit is not None:
                 return hit
 
@@ -276,9 +251,6 @@ async def get_unified_properties_optimized(
             query = query.add_columns(distance.label("distance_km"))
 
         if semantic_enabled and semantic_embedding:
-            # pgvector (and numpy) load lazily here on first semantic search.
-            from pgvector.sqlalchemy import Vector
-
             property_embeddings_table = _get_property_embeddings_table()
 
             query = query.outerjoin(
@@ -289,7 +261,9 @@ async def get_unified_properties_optimized(
             )
 
             query_vector_param = bindparam(
-                "query_vector", value=semantic_embedding, type_=Vector(768)
+                "query_vector",
+                value=semantic_embedding,
+                type_=property_embeddings_table.c.embedding.type,
             )
             vector_distance_expr = func.coalesce(
                 property_embeddings_table.c.embedding.cosine_distance(query_vector_param), 2.0
@@ -436,7 +410,7 @@ async def get_unified_properties_optimized(
             },
         )
 
-        if should_cache:
+        if cache_args is not None:
             try:
                 cache_payload = {
                     "items": [p.cache_payload() for p in property_list],
@@ -445,10 +419,7 @@ async def get_unified_properties_optimized(
                     "next": next_payload,
                 }
                 await PropertyCacheManager.cache_properties(
-                    cache_filters,
-                    cache_user_id,
-                    1,
-                    limit,
+                    *cache_args,
                     cache_payload,
                     ttl=settings.CACHE_TTL_PROPERTIES_LIST,
                 )

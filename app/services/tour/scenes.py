@@ -23,7 +23,7 @@ from app.core.exceptions import (
     client_input_error,
 )
 from app.core.logging import get_logger
-from app.models.tours import Hotspot, Scene
+from app.models.tours import Hotspot, Scene, Tour
 from app.schemas.pagination import (
     keyset_filter,
     trim_keyset_lookahead,
@@ -67,17 +67,22 @@ async def get_scenes_page(
     limit: int,
     include_total: bool = False,
 ) -> tuple[list[Scene], dict[str, Any] | None, int | None]:
-    """One keyset page of a tour's scenes, in order_index order. total is set only with include_total."""
-    await get_tour(db, tour_id, user_id, include_scenes=False)
+    """One keyset page of a tour's scenes, in order_index order. total is set only with include_total.
 
+    A caller who is not the owner (or no caller) gets only ready scenes
+    (image_url not empty), in the page and in total.
+    """
+    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
+
+    conditions = [Scene.tour_id == tour_id]
+    if user_id is None or tour.user_id != user_id:
+        conditions.append(Scene.image_url != "")
     total: int | None = None
     if include_total:
         total = int(
-            (
-                await db.execute(select(func.count(Scene.id)).where(Scene.tour_id == tour_id))
-            ).scalar_one()
+            (await db.execute(select(func.count(Scene.id)).where(*conditions))).scalar_one()
         )
-    query = select(Scene).where(Scene.tour_id == tour_id)
+    query = select(Scene).where(*conditions)
     predicate = keyset_filter(Scene.order_index, Scene.id, cursor_payload, descending=False)
     if predicate is not None:
         query = query.where(predicate)
@@ -150,6 +155,12 @@ async def create_scene(db: AsyncSession, tour_id: str, user_id: int, data: Scene
         if data.scene_metadata
         else None,
         is_processed=False,  # Will be set to True after background processing
+        position_m=data.position_m.model_dump() if data.position_m else None,
+        heading_deg=data.heading_deg,
+        floor_index=data.floor_index,
+        room_key=data.room_key,
+        provenance=data.provenance,
+        capture_meta=data.capture_meta,
     )
 
     db.add(scene)
@@ -178,6 +189,12 @@ async def update_scene(db: AsyncSession, scene_id: str, user_id: int, data: Scen
     _ensure_scene_ownership(scene, user_id, "update")
 
     update_data = data.model_dump(exclude_unset=True)
+    # thumbnail_url, assets and vr_url were made from the old image; a client
+    # would show the old panorama. A thumbnail_url in the body is set below.
+    if "image_url" in update_data and update_data["image_url"] != scene.image_url:
+        scene.thumbnail_url = None
+        scene.assets = None
+        scene.vr_url = None
     for field, value in update_data.items():
         if (
             field in ("image_url", "thumbnail_url")
@@ -309,12 +326,32 @@ async def process_scene_image_background(
         # Create a new database session for the background task
         session_factory = get_bg_session_factory()
         async with session_factory() as db:
-            # Update the scene with the processed data
-            query = select(Scene).where(Scene.id == scene_id)
-            db_result = await db.execute(query)
-            scene = db_result.scalar_one_or_none()
+            # Update the scene with the processed data. FOR SHARE on the tour row:
+            # a tour delete and this write come one after the other.
+            row = (
+                await db.execute(
+                    select(Scene, Tour.deleted_at)
+                    .join(Tour, Tour.id == Scene.tour_id)
+                    .where(Scene.id == scene_id)
+                    .with_for_update(of=Tour, read=True)
+                )
+            ).one_or_none()
+            scene = row[0] if row is not None else None
 
-            if scene:
+            if row is not None and row[1] is not None:
+                # The tour was deleted first, so its purge may have run already.
+                logger.info("Tour of scene %s was deleted; new thumbnail dropped", scene_id)
+                if result.get("thumbnail_url"):
+                    await asyncio.to_thread(storage_service.delete_file, result["thumbnail_url"])
+                await db.commit()
+            elif scene and scene.image_url != image_url:
+                # A later image (a new stitch or an edit) replaced this one.
+                # Do not write the thumbnail and metadata of the old image; only
+                # end the processing state, as before.
+                logger.info("Scene %s has a new image; stale processing result dropped", scene_id)
+                scene.is_processed = True
+                await db.commit()
+            elif scene:
                 if result.get("thumbnail_url"):
                     scene.thumbnail_url = result["thumbnail_url"]
 
@@ -351,7 +388,8 @@ async def process_scene_image_background(
                 scene = db_result.scalar_one_or_none()
                 if scene:
                     scene.is_processed = True
-                    scene.processing_error = str(e)[:500]  # column is VARCHAR(500)
+                    if scene.image_url == image_url:  # not the error of a replaced image
+                        scene.processing_error = str(e)[:500]  # column is VARCHAR(500)
                     await db.commit()
         except Exception as inner_e:
             logger.error("Failed to update scene processing error: %s", inner_e)

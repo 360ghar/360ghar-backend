@@ -3,6 +3,10 @@ Hotspot CRUD service functions.
 
 Create, read, update, delete hotspots, and update positions. Content is
 validated against the hotspot type by app.schemas.tour.
+
+auto_source records who placed a hotspot. The server sets it; no request body
+accepts it. REST create is manual. An owner move or re-target (position or
+target_scene_id) is the confirm action and sets manual. Other updates keep it.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BadRequestException, ForbiddenException, HotspotNotFoundException
 from app.core.logging import get_logger
-from app.models.enums import HotspotType
+from app.models.enums import HotspotAutoSource, HotspotType
 from app.models.tours import Hotspot, Scene
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 from app.schemas.tour import HotspotCreate, HotspotPositionUpdate, HotspotUpdate, content_to_storage
@@ -99,9 +103,14 @@ async def _check_navigation_target(
 
 
 async def create_hotspot(
-    db: AsyncSession, scene_id: str, user_id: int, data: HotspotCreate
+    db: AsyncSession,
+    scene_id: str,
+    user_id: int,
+    data: HotspotCreate,
+    *,
+    auto_source: HotspotAutoSource = HotspotAutoSource.manual,
 ) -> Hotspot:
-    """Create a new hotspot in a scene."""
+    """Create a new hotspot in a scene. auto_source is manual unless an AI path passes llm."""
     scene = await get_scene(db, scene_id, user_id)
     _ensure_scene_ownership(scene, user_id, "add hotspots to")
 
@@ -131,6 +140,7 @@ async def create_hotspot(
         content=stored_content,
         custom_data=data.custom_data,
         order_index=max_order + 1,  # server-owned
+        auto_source=auto_source,
     )
 
     db.add(hotspot)
@@ -183,6 +193,9 @@ async def update_hotspot(
     if "is_active" in sent and data.is_active is not None:
         hotspot.is_active = data.is_active
     hotspot.content = stored_content
+    # The owner moved or re-targeted the hotspot: this confirms it.
+    if "position" in sent or "target_scene_id" in sent:
+        hotspot.auto_source = HotspotAutoSource.manual
 
     await db.commit()
     await db.refresh(hotspot)
@@ -215,6 +228,8 @@ async def update_hotspot_position(
         "pitch": position.pitch,
         "radius": current_position.get("radius"),
     }
+    # The owner moved the hotspot: this confirms it.
+    hotspot.auto_source = HotspotAutoSource.manual
 
     await db.commit()
     await db.refresh(hotspot)

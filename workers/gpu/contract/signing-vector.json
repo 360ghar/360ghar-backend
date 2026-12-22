@@ -1,0 +1,7 @@
+{
+  "description": "Fixed HMAC vector for X-Tours-GPU-Signature. 'expected' was computed with openssl dgst -sha256 -hmac over '<t>.' + body. The worker and the API tests both check it.",
+  "secret": "tours360-gpu-test-secret",
+  "t": 1765965600,
+  "body": "{\"schema\":\"tours360.gpu-event/1\",\"job_id\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"external_id\":\"fc-01JFTEST0000000000000000\",\"event\":\"progress\",\"progress\":40,\"result\":null,\"error\":null,\"metrics\":null,\"sent_at\":\"2026-12-17T10:00:00Z\"}",
+  "expected": "t=1765965600,v1=b42f89f6442a3bc59e6eb37ccda61765c632f428e3e3dbff29aa889b9d3123d4"
+}

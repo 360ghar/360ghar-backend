@@ -1,0 +1,38 @@
+{
+  "schema": "tours360.gpu-job/1",
+  "job_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "job_type": "video_to_world",
+  "params": {
+    "video_duration_s": 184.5,
+    "world_id": "9b2e4c1a-3f5d-4e6a-8b7c-1d2e3f4a5b6c",
+    "kind": "splat",
+    "format": "sog"
+  },
+  "inputs": [
+    {
+      "name": "video",
+      "url": "https://example-account.r2.cloudflarestorage.com/tours-private/t/0123456789abcdef01234567/video/5f0c3a9e2b7d4c1e8a6f0b3d9c2e7a14.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=7200&X-Amz-Signature=example",
+      "content_type": "video/mp4",
+      "size_bytes": 734003200
+    }
+  ],
+  "outputs": [
+    {
+      "name": "world.sog",
+      "url": "https://example-account.r2.cloudflarestorage.com/tours-private/t/0123456789abcdef01234567/jobs/7c9e6679-7425-40de-944b-e07fc1f90ae7/world.sog?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=7200&X-Amz-Signature=example",
+      "content_type": "application/octet-stream",
+      "key": "t/0123456789abcdef01234567/jobs/7c9e6679-7425-40de-944b-e07fc1f90ae7/world.sog"
+    }
+  ],
+  "limits": {
+    "timeout_s": 3600,
+    "max_video_s": 600,
+    "max_input_bytes": 4294967296,
+    "max_plan_rooms": 15
+  },
+  "callback": {
+    "url": "https://api.360ghar.com/api/v1/webhooks/gpu/events",
+    "signature_header": "X-Tours-GPU-Signature"
+  },
+  "submitted_at": "2026-12-17T10:00:00Z"
+}

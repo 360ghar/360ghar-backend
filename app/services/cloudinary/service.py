@@ -19,6 +19,11 @@ CLOUDINARY_ROOT = "360ghar"
 # https://res.cloudinary.com/<cloud>/<resource_type>/<type>/v<n>/<public_id>
 _DELIVERY_IN_URL = re.compile(r"/(image|video|raw)/(upload|authenticated|private)/")
 
+# delete_by_prefix covers every type that this app stores. 1000 assets per round.
+_PURGE_RESOURCE_TYPES = ("image", "video", "raw")
+_PURGE_DELIVERY_TYPES = ("upload", "authenticated")
+_PURGE_MAX_ROUNDS = 1000
+
 
 def resource_type_for(content_type: str) -> str:
     """Cloudinary resource type for a MIME type. Anything that is not image or video is raw."""
@@ -226,6 +231,54 @@ class CloudinaryService:
         except Exception as e:
             logger.error("Cloudinary delete error: %s", e)
             return False
+
+    def delete_by_prefix(self, prefix: str) -> int:
+        """Delete every asset whose public ID starts with ``prefix``, then the folder.
+
+        Covers the resource types image, video and raw and the delivery types
+        upload and authenticated, and invalidates the CDN copies. Cloudinary
+        deletes at most 1000 assets per call and marks the response ``partial``
+        when more remain, so each type is called until it is done. Returns the
+        number of deleted assets. An API error raises, so a caller can retry.
+        A missing folder is not an error. ``prefix`` must be a folder below the
+        ``360ghar`` root, for example ``360ghar/tours/<tour_id>/``.
+        """
+        folder = prefix.strip("/")
+        if not folder.startswith(f"{self.root}/") or folder == self.root:
+            raise ValueError(f"delete_by_prefix needs a folder below {self.root}/, not {prefix!r}")
+        deleted = 0
+        for resource_type in _PURGE_RESOURCE_TYPES:
+            for delivery_type in _PURGE_DELIVERY_TYPES:
+                deleted += self._delete_all_by_prefix(f"{folder}/", resource_type, delivery_type)
+        try:
+            self._api.delete_folder(folder)
+        except CloudinaryNotFound:
+            pass
+        except Exception as e:  # noqa: BLE001 - an empty folder left behind holds no data
+            logger.warning("Cloudinary folder %s not deleted: %s", folder, e)
+        logger.info("Cloudinary assets deleted under %s: %d", folder, deleted)
+        return deleted
+
+    def _delete_all_by_prefix(self, prefix: str, resource_type: str, delivery_type: str) -> int:
+        deleted = 0
+        cursor: str | None = None
+        for _ in range(_PURGE_MAX_ROUNDS):
+            options: dict[str, Any] = {
+                "resource_type": resource_type,
+                "type": delivery_type,
+                "invalidate": True,
+            }
+            if cursor:
+                options["next_cursor"] = cursor
+            result = self._api.delete_resources_by_prefix(prefix, **options)
+            statuses = (result.get("deleted") or {}).values()
+            deleted += sum(1 for status in statuses if status == "deleted")
+            if not result.get("partial"):
+                return deleted
+            cursor = result.get("next_cursor")
+        raise StorageException(
+            detail=f"Cloudinary delete under {prefix} did not finish in {_PURGE_MAX_ROUNDS} rounds"
+        )
 
     def get_url(
         self,

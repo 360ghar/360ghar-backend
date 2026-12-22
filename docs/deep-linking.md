@@ -6,8 +6,8 @@ replaces the two static-hosted Netlify repos (`ghar_sale_links` and
 
 - **Status:** Implemented in the backend (`app/services/deeplinks`, `app/api/deeplinks.py`).
 - **Scope:** Android App Links, iOS Universal Links, custom-scheme fallback,
-  smart redirect pages, and a canonical link-generation API for all four
-  360Ghar apps.
+  and smart redirect pages for the 360Ghar apps (360 Ghar, Estate, FlatMates,
+  Stays) and the 360 Tours app (§3.1).
 - **Audience:** Backend, mobile, and infrastructure engineers.
 
 ---
@@ -98,9 +98,10 @@ Served at the root of a second Netlify site on `the360ghar.com`. Contents:
 
 ## 3. App Contracts
 
-All four apps share the canonical public domain **`the360ghar.com`**. The
-flagship 360 Ghar app lives at the domain root; the other three are namespaced
-under a path prefix.
+The four 360Ghar apps in the table share the canonical public domain
+**`the360ghar.com`**. The flagship 360 Ghar app lives at the domain root; the
+other three are namespaced under a path prefix. The 360 Tours app is the
+exception: it declares `api.360ghar.com` (§3.1).
 
 | App | Android package(s) | iOS bundle id | Custom scheme | App Link host(s) | Path prefix | Shareable entities | Canonical HTTPS link |
 |-----|--------------------|---------------|---------------|------------------|-------------|--------------------|----------------------|
@@ -115,11 +116,45 @@ Notes:
   `TourView` consumes a tour URL (not an id) and the only entry point
   for a tour is a badge on a property card. The dedicated Virtual Tours
   module on the web owns the `/tour/*` surface.
-- **All four apps** are flagged for `webcredentials` (password autofill /
-  Sign in with Apple association).
+- **All four apps in the table** are flagged for `webcredentials` (password
+  autofill / Sign in with Apple association). The 360 Tours app is not.
 - The registry's iOS bundle id for Stays uses the source default
   `com.the360ghar.stays_app` (the shipped value). The real App Store bundle id is
   unverified — do not change until confirmed (see §9).
+
+### 3.1 360 Tours ("Create 360 tour" link)
+
+The 360 Tours app (`360-tours/mobile`) has one link. It opens the app's
+create and capture flow with the property selected.
+
+| Item | Value |
+|------|-------|
+| Universal link | `https://api.360ghar.com/tours/create/{propertyId}`. Use `new` as the id when there is no property. |
+| Custom-scheme fallback | `tours360://create/{propertyId}` |
+| Registry entry | `build_tours_app(settings)`: key `tours`, name `360 Tours`, `path_prefix="tours"`, entity `create` (public), no `webcredentials` |
+| iOS bundle id | `DEEPLINK_TOURS_IOS_BUNDLE_ID`, default `app.agentpilot.tours360` |
+| Android package | `DEEPLINK_TOURS_ANDROID_PACKAGE`, default `app.agentpilot.tours360` |
+| AASA paths | `/tours/create/*` under `{TEAMID}.app.agentpilot.tours360` |
+| assetlinks | one statement for `app.agentpilot.tours360`; fingerprints from `DEEPLINK_TOURS_ANDROID_SHA256` (empty by default) |
+| Store pages | `DEEPLINK_TOURS_APP_STORE_URL`, `DEEPLINK_TOURS_PLAY_STORE_URL` (empty by default) |
+| Web link on the fallback page | `DEEPLINK_TOURS_WEB_LINK_TEMPLATE`, default `https://tours.360ghar.com/tours/create?property_id={id}` |
+
+Rules:
+
+- The tours app declares `api.360ghar.com` (iOS `applinks:api.360ghar.com`;
+  Android host `api.360ghar.com` with path prefix `/tours/`). The backend
+  serves the verification files and `/tours/create/*` on that host, so the
+  tours link needs no reverse proxy (§7 applies to the other apps only).
+- The bundle id, package, store pages and web link template are read once,
+  when the registry module is imported. A change needs a restart. An empty
+  bundle id or package gives the default value. The fingerprints are read for
+  each request.
+- When both store settings are empty, the fallback page has no "Get the App"
+  button. Its text then says to continue on the website.
+- `{id}` in the web link template becomes the percent-encoded identifier. The
+  template is filled with a plain replace, so other braces stay as they are.
+- The fallback routes are `include_in_schema=False`, so `docs/openapi.json`
+  does not change.
 
 ---
 
@@ -138,13 +173,18 @@ functions), and **routers** (HTTP surface).
   SHA-256 fingerprints).
 - `EntityPattern` — a shareable entity (`entity` URL segment, description,
   `public` flag).
-- `APP_REGISTRY` — the tuple of all four `AppLinkConfig`s.
+- `APP_REGISTRY` — the tuple of all five `AppLinkConfig`s. The tours entry is
+  built by `build_tours_app(settings)` inside the tuple: the lookups
+  (`get_app`, `get_app_for_path`, the redirect routes) are built once from the
+  tuple, so an entry added later is not found.
 
 Helper logic on `AppLinkConfig`:
 
 - `https_path(entity, id)` → `/{path_prefix}/{entity}/{id}` (prefix omitted for
   the flagship app, e.g. `/p/42`).
 - `scheme_url(entity, id)` → `{scheme}://{entity}/{id}` (e.g. `estate360://property/42`).
+- `web_link(id)` → the app's `web_link_template` with `{id}` percent-encoded,
+  or `""` when the app has no template.
 - `aasa_paths()` → `["/{prefix}/*"]` for namespaced apps, or one glob per
   top-level entity (`/p/*`, `/property/*`) for the flagship app.
 
@@ -169,7 +209,7 @@ cacheable.
 |----------|---------|-------------|
 | `build_assetlinks()` | `list[dict]` | One Android Digital Asset Links statement per package across all apps. Packages without configured fingerprints are still emitted (with an empty fingerprint list); Android only verifies packages that have at least one real fingerprint. |
 | `build_apple_app_site_association()` | `dict` | Combined AASA payload. `appID` is `{TeamID}.{bundleId}`; paths come from `aasa_paths()`. Apps flagged `use_webcredentials` are added to the `webcredentials` block. |
-| `render_fallback_page(app, entity, identifier)` | `str` (HTML) | Smart fallback page (spinner, custom-scheme launch attempt, store/website buttons). All interpolated values are HTML-escaped; values injected into inline JS are `json.dumps`-encoded to prevent `</script>` breakout. |
+| `render_fallback_page(app, entity, identifier)` | `str` (HTML) | Smart fallback page (spinner, custom-scheme launch attempt, store/website buttons). The website button uses `web_link(id)` when the app has a template, else the canonical HTTPS path. An app with no Play or App Store URL gets no store button, and the script skips the button when it is absent. All interpolated values are HTML-escaped; values injected into inline JS are `json.dumps`-encoded to prevent `</script>` breakout. |
 
 `GeneratedLink` carries `app`, `entity`, `identifier`, `url` (canonical HTTPS
 App/Universal Link), `scheme_url` (custom-scheme launch), and `web_fallback_url`
@@ -309,7 +349,8 @@ with **no** file extension, per Apple's requirement.
       { "appID": "TEAMID.com.the360ghar.ghar360", "paths": ["/p/*", "/property/*"] },
       { "appID": "TEAMID.com.the360ghar.estateApp", "paths": ["/estate/*"] },
       { "appID": "TEAMID.com.the360ghar.flatmates360", "paths": ["/flatmates/*"] },
-      { "appID": "TEAMID.com.the360ghar.stays_app", "paths": ["/stays/*"] }
+      { "appID": "TEAMID.com.the360ghar.stays_app", "paths": ["/stays/*"] },
+      { "appID": "TEAMID.app.agentpilot.tours360", "paths": ["/tours/create/*"] }
     ]
   },
   "webcredentials": {
@@ -334,6 +375,7 @@ Explicit, registry-derived routes returning an HTML fallback page
 | `GET /estate/{entity}/{identifier}` | 360 Estate (`apply`/`property`/`task`/`tenant`/`lease`) |
 | `GET /flatmates/{entity}/{identifier}` | 360 FlatMates (`listing`/`chat`) |
 | `GET /stays/{entity}/{identifier}` | 360 Stays (`listing`/`chat`) |
+| `GET /tours/create/{identifier}` | 360 Tours (`identifier` is a property id or `new`) |
 
 ```
 GET /estate/property/42  →  200 text/html  (spinner + estate360://property/42 launch + store/web buttons)
@@ -358,6 +400,12 @@ All settings live in `app/core/config.py` (`Settings`) and `.env.example`.
 | `DEEPLINK_ESTATE_ANDROID_SHA256` | _(empty)_ | SHA-256 fingerprint(s) for 360 Estate. |
 | `DEEPLINK_FLATMATES_ANDROID_SHA256` | _(empty)_ | SHA-256 fingerprint(s) for 360 FlatMates. |
 | `DEEPLINK_STAYS_ANDROID_SHA256` | _(empty)_ | SHA-256 fingerprint(s) for 360 Stays. |
+| `DEEPLINK_TOURS_IOS_BUNDLE_ID` | `app.agentpilot.tours360` | iOS bundle id of 360 Tours (AASA `appID`). |
+| `DEEPLINK_TOURS_ANDROID_PACKAGE` | `app.agentpilot.tours360` | Android package of 360 Tours (assetlinks). |
+| `DEEPLINK_TOURS_ANDROID_SHA256` | _(empty)_ | SHA-256 fingerprint(s) for 360 Tours. |
+| `DEEPLINK_TOURS_APP_STORE_URL` | _(empty)_ | App Store page of 360 Tours. |
+| `DEEPLINK_TOURS_PLAY_STORE_URL` | _(empty)_ | Play Store page of 360 Tours. No store button when both store settings are empty. |
+| `DEEPLINK_TOURS_WEB_LINK_TEMPLATE` | `https://tours.360ghar.com/tours/create?property_id={id}` | "View on Website" link of the tours fallback page. Empty: the canonical HTTPS path. |
 
 Each fingerprint setting maps to an app via the registry's `fingerprint_setting`
 attribute. Multiple fingerprints per app are allowed (comma-separated) — useful
@@ -390,7 +438,10 @@ comma-separated, to the app's `DEEPLINK_*_ANDROID_SHA256` setting.
 
 ## 7. Deployment / DNS (CRITICAL)
 
-The backend runs at **`api.360ghar.com`**, but every app declares
+This section applies to the four 360Ghar apps of §3. The 360 Tours app
+declares `api.360ghar.com` and needs no proxy (§3.1).
+
+The backend runs at **`api.360ghar.com`**, but the four 360Ghar apps declare
 **`the360ghar.com`** (plus `www.` / `app.`, per app). Android App Links and iOS
 Universal Links verify against the **exact host(s) declared in the app**, and
 the OS fetches the verification files from that host:
@@ -403,8 +454,8 @@ https://the360ghar.com/.well-known/apple-app-site-association
 Therefore those `.well-known` files **and** the claimed link paths
 (`/p/*`, `/property/*`, `/estate/*`, `/flatmates/*`, `/stays/*`) **must
 be served by this backend on `the360ghar.com`** (and the relevant subdomains).
-Serving them only on `api.360ghar.com` will not verify, because no app declares
-`api.360ghar.com`.
+Serving them only on `api.360ghar.com` will not verify for these apps, because
+none of them declares `api.360ghar.com`.
 
 There are two ways to satisfy this:
 
@@ -543,6 +594,11 @@ but requires coordinated re-releases and breaks existing shared links that use
   accounts, the service needs a per-app Team ID (e.g. an optional
   `team_id` override on `AppLinkConfig` and a per-app `DEEPLINK_*_TEAM_ID`
   setting) so each `appID` uses the correct prefix.
+- **360 Tours not verified on a device (NOT-RUN).** `DEEPLINK_TOURS_ANDROID_SHA256`
+  and both store settings are empty, so Android does not verify the tours
+  link, and the fallback page has no store button. Set the Play App Signing
+  SHA-256 and the store pages when the app is in the stores, then test
+  `https://api.360ghar.com/tours/create/new` on real devices.
 - **Android fingerprints unset for Estate / FlatMates / Stays.** Their
   `assetlinks.json` statements are emitted with empty fingerprint arrays and will
   not verify until the real SHA-256 values are configured.

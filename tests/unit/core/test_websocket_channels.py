@@ -1,13 +1,15 @@
-"""WebSocket channels: first-frame auth, close codes and typed frame shapes.
+"""WebSocket channels: first-frame auth, close codes, row polling and typed frame shapes.
 
-The DB session, token verification and job lookup are patched, so these run
-without a database.
+The DB sessions, token verification, job lookup and the finished-jobs query
+are patched, so these run without a database. The poll loops themselves are
+covered in ``test_websocket_job_polling.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -41,8 +43,16 @@ class _FakeSession:
 
 
 def _fake_session_factory() -> _FakeSession:
-    """The WebSocket handler opens ``AsyncSessionLocal()`` directly, not via Depends."""
+    """The handlers open ``AsyncSessionLocal()`` (auth) and ``_poll_session_factory()`` (reads)."""
     return _FakeSession()
+
+
+def _sessions():
+    """Patch both session factories. ``_poll_session_factory`` is bound at import."""
+    return (
+        patch(f"{MODULE}.AsyncSessionLocal", _fake_session_factory),
+        patch(f"{MODULE}._poll_session_factory", _fake_session_factory),
+    )
 
 
 @pytest.fixture
@@ -57,8 +67,10 @@ def _job(status: str = "processing", progress: int = 40) -> SimpleNamespace:
 
 
 def test_job_channel_authenticates_with_first_frame(client):
+    auth_sessions, poll_sessions = _sessions()
     with (
-        patch(f"{MODULE}.AsyncSessionLocal", _fake_session_factory),
+        auth_sessions,
+        poll_sessions,
         patch(f"{MODULE}.resolve_websocket_user_id", AsyncMock(return_value=7)),
         patch(f"{MODULE}.tour_ai.get_ai_job", AsyncMock(return_value=_job())),
         client.websocket_connect("/ws/jobs/job-1") as ws,
@@ -104,8 +116,10 @@ def test_invalid_token_closes_with_4001(client):
 
 
 def test_unknown_job_closes_with_4004(client):
+    auth_sessions, poll_sessions = _sessions()
     with (
-        patch(f"{MODULE}.AsyncSessionLocal", _fake_session_factory),
+        auth_sessions,
+        poll_sessions,
         patch(f"{MODULE}.resolve_websocket_user_id", AsyncMock(return_value=7)),
         patch(
             f"{MODULE}.tour_ai.get_ai_job", AsyncMock(side_effect=HTTPException(status_code=404))
@@ -118,32 +132,38 @@ def test_unknown_job_closes_with_4004(client):
     assert exc_info.value.code == 4004
 
 
-def test_snapshot_reflects_update_landed_during_connect_gap(client):
-    """An update landing between the pre-check and registration is not lost.
-
-    The endpoint re-reads the job inside the manager send-lock, so the first
-    frame carries the fresh state instead of the stale pre-check snapshot.
-    """
+def test_job_channel_pushes_a_change_found_by_the_poll(client):
+    """After the snapshot, the route reads the job row on each tick and sends a changed state."""
+    auth_sessions, poll_sessions = _sessions()
     with (
-        patch(f"{MODULE}.AsyncSessionLocal", _fake_session_factory),
+        auth_sessions,
+        poll_sessions,
+        patch(f"{MODULE}.JOB_POLL_INTERVAL_S", 0.01),
         patch(f"{MODULE}.resolve_websocket_user_id", AsyncMock(return_value=7)),
         patch(
             f"{MODULE}.tour_ai.get_ai_job",
-            AsyncMock(side_effect=[_job("processing"), _job("completed", progress=100)]),
-        ),
+            AsyncMock(side_effect=[_job("processing"), _job("processing"), _job("completed", 100)]),
+        ) as get_job,
         client.websocket_connect("/ws/jobs/job-1") as ws,
     ):
         ws.send_text(json.dumps({"type": "auth", "token": "good-token"}))
-        frame = json.loads(ws.receive_text())
+        snapshot = json.loads(ws.receive_text())
+        change = json.loads(ws.receive_text())
 
-    assert frame["data"]["status"] == "completed"
-    assert frame["data"]["progress"] == 100
+    assert snapshot["data"]["status"] == "processing"
+    assert change["type"] == "job_update"
+    assert change["data"]["status"] == "completed"
+    assert change["data"]["progress"] == 100
+    # The poll stops after a final state: no read after the completed one.
+    assert get_job.await_count == 3
 
 
-def test_job_removed_between_reads_closes_with_4004(client):
-    """The job disappearing after the pre-check still closes with 4004."""
+def test_job_removed_during_the_poll_closes_with_4004(client):
+    auth_sessions, poll_sessions = _sessions()
     with (
-        patch(f"{MODULE}.AsyncSessionLocal", _fake_session_factory),
+        auth_sessions,
+        poll_sessions,
+        patch(f"{MODULE}.JOB_POLL_INTERVAL_S", 0.01),
         patch(f"{MODULE}.resolve_websocket_user_id", AsyncMock(return_value=7)),
         patch(
             f"{MODULE}.tour_ai.get_ai_job",
@@ -152,9 +172,25 @@ def test_job_removed_between_reads_closes_with_4004(client):
         client.websocket_connect("/ws/jobs/job-1") as ws,
     ):
         ws.send_text(json.dumps({"type": "auth", "token": "good-token"}))
+        assert json.loads(ws.receive_text())["type"] == "job_update"
         with pytest.raises(WebSocketDisconnect) as exc_info:
             ws.receive_text()
     assert exc_info.value.code == 4004
+
+
+def test_job_channel_answers_ping(client):
+    auth_sessions, poll_sessions = _sessions()
+    with (
+        auth_sessions,
+        poll_sessions,
+        patch(f"{MODULE}.resolve_websocket_user_id", AsyncMock(return_value=7)),
+        patch(f"{MODULE}.tour_ai.get_ai_job", AsyncMock(return_value=_job())),
+        client.websocket_connect("/ws/jobs/job-1") as ws,
+    ):
+        ws.send_text(json.dumps({"type": "auth", "token": "good-token"}))
+        ws.receive_text()  # snapshot
+        ws.send_text("ping")
+        assert ws.receive_text() == "pong"
 
 
 @pytest.mark.asyncio
@@ -194,14 +230,50 @@ def test_tour_channel_is_not_mounted():
 
 
 def test_user_channel_sends_connected_frame(client):
+    auth_sessions, poll_sessions = _sessions()
     with (
-        patch(f"{MODULE}.AsyncSessionLocal", _fake_session_factory),
+        auth_sessions,
+        poll_sessions,
         patch(f"{MODULE}.resolve_websocket_user_id", AsyncMock(return_value=7)),
+        patch(f"{MODULE}._db_now", AsyncMock(return_value=datetime(2026, 12, 17, tzinfo=UTC))),
         client.websocket_connect("/ws/user") as ws,
     ):
         ws.send_text(json.dumps({"type": "auth", "token": "good-token"}))
         frame = json.loads(ws.receive_text())
     assert frame["type"] == "connected"
+
+
+def test_user_channel_sends_job_notices_from_the_poll(client):
+    finished = SimpleNamespace(
+        id="job-9",
+        status="completed",
+        error_message=None,
+        completed_at=datetime(2026, 12, 17, 9, 30, tzinfo=UTC),
+    )
+    auth_sessions, poll_sessions = _sessions()
+    with (
+        auth_sessions,
+        poll_sessions,
+        patch(f"{MODULE}.USER_JOB_POLL_INTERVAL_S", 0.01),
+        patch(f"{MODULE}.resolve_websocket_user_id", AsyncMock(return_value=7)),
+        patch(f"{MODULE}._db_now", AsyncMock(return_value=datetime(2026, 12, 17, tzinfo=UTC))),
+        patch(f"{MODULE}._read_finished_jobs", AsyncMock(return_value=[finished])),
+        client.websocket_connect("/ws/user") as ws,
+    ):
+        ws.send_text(json.dumps({"type": "auth", "token": "good-token"}))
+        assert json.loads(ws.receive_text())["type"] == "connected"
+        notice = json.loads(ws.receive_text())
+
+    assert notice == {
+        "type": "notification",
+        "data": {
+            "id": "job-9",
+            "type": "job_completed",
+            "title": "Processing complete",
+            "message": "Your tour job has finished.",
+            "created_at": "2026-12-17T09:30:00Z",
+        },
+    }
 
 
 def test_auth_frame_rejects_unknown_keys():

@@ -19,6 +19,7 @@ from app.core.exceptions import (
     ForbiddenException,
     PropertyNotFoundException,
     PropertyOwnershipError,
+    TourNotFoundException,
 )
 from app.models.properties import Property
 from app.models.tours import Scene, Tour
@@ -32,6 +33,24 @@ def _ensure_tour_ownership(tour: Tour, user_id: int, action: str = "access") -> 
     """Raise 403 if user doesn't own the tour."""
     if tour.user_id != user_id:
         raise ForbiddenException(detail=f"You don't have permission to {action} this tour")
+
+
+async def get_owned_live_tour(
+    db: AsyncSession, tour_id: str, user_id: int, *, lock: bool = False
+) -> Tour:
+    """The caller's tour, not deleted. Any other tour is 404 (no existence leak).
+
+    ``lock=True`` takes ``FOR UPDATE`` on the tour row until the transaction ends.
+    """
+    query = select(Tour).where(
+        Tour.id == tour_id, Tour.user_id == user_id, Tour.deleted_at.is_(None)
+    )
+    if lock:
+        query = query.with_for_update()
+    tour = (await db.execute(query)).scalar_one_or_none()
+    if tour is None:
+        raise TourNotFoundException()
+    return tour
 
 
 def _ensure_scene_ownership(scene: Scene, user_id: int, action: str = "access") -> None:

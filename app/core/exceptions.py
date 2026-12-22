@@ -78,6 +78,18 @@ class ConflictException(BaseAPIException):
     detail = "Resource conflict"
 
 
+class SceneNotReadyError(ConflictException):
+    """The scene has no image yet: its pano_derive job has not ended (HTTP 409)."""
+    error_code = "SCENE_NOT_READY"
+    detail = "The scene image is not ready yet. Try again when processing ends."
+
+
+class TourUnderModerationError(ConflictException):
+    """Moderation flagged or rejected the tour, so it cannot be duplicated (HTTP 409)."""
+    error_code = "TOUR_UNDER_MODERATION"
+    detail = "A tour that moderation flagged or rejected cannot be duplicated."
+
+
 class BadRequestException(BaseAPIException):
     """Bad request exception"""
     status_code = status.HTTP_400_BAD_REQUEST
@@ -119,6 +131,17 @@ class FileTooLargeException(BaseAPIException):
     status_code = status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
     error_code = "FILE_TOO_LARGE"
     detail = "File too large"
+
+
+class QuotaExceededError(BaseAPIException):
+    """The user has too few tour credits for a job (HTTP 402).
+
+    ``details`` holds ``reason``, ``job_type``, ``cost``, ``balance``, ``tier``,
+    ``monthly_grant``, ``period`` and ``resets_at`` (see app/services/tour_credits/).
+    """
+    status_code = status.HTTP_402_PAYMENT_REQUIRED
+    error_code = "QUOTA_EXCEEDED"
+    detail = "Not enough tour credits"
 
 
 class InvalidFileException(BadRequestException):

@@ -73,6 +73,7 @@ def test_client(app):
         ("estate", "360 Estate", "estate", "estate360"),
         ("flatmates", "360 FlatMates", "flatmates", "com.the360ghar.flatmates360"),
         ("stays", "360 Stays", "stays", "stays360"),
+        ("tours", "360 Tours", "tours", "tours360"),
     ],
 )
 def test_get_app_known_keys(key, name, prefix, scheme):
@@ -99,6 +100,8 @@ def test_get_app_unknown_returns_none():
         ("/flatmates/listing/7", "flatmates", "listing", "7"),
         ("/flatmates/chat/3", "flatmates", "chat", "3"),
         ("/stays/listing/x", "stays", "listing", "x"),
+        ("/tours/create/new", "tours", "create", "new"),
+        ("/tours/create/42", "tours", "create", "42"),
     ],
 )
 def test_get_app_for_path_resolves(path, exp_key, exp_entity, exp_id):
@@ -250,7 +253,7 @@ def test_build_assetlinks_legacy_flatmates_uses_own_fingerprint_when_set(monkeyp
 def test_aasa_details_structure_and_team_id():
     aasa = build_apple_app_site_association()
     details = aasa["applinks"]["details"]
-    assert len(details) == 4
+    assert len(details) == 5
     for d in details:
         assert d["appID"].startswith(f"{EXPECTED_TEAM_ID}.")
         assert isinstance(d["paths"], list) and d["paths"]
@@ -289,14 +292,16 @@ def test_aasa_paths_match_expected_globs():
         "/stays/listing/*",
         "/stays/chat/*",
     }
+    assert _paths_for_bundle(aasa, "app.agentpilot.tours360") == ["/tours/create/*"]
 
 
 def test_aasa_webcredentials_includes_all_apps():
     aasa = build_apple_app_site_association()
     apps = aasa["webcredentials"]["apps"]
-    # Every app's iOS bundle id is registered in the webcredentials block so
-    # iOS Password AutoFill / Sign in with Apple can pair the native app with
-    # the web domain the entitlements file declares.
+    # Every app with ``use_webcredentials=True`` is registered in the
+    # webcredentials block so iOS Password AutoFill / Sign in with Apple can
+    # pair the native app with the web domain the entitlements file declares.
+    # The 360 Tours app does not use webcredentials, so it is not in the set.
     assert set(apps) == {
         f"{EXPECTED_TEAM_ID}.com.the360ghar.ghar360",
         f"{EXPECTED_TEAM_ID}.com.the360ghar.estateApp",
@@ -399,7 +404,7 @@ def test_wellknown_aasa(test_client):
     assert "application/json" in resp.headers["content-type"]
     data = resp.json()
     assert "applinks" in data
-    assert len(data["applinks"]["details"]) == 4
+    assert len(data["applinks"]["details"]) == 5
 
 
 def test_fallback_page_rejects_empty_identifier(test_client):

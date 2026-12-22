@@ -19,6 +19,7 @@ This repository uses repo-local docs as the source of truth for contributors and
 - [Testing Contract](docs/testing-contract.md)
 - [Terminology And Ownership](docs/terminology-and-ownership.md)
 - [Machine Contract Inventory](docs/repo-contract.json)
+- [Tours v2 Foundations](docs/tours-v2.md) (job queue, worker, GPU contract, R2, tiles, credits, schema v2)
 
 ## Build And Validation
 
@@ -39,6 +40,7 @@ uv run pytest tests/ -v         # needs a local Postgres+PostGIS+pgvector at TES
 ```bash
 uv run python run.py                                                  # Primary (recommended) — uses uv's managed venv
 uv run fastapi dev app/main.py --host 0.0.0.0 --port 3600             # Hot reload via FastAPI CLI
+uv run python -m app.worker                                           # Tour job worker (ai_jobs queue); see docs/tours-v2.md
 ```
 
 > **Note:** This project uses `uv` for dependency management. Dependencies are declared in `pyproject.toml` and locked in `uv.lock`. **Always prefix commands with `uv run`** — running `python run.py` or `fastapi dev` directly uses the system Python which lacks project dependencies (e.g., `pgvector`) and will fail with `ModuleNotFoundError`.
@@ -125,6 +127,7 @@ Copy `.env.example` to `.env` and configure. Key variable groups:
 - **Blog Auto-Publish**: `AUTO_BLOG_ENABLED`, `AUTO_BLOG_CRON`
 - **Serverless/Scale-to-Zero**: `SERVERLESS_ENABLED` (skips schedulers, in-memory cache fallback); DB pooling is separate (`DB_USE_NULL_POOL`, `DB_POOLER_CLIENT_BUDGET`)
 - **CORS Override**: `CORS_ORIGINS_STR` (comma-separated, overrides default `CORS_ORIGINS` list)
+- **Tours v2**: `WORKER_*`, `JOB_*`, `DB_RESERVED_CLIENT_SLOTS`, `TOUR_CREDITS_GRANT_*`, `R2_*`, `GPU_BACKEND`, `MODAL_*`, `GPU_WEBHOOK_SECRET`, `WORLD_PROVIDER`, `DEEPLINK_TOURS_*` (see `docs/tours-v2.md`)
 
 ### CI/CD Pipeline
 GitHub Actions (`.github/workflows/tests.yml`) runs on push/PR to `main`/`develop`:
@@ -132,7 +135,8 @@ GitHub Actions (`.github/workflows/tests.yml`) runs on push/PR to `main`/`develo
 2. **lint** — `ruff check app/` and `mypy app/`
 
 ### Deployment
-- **Railway**: `railway.toml` with healthcheck on `/health`, `ON_FAILURE` restart policy
+- **Railway**: `railway.toml` with healthcheck on `/health`, `ON_FAILURE` restart policy (API service only)
+- **Tour job worker**: a second Railway service from the same image, start command `python -m app.worker`, restart `ALWAYS`, no health check, no pre-deploy command. It is set up by hand (Railway does not read Config as Code for a new service); steps and the DB client budget are in `docs/tours-v2.md`
 - **Docker**: `Dockerfile` uses `python:3.12-slim` with `uv sync` entry point
 
 ## Database Migrations
@@ -326,6 +330,15 @@ async def get_properties(
 | Vastu AI analyzer | `app/services/ai/vastu/analyzer.py` |
 | AI agent chat endpoint | `app/api/api_v1/endpoints/agent_chat.py` |
 | Tour AI processing | `app/services/tour_ai/` |
+| Tour job queue, registry, handlers | `app/services/tour_ai/jobs.py`, `job_registry.py`, `handlers.py` |
+| Tour job worker (`python -m app.worker`) | `app/worker/` |
+| Tour credits and quotas | `app/services/tour_credits/` |
+| R2 object storage | `app/services/r2/` |
+| Tour uploads, panorama derive, tiles, media purge | `app/services/tour_media/` |
+| GPU adapter and contract | `app/services/compute/` |
+| GPU worker package (Python 3.13, own image) | `workers/gpu/` |
+| 3D world providers | `app/services/tour_ai/world_providers/` |
+| Tours admin API | `app/api/api_v1/endpoints/tours_admin.py` |
 | Tour service | `app/services/tour/` |
 | Email service | `app/services/email.py` |
 | SMS service | `app/services/sms.py` |
@@ -354,6 +367,8 @@ async def get_properties(
 - Data hub scheduler (`app/services/data_hub_scheduler.py`)
 
 > In serverless mode (`SERVERLESS_ENABLED=True`), all schedulers are skipped to allow scale-to-zero; move cron work to Railway cron jobs.
+
+> Tour AI and tour media jobs do not run in the API process. The API enqueues them on `ai_jobs`; the worker (`python -m app.worker`) runs them. Never add `asyncio.create_task` background work to tour services; register a `JobSpec` instead.
 
 **Shared HTTP clients** (`app/core/http.py`): Three domain-specific `httpx.AsyncClient` singletons for connection reuse. Do not create ephemeral `async with httpx.AsyncClient()` per request — use the shared clients with per-request `timeout=` overrides:
 
@@ -447,7 +462,7 @@ All code must pass `uv run ruff check app/` before commit. The CI pipeline (`lin
 
 **Social entities**: UserMatch, UserConversation, UserMessage, UserBlock, UserReport, AppCatalog, MatchQnAAnswer (enum-enforced string columns via `EnumStringType` with DB-level `CHECK` constraints)
 
-**360 Virtual Tour entities**: Tour, Scene, Hotspot, TourAnalyticsEvent, AIJob, MediaFile, UserSession, TourLocation, SearchIndex, CacheEntry, FloorPlan, TourBranding, CustomDomain, VideoMetadata
+**360 Virtual Tour entities**: Tour, Scene, Hotspot, TourAnalyticsEvent, AIJob, MediaFile, UserSession, TourLocation, SearchIndex, CacheEntry, FloorPlan, TourBranding, CustomDomain, VideoMetadata, TourWorld, PlanModel, TourEntitlement, AICreditLedger
 
 **Property Management entities**: Lease (with termination_date, termination_reason), RentalApplication, RentalApplicationForm, RentCharge, RentPayment, Expense, MaintenanceRequest, Document, InspectionChecklist
 
@@ -513,7 +528,9 @@ All code must pass `uv run ruff check app/` before commit. The CI pipeline (`lin
 - ExperienceLevel: beginner, intermediate, expert
 - `PG_FLATMATE_TYPES` constant: `{PropertyType.pg, PropertyType.flatmate}`
 - AIJobStatus: pending, processing, completed, failed, cancelled
-- AIJobType: scene_analysis, hotspot_generation, floor_plan_processing
+- AIJobType (22 values): analyze_scene, analyze_scenes, generate_description, generate_descriptions, generate_tour, optimize_tour, spatial_connect, analyze_floor_plan, suggest_hotspots, suggest_tour_hotspots, panorama_stitch, pano_derive, tour_media_purge, pano_stitch_v3, floorplan_build, floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint, pano_preprocess
+- Tours v2 enums (AIJobQueue, SceneProvenance, TourSourceMode, TourModerationStatus, WorldKind, WorldFormat, WorldStatus, WorldProvenance, PlanSource, HotspotAutoSource, TourTier, CreditLedgerReason, TourUploadKind): values in `docs/tours-v2.md`
+- Tours v2 P1 enums: TourLocationSource: capture, exif, owner (PG `tour_location_source`); PlanSource adds panoramas; TourUploadKind adds capture_frame (API only); CaptureTrackingBackend: none, imu_pdr, arkit, arcore, coremotion, game_rotation_vector, synthetic (JSON only)
 - CustomDomainVerificationStatus: pending, verified, failed
 - CustomDomainSSLStatus: none, pending, active, failed
 - AgentInteractionType: chat, call, email
@@ -556,7 +573,7 @@ Run with coverage: `pytest tests/ --cov=app --cov-report=html`
 - Role-based access: user, agent, admin
 - Backend does not provide `/api/v1/auth/*` user-session endpoints; clients own login/refresh/logout via Supabase SDK
 - Account deletion: `delete_user_account` in `app/services/user.py` hard-deletes the Supabase Auth user, anonymizes all PII, and soft-deletes the local row. Two routes expose it: **`DELETE /api/v1/users/me`** (canonical, returns 204 No Content) and **`POST /api/v1/auth/delete-account`** (alternate for mobile clients, returns 204). There is no `/users/me/delete` route.
-- Rate limiting: 500 req/min global per IP (sliding window via `app/middleware/rate_limit.py`). Tighter per-route limits applied via `EndpointRateLimiter` on sensitive endpoints (e.g. 60 req/min for the public identifier-status probe). SSE streaming endpoints are exempt (held-open connections would otherwise consume a client's per-IP budget).
+- Rate limiting: 500 req/min global per IP (sliding window via `app/middleware/rate_limit.py`). Tighter per-route limits applied via `EndpointRateLimiter` on sensitive endpoints (e.g. 60 req/min for the public identifier-status probe). SSE streaming endpoints are exempt (held-open connections would otherwise consume a client's per-IP budget). `RateLimitMiddleware.PATH_LIMITS` gives a path its own per-IP limit in its own counter: `/api/v1/webhooks/gpu/events` gets 600 req/min (the GPU worker calls from a few IPs). It is still counted, so a 413 for a large body counts too.
 - Input validation via Pydantic schemas
 - API key validation via `VALID_API_KEYS` setting
 - OAuth 2.1 token storage via CacheManager (Redis/memory backends, `app/services/oauth_token_store.py`)
