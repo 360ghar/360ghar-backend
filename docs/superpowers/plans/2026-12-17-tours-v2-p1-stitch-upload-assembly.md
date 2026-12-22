@@ -364,7 +364,7 @@ pixel convention in the inverse map from a filled cube face.
   - `nadir.py`: `nadir_face_maps(width, face_size) -> (map_x, map_y, inv)`; `fill_nadir(pano, coverage_mask, inpaint, *, face_size=None) -> NadirFill(pano, fill_mask, filled_fraction)`. Face size = width / 4. The mask is the uncovered pixels of the downward cube face (90° FOV). Only masked equirect pixels change.
   - `providers/inpaint.py`: see "Provider interfaces".
 
-- [ ] **Step 1: Write the failing tests.** Synthetic captures from `make_test_pano(2048)` with `PHONE_MAIN`, compose width 1024.
+- [x] **Step 1: Write the failing tests.** Synthetic captures from `make_test_pano(2048)` with `PHONE_MAIN`, compose width 1024.
   - `test_two_degree_noise_recovers_within_half_degree`: `NoiseModel(jitter_deg=2.0, drift_deg=0.0)`; max rotation error over the main component (after `best_fit_rotation` to truth) < 0.5°; `quality.coverage ≥ 0.98`; `passed`.
   - `test_two_degree_noise_pixel_error_below_limit` (design "Verification → Stitch": pixel error against the source panorama). Same capture, `inpaint=None`. Resample the source `make_test_pano(2048)` into the stitch's gauge: `G = best_fit_rotation(truth, rotations)` over the main component; for each output pixel, ray `d` (`equirect_lonlat`, `lonlat_to_rays`) → `G·d` → source lon/lat → `cv2.remap` (linear, wrap). Mean absolute error (0–255, mean over BGR) over the pixels with `coverage_mask` true in rows 10–90 % must be ≤ `PIXEL_MAE_LIMIT = 12.0` (provisional, D30). Record the measured values for seeds 7, 11 and 23 in Surprises. A planning probe with `align_frames` + `compose_equirect` at width 1024 gave 8.78–8.99 (truth-pose compose: 7.60), max main-component error 0.048–0.050° and coverage ≥ 0.9999 (S13).
   - `test_five_degree_outliers_isolated_and_flagged`: `outliers=(3, 12)`, `outlier_deg=5.0`; `{3, 12} ⊆ quality.isolated`; their rotations equal their seeds; `"isolated_frames" in quality.flags`.
@@ -374,10 +374,10 @@ pixel convention in the inverse map from a filled cube face.
   - `test_scale_intrinsics_and_aspect_mismatch`.
   - `test_fill_nadir_only_touches_masked_pixels`, `test_fill_mask_marks_filled_pixels`, `test_no_hole_no_fill`.
   - `test_opencv_inpaint_fills_hole`, `test_lama_slot_unavailable`, `test_get_inpaint_provider_from_settings`.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.** Do not change `align.py` behaviour. Keep `BundleAdjusterReproj` with fixed intrinsics; do not switch to `BundleAdjusterRay`, which the lane goal names, because Ray refines the focal length whatever the mask says (D1).
-- [ ] **Step 4: Run the gates.** `tests tests/unit/services/capture_stitch tests/unit/services/tour_media/providers`, then `lint`, `types`. Record the test times of `test_pipeline_v3.py` in Surprises.
-- [ ] **Step 5: Commit.** `feat(capture-stitch): add stitch v3 pipeline with undistortion, quality block and nadir fill`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.** Do not change `align.py` behaviour. Keep `BundleAdjusterReproj` with fixed intrinsics; do not switch to `BundleAdjusterRay`, which the lane goal names, because Ray refines the focal length whatever the mask says (D1).
+- [x] **Step 4: Run the gates.** `tests tests/unit/services/capture_stitch tests/unit/services/tour_media/providers`, then `lint`, `types`. Record the test times of `test_pipeline_v3.py` in Surprises.
+- [x] **Step 5: Commit.** `feat(capture-stitch): add stitch v3 pipeline with undistortion, quality block and nadir fill`.
 
 ### Task 3: `pano_stitch_v3` job on the CPU queue and the v3 stitch route
 
@@ -647,7 +647,7 @@ pixel convention in the inverse map from a filled cube face.
 ## Progress
 
 - [x] Task 1: schema, enums, result models and admin `user_id` bounds (2026-12-21).
-- [ ] Task 2: stitch v3 pipeline and the inpaint provider.
+- [x] Task 2: stitch v3 pipeline and the inpaint provider.
 - [ ] Task 3: `pano_stitch_v3` job and the v3 stitch route.
 - [ ] Task 4: map anchor.
 - [ ] Task 5: capture sessions to scenes and Android pose data.
@@ -658,6 +658,19 @@ pixel convention in the inverse map from a filled cube face.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T2, 22 December 2026. The compute and provider suites passed 99 tests in 184.29 s.
+  With 25 main-camera images at 480 × 640 and 2° seed noise, the
+  maximum errors for seeds 7, 11 and 23 were 0.04872°, 0.05009° and
+  0.05158°. Coverage was 100% for each. Pixel MAE at 1,024 was
+  9.92265, 10.22466 and 10.23933. Setup took 12.86, 14.55 and
+  12.06 s. The 5° outlier test took 11.13 s. Frames 3 and 12 kept
+  their seed poses and had the isolation flag. In six synthetic
+  replays from the VR CC0 interiors, the alignment gate rejected
+  Lebombo (24% main group) and Small Empty Room 3 (8%), both above
+  99.9% coverage. This test uses one camera centre. It cannot measure
+  parallax. Ruff lint, fresh Python 3.12 mypy and docs passed. Ruff
+  format found old formatting outside the change in core/config.py.
 
 Found while planning (2026-12-21):
 

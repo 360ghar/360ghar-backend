@@ -350,6 +350,11 @@ class Settings(BaseSettings):
     TOUR_CREDITS_GRANT_BUILDER: int = Field(default=1000, ge=0)
     TOUR_CREDITS_GRANT_TEAM: int = Field(default=10000, ge=0)
 
+    # Calibrated phone capture. Both output dimensions are exact integers.
+    TOUR_STITCH_V3_WIDTH: int = Field(default=8192, ge=512, le=16384, multiple_of=2)
+    TOUR_STITCH_V3_MAX_FRAMES: int = Field(default=64, ge=2, le=64)
+    TOUR_INPAINT_PROVIDER: Literal["opencv", "lama"] = "opencv"
+
     # ── GPU jobs (app/services/compute/gpu.py, workers/gpu) ────────────────────
     # disabled: GPU jobs fail without retry and refund their credits.
     # fake: LocalFakeGpuBackend in this process (local runs and tests only).
