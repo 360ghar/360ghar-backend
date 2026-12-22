@@ -1251,11 +1251,16 @@ Rules:
   retries, or `cancelled`), so media can remain.
 - The user cannot cancel the purge, and `/ws/user` sends no notice for it.
   `GET /ai/jobs` lists it.
-- Media jobs that are still running: `pano_derive` checks the tour before
-  and when it writes the scene. A panorama stitch and the scene thumbnail
-  step lock the tour row (`FOR SHARE`) when they write the scene. When the
-  tour was deleted first, they delete their new file and write nothing; when
-  they write first, the delete waits and the purge then deletes their file.
+- A stitch, preprocess or derive worker schedules a separate purge before
+  it writes files. It removes this job under the live tour lock after all
+  writes stop. If the tour was deleted during a write, the job runs as
+  soon as the worker finishes. This also covers a write that saved a file
+  but returned a timeout. If the worker stops unexpectedly, the job runs
+  after 24 hours. It checks for a live tour and live copies before deletion.
+  A cancelled R2 write waits for its storage thread to finish.
+- The older stitch and thumbnail steps check the tour under a shared
+  lock when they write the scene. They discard a new file if the tour was
+  deleted. If they write first, the delete waits for their transaction.
 
 Limits (open items in the plan):
 

@@ -78,6 +78,7 @@ from app.services.tour_media.media_target import (
     lock_media_job,
 )
 from app.services.tour_media.uploads import UPLOAD_RULES
+from app.services.tour_media.write_guard import writing_media
 
 logger = get_logger(__name__)
 
@@ -524,7 +525,7 @@ async def record_scene_failure(
 
 async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str, Any]:
     store = _object_store()
-    _, prefix = await _load_target(ctx, scene_id, original_key)
+    tour_id, prefix = await _load_target(ctx, scene_id, original_key)
     rev = derive_revision(ctx.job_id)
     base = keys.scene_public_base(prefix, scene_id, rev)
     await _report_progress(ctx, 5)
@@ -541,29 +542,30 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
         content_type=source.content_type,
     )
     try:
-        if (
-            ctx.job_type == AIJobType.pano_preprocess
-            or ctx.payload.get("copy_source_tour_id")
-            or "options" in ctx.payload
-        ):
-            # Imported here: preprocess imports the derive core. A copy must retain the privacy step.
-            from app.services.tour_media.preprocess import process_source
+        async with writing_media(get_bg_session_factory(), ctx.user_id, tour_id, prefix):
+            if (
+                ctx.job_type == AIJobType.pano_preprocess
+                or ctx.payload.get("copy_source_tour_id")
+                or "options" in ctx.payload
+            ):
+                # Imported here: preprocess imports the derive core. A copy must retain the privacy step.
+                from app.services.tour_media.preprocess import process_source
 
-            result = await process_source(
-                ctx, source=source, original=original, store=store, base=base
+                result = await process_source(
+                    ctx, source=source, original=original, store=store, base=base
+                )
+                if ctx.job_type == AIJobType.pano_preprocess:
+                    return result.model_dump(mode="json")
+                return result.derive.model_dump(mode="json")
+            derived = await derive_scene_from_image(
+                ctx,
+                scene_id=scene_id,
+                original=original,
+                image=source.image,
+                intake=source.info,
+                scene_updates=ctx.payload.get("scene_updates"),
             )
-            if ctx.job_type == AIJobType.pano_preprocess:
-                return result.model_dump(mode="json")
-            return result.derive.model_dump(mode="json")
-        derived = await derive_scene_from_image(
-            ctx,
-            scene_id=scene_id,
-            original=original,
-            image=source.image,
-            intake=source.info,
-            scene_updates=ctx.payload.get("scene_updates"),
-        )
-        return derived.model_dump(mode="json")
+            return derived.model_dump(mode="json")
     finally:
         source.image.close()
 

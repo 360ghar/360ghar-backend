@@ -413,6 +413,7 @@
     "tour_media/stitch_v3.py",
     "tour_media/tiles.py",
     "tour_media/uploads.py",
+    "tour_media/write_guard.py",
     "user.py",
     "vector_sync_scheduler.py",
     "visibility.py",

@@ -40,6 +40,7 @@ from app.services.tour_media.preprocess import enqueue_preprocess
 from app.services.tour_media.providers.base import ProviderUnavailableError
 from app.services.tour_media.providers.inpaint import OpenCvInpaintProvider, get_inpaint_provider
 from app.services.tour_media.stitch_frames import read_frames
+from app.services.tour_media.write_guard import writing_media
 
 logger = get_logger(__name__)
 _STITCH_SLOT = asyncio.Semaphore(1)
@@ -318,12 +319,12 @@ async def _run(ctx: JobContext, body: StitchV3Payload) -> None:
         await lock_media_job(db, ctx)
         await _target(db, ctx, body, lock=False)
         await update_job_status(db, ctx.job_id, "processing", 90)
-    stored = (
-        await _save(store, prefix, body.scene_id, ctx.job_id, jpeg, mask)
-        if quality.passed
-        else None
-    )
-    await _finish(ctx, body, quality, stored)
+    if not quality.passed:
+        await _finish(ctx, body, quality, None)
+        return
+    async with writing_media(get_bg_session_factory(), ctx.user_id, body.tour_id, prefix):
+        stored = await _save(store, prefix, body.scene_id, ctx.job_id, jpeg, mask)
+        await _finish(ctx, body, quality, stored)
 
 
 async def run_pano_stitch_v3(ctx: JobContext) -> None:

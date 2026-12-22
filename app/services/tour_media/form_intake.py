@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
 from uuid import uuid4
 
 from fastapi import UploadFile
@@ -12,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictException, ValidationException
 from app.core.logging import get_logger
-from app.core.utils import utc_now
 from app.models.enums import AIJobType, TourSourceMode, TourStatus, TourUploadKind, TourVisibility
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour import (
@@ -26,6 +24,7 @@ from app.services.tour_ai.jobs import enqueue_job
 from app.services.tour_media.intake import PROBE_BYTES, HeaderProbe, IntakeError, probe_header
 from app.services.tour_media.intake_service import attach_panorama
 from app.services.tour_media.uploads import UPLOAD_RULES, check_upload
+from app.services.tour_media.write_guard import retire_cleanup, schedule_cleanup
 
 logger = get_logger(__name__)
 _KIND = TourUploadKind.pano_original
@@ -53,16 +52,6 @@ async def _stage(
     return item, probe, ObjectInfo(key=key, size_bytes=len(data), content_type=mime, etag=None)
 
 
-async def _retire_cleanup(db: AsyncSession, cleanup_id: str) -> None:
-    """Remove the delayed cleanup in the same transaction that makes the tour live."""
-    cleanup = await db.scalar(
-        select(AIJob).where(AIJob.id == cleanup_id, AIJob.status == "pending").with_for_update()
-    )
-    if cleanup is None:
-        raise ConflictException("The upload expired. Try again.", error_code="UPLOAD_EXPIRED")
-    await db.delete(cleanup)
-
-
 async def generate_from_private_images(
     db: AsyncSession, user_id: int, images: list[UploadFile], request: TourGenerationRequest
 ) -> TourGenerationResponse:
@@ -73,20 +62,10 @@ async def generate_from_private_images(
     tid, prefix = str(uuid4()), keys.new_storage_prefix()
     # A lost connection or process must not strand a private original. No tour row
     # is needed for a purge. It will skip the folder if a live tour owns it.
-    cleanup = await enqueue_job(
-        db,
-        user_id=user_id,
-        tour_id=tid,
-        job_type=AIJobType.tour_media_purge,
-        charge=False,
-        payload={"tour_id": tid, "storage_prefix": prefix},
-        run_after=utc_now() + timedelta(days=1),
-    )
-    cleanup_id = cleanup.id
-    await db.commit()  # Release the connection from the enqueue refresh before uploading.
+    cleanup_id = await schedule_cleanup(db, user_id, tid, prefix)
     try:
         inputs = [await _stage(image, store, prefix) for image in images]
-        await _retire_cleanup(db, cleanup_id)
+        await retire_cleanup(db, cleanup_id)
         db.add(
             Tour(
                 id=tid,
@@ -136,7 +115,7 @@ async def generate_from_private_images(
         await db.rollback()
         try:
             await store.delete_prefix(store.private_bucket, keys.tour_root(prefix))
-            await _retire_cleanup(db, cleanup_id)
+            await retire_cleanup(db, cleanup_id)
             await db.commit()
         except Exception:
             await db.rollback()

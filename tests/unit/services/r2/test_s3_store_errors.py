@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections.abc import Iterator
 
 import pytest
@@ -98,3 +100,30 @@ async def test_delete_prefix_raises_when_a_key_stays(store, stub):
 async def test_delete_prefix_refuses_a_short_prefix(store, prefix):
     with pytest.raises(ValueError):
         await store.delete_prefix(BUCKET, prefix)
+
+
+async def test_cancel_awaits_storage_write_before_purge_can_run(store, monkeypatch):
+    started = asyncio.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def put(**kwargs):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(10)
+        finished.set()
+
+    monkeypatch.setattr(store.client, "put_object", put)
+    writing = asyncio.create_task(
+        store.put_bytes(BUCKET, "late.jpg", b"input", content_type="image/jpeg")
+    )
+    await asyncio.wait_for(started.wait(), timeout=10)
+    writing.cancel()
+    try:
+        await asyncio.sleep(0)
+        assert not writing.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await writing
+    assert finished.is_set()

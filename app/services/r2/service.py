@@ -333,7 +333,16 @@ class S3ObjectStore:
         extra: dict[str, Any] = {"ContentType": content_type}
         if cache_control:
             extra["CacheControl"] = cache_control
-        await asyncio.to_thread(self.client.put_object, Bucket=bucket, Key=key, Body=data, **extra)
+        # Cancelling an await does not stop the boto thread. A writer must
+        # drain its last PUT before releasing the tour's cleanup guard.
+        upload = asyncio.create_task(
+            asyncio.to_thread(self.client.put_object, Bucket=bucket, Key=key, Body=data, **extra)
+        )
+        try:
+            await asyncio.shield(upload)
+        except asyncio.CancelledError:
+            await asyncio.gather(upload, return_exceptions=True)
+            raise
 
     async def get_bytes(self, bucket: str, key: str, *, max_bytes: int) -> bytes:
         from botocore.exceptions import ClientError
