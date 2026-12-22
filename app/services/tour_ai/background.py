@@ -268,6 +268,13 @@ async def _run_tour_generation(
             from app.services.tour import get_tour
 
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+            if "preprocess_ids" in options:
+                from app.services.tour_media.form_intake import checked_web_images
+
+                options = dict(options)
+                options["checked_images"] = await checked_web_images(
+                    db, tour_id, user_id, options["preprocess_ids"]
+                )
             provider = await _get_ai_provider_safe()
 
             # Ready scenes only: a scene without an image waits for its derive job.

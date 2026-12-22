@@ -395,6 +395,7 @@
     "tour_credits/service.py",
     "tour_media/copies.py",
     "tour_media/derive.py",
+    "tour_media/form_intake.py",
     "tour_media/intake.py",
     "tour_media/intake_service.py",
     "tour_media/media_target.py",

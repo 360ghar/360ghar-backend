@@ -24,7 +24,7 @@ from app.schemas.tour_intake import (
     SceneBatchItem,
 )
 from app.schemas.tour_pipeline import ScenePreprocessOptions
-from app.services.r2 import ObjectNotFoundError, get_object_store
+from app.services.r2 import ObjectInfo, ObjectNotFoundError, get_object_store
 from app.services.r2.service import ObjectStoreError
 from app.services.tour_media.intake import PROBE_BYTES, HeaderProbe, IntakeError, probe_header
 from app.services.tour_media.preprocess import enqueue_preprocess
@@ -80,7 +80,6 @@ async def create_scene_from_upload(
     """Probe the private object, lock the live tour, then attach and queue in one transaction."""
     # Imported here: app.services.tour imports tour_ai, which imports tour_media.
     from app.services.tour import get_scene
-    from app.services.tour.locations import record_location
 
     store = get_object_store()
     key = data.original_key
@@ -93,7 +92,6 @@ async def create_scene_from_upload(
         raise UploadNotInStorageError() from exc
     except IntakeError as exc:
         raise ValidationException(exc.message, error_code=exc.code) from exc
-    meta = _capture_meta(data, probe)
     await get_owned_tour(db, tour_id, user_id, lock=True)
     # Serialize against abort and reject a replacement between the probe and the lock.
     current = await store.head(store.private_bucket, key)
@@ -105,6 +103,28 @@ async def create_scene_from_upload(
         await db.commit()
         return scene, existing
 
+    pending, job = await attach_panorama(
+        db, tour_id=tour_id, user_id=user_id, data=data, probe=probe, info=info
+    )
+    scene_id = pending.id
+    await db.commit()
+    return await get_scene(db, scene_id, user_id), job
+
+
+async def attach_panorama(
+    db: AsyncSession,
+    *,
+    tour_id: str,
+    user_id: int,
+    data: SceneFromUpload,
+    probe: HeaderProbe,
+    info: ObjectInfo,
+) -> tuple[Scene, AIJob]:
+    """Add one private image. The caller owns the tour lock and commits the jobs together."""
+    from app.services.tour.locations import record_location
+
+    meta = _capture_meta(data, probe)
+    key = data.original_key
     gps = probe.gps
     if gps:
         await record_location(
@@ -148,8 +168,9 @@ async def create_scene_from_upload(
         original_key=key,
         options=data.preprocess or ScenePreprocessOptions(),
         intake=probe.info.payload() if probe.info else None,
+        commit=False,
     )
-    return await get_scene(db, scene_id, user_id), job
+    return pending, job
 
 
 async def create_scenes_from_uploads(

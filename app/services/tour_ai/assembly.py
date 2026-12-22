@@ -232,6 +232,11 @@ async def run_assembly_v2(
     tour_id, owner = tour.id, tour.user_id
     scenes, skipped = await _inputs(db, tour_id, options.get("skip_processing_scenes", False))
     snapshot = {scene.id: (scene.image_url, vision_image_url(scene)) for scene in scenes}
+    checked = options.get("checked_images")
+    if checked is not None and (
+        skipped or snapshot != {sid: (url, url) for sid, url in checked.items()}
+    ):
+        raise ConflictException("The uploaded scenes changed. Start assembly again.")
     apply = options.get("apply_to_scenes", True)
     do_links = apply and options.get("hotspots", True) and len(scenes) > 1
     do_plan = apply and options.get("plan", True)

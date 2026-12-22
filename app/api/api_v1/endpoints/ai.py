@@ -46,6 +46,7 @@ from app.schemas.user import User as UserSchema
 from app.services import tour_ai, tour_credits
 from app.services.storage import storage_service
 from app.services.tour_ai.assembly import enqueue_assembly
+from app.services.tour_media.form_intake import generate_from_private_images
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -223,7 +224,23 @@ async def generate_tour(
     async with session_factory() as credit_db:
         await tour_credits.assert_can_afford(credit_db, current_user.id, AIJobType.generate_tour)
 
-    # Upload images to storage
+    tour_title = title if title else f"AI Generated Tour ({len(images)} scenes)"
+    options = TourGenerationRequest(
+        title=tour_title,
+        description=description,
+        generate_titles=generate_titles,
+        generate_descriptions=generate_descriptions,
+        suggest_hotspots=suggest_hotspots and not spatial,
+        spatial=spatial,
+        assembly=assembly,
+        apply_to_scenes=apply_to_scenes,
+        language=language,
+    )
+    if assembly == "v2":
+        async with session_factory() as db:
+            return await generate_from_private_images(db, current_user.id, images, options)
+
+    # Keep the original v1 upload contract.
     upload_results = await storage_service.upload_batch(
         images,
         db=None,
@@ -251,24 +268,7 @@ async def generate_tour(
     if not image_urls:
         raise HTTPException(status_code=500, detail="Failed to upload images")
 
-    # Generate a default title if not provided
-    tour_title = title if title else f"AI Generated Tour ({len(images)} scenes)"
-
-    # Create TourGenerationRequest with uploaded image URLs.
-    # spatial=True uses vision-based doorway detection; when spatial is off, the
-    # naive suggest_hotspots fallback is used only if suggest_hotspots is set.
-    payload = TourGenerationRequest(
-        title=tour_title,
-        description=description,
-        image_urls=image_urls,
-        generate_titles=generate_titles,
-        generate_descriptions=generate_descriptions,
-        suggest_hotspots=suggest_hotspots and not spatial,
-        spatial=spatial,
-        assembly=assembly,
-        apply_to_scenes=apply_to_scenes,
-        language=language,
-    )
+    payload = options.model_copy(update={"image_urls": image_urls})
 
     try:
         async with session_factory() as db:
