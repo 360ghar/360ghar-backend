@@ -407,3 +407,17 @@ async def test_new_metadata_cannot_spoof_privileged_or_unknown_values(user_clien
     sid = (await create(user_client))["id"]
     bad = await user_client.post(f"{URL}/{sid}/complete", json={"replace": [duplicate, duplicate]})
     assert bad.status_code == 422
+
+
+async def test_capture_accepts_the_property_bigint_range(user_client, db_session, test_property):
+    test_property.id = 2**31 + 21
+    await db_session.flush()
+    created = await create(user_client, property_id=test_property.id)
+    tour = await db_session.get(Tour, created["tour_id"])
+    assert tour.property_id == test_property.id
+
+
+@pytest.mark.parametrize("invalid", [True, 0, 2**63])
+async def test_capture_rejects_invalid_property_ids(user_client, invalid):
+    response = await user_client.post(URL, json={"title": "Study", "property_id": invalid})
+    assert response.status_code == 422, response.text

@@ -10,6 +10,7 @@ from app.models.enums import TourLocationSource
 from app.schemas.base import PatchModel, UtcDateTime, WriteModel
 from app.schemas.tour_assets import ScenePosition
 
+LinkedPropertyId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
 Heading = Annotated[float, Field(ge=0, lt=360, allow_inf_nan=False)]
@@ -132,7 +133,7 @@ class ScenePositionsResponse(BaseModel):
 class TourPropertyLinkPut(WriteModel):
     """Use an explicit null to unlink."""
 
-    property_id: Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)] | None
+    property_id: LinkedPropertyId | None
 
 
 class TourPropertyLinkResponse(BaseModel):

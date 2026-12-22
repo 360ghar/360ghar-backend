@@ -41241,7 +41241,7 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 2147483647.0,
+                "maximum": 9.223372036854776e+18,
                 "exclusiveMinimum": 0.0
               },
               {

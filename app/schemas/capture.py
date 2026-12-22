@@ -23,7 +23,7 @@ from app.models.enums import (
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
 from app.schemas.stitch_v3 import FrameDistortion, FrameExposure, FrameTarget, FrameWhiteBalance
 from app.schemas.tour_assets import CaptureMeta, Finite
-from app.schemas.tour_geo import CaptureLocation, Heading
+from app.schemas.tour_geo import CaptureLocation, Heading, LinkedPropertyId
 
 # ---------------------------------------------------------------------------
 # Nested plan / metadata (write bodies: unknown keys give 422)
@@ -173,7 +173,7 @@ class CaptureProcessing(BaseModel):
 
 class CaptureSessionCreate(WriteModel):
     tour_id: str | None = Field(default=None, min_length=1, max_length=36)
-    property_id: int | None = Field(default=None, gt=0, le=PG_INT4_MAX)
+    property_id: LinkedPropertyId | None = None
     capture_meta: CaptureSessionMeta | None = None
     location: CaptureLocation | None = None
     title: str = Field(..., min_length=1, max_length=255)
