@@ -377,6 +377,7 @@
     "tour_ai/assembly_links.py",
     "tour_ai/background.py",
     "tour_ai/daytona_service.py",
+    "tour_ai/doorway_angles.py",
     "tour_ai/floor_plan_ai.py",
     "tour_ai/geometry_links.py",
     "tour_ai/handlers.py",

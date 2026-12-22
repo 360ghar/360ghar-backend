@@ -20,7 +20,7 @@ from app.core.exceptions import ConflictException, SceneNotReadyError, TourNotFo
 from app.models.enums import AIJobType
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour import TourAssembleRequest, merge_ai_scene_metadata
-from app.schemas.tour_assets import ALLOWED_FRAME_HOSTS
+from app.schemas.tour_assets import ALLOWED_FRAME_HOSTS, PanoCoverage
 from app.schemas.tour_pipeline import (
     AssemblyHotspots,
     AssemblyPlanModel,
@@ -30,6 +30,7 @@ from app.schemas.tour_pipeline import (
 from app.services.r2 import ObjectStoreError, R2NotConfiguredError, get_object_store, keys
 from app.services.tour_ai.assembly_layout import apply_pose, valid_estimate, write_estimated_plan
 from app.services.tour_ai.assembly_links import replace_links
+from app.services.tour_ai.doorway_angles import coverage_of
 from app.services.tour_ai.helpers import _download_image_as_base64, vision_image_url
 from app.services.tour_ai.jobs import enqueue_job, lock_runner_output
 from app.services.tour_ai.scene_analysis import analyze_room
@@ -177,10 +178,17 @@ async def _image(url: str) -> tuple[str, str]:
     return await _download_image_as_base64(url)
 
 
-async def doorway_analysis(provider: Any, image: str, mime: str) -> dict[str, Any]:
+async def doorway_analysis(
+    provider: Any,
+    image: str,
+    mime: str,
+    coverage: PanoCoverage | None = None,
+) -> dict[str, Any]:
     """Resolve doorways without a filename or room title hint."""
-    analysis = await analyze_panorama(provider, image, mime, filename_hint=None)
-    if analysis["openings"]:
+    analysis = await analyze_panorama(provider, image, mime, filename_hint=None, coverage=coverage)
+    # The second pass wraps a window around an entire sphere. A crop must
+    # keep the measured fractions of the visible image instead.
+    if analysis["openings"] and coverage is None:
         analysis["openings"] = await refine_openings(
             provider, image, analysis["room_type"], analysis["openings"]
         )
@@ -238,7 +246,11 @@ async def run_assembly_v2(
     ):
         raise ConflictException("The uploaded scenes changed. Start assembly again.")
     apply = options.get("apply_to_scenes", True)
-    do_links = apply and options.get("hotspots", True) and len(scenes) > 1
+    # Direct assembly takes hotspots. The compatibility form instead offers
+    # spatial doorway links or the older "next scene" suggestion.
+    spatial = bool(options.get("spatial", True))
+    requested = options.get("hotspots", spatial or options.get("suggest_hotspots", False))
+    do_links = bool(apply and requested and len(scenes) > 1)
     do_plan = apply and options.get("plan", True)
     provider_pose = get_pose_provider() if apply and options.get("positions", True) else None
     if any((s.assets or {}).get("coverage") for s in scenes):
@@ -257,8 +269,10 @@ async def run_assembly_v2(
             depths[scene.id] = depth
         if provider_pose:
             images.append(PosePanoInput(scene.id, await asyncio.to_thread(_pose_image, web), depth))
-        elif do_links:
-            openings[scene.id] = await doorway_analysis(provider, web, mime)
+        elif do_links and spatial:
+            openings[scene.id] = await doorway_analysis(
+                provider, web, mime, coverage_of(scene.assets)
+            )
         await progress(8 + int(60 * (index + 1) / len(scenes)))
 
     estimate = None
@@ -268,11 +282,13 @@ async def run_assembly_v2(
         except ProviderUnavailableError:
             pass
     graph = None
-    if do_links and not valid_estimate(estimate, list(snapshot)):
+    if do_links and spatial and not valid_estimate(estimate, list(snapshot)):
         for scene in scenes:
             if scene.id not in openings:
                 web, mime = await _image(snapshot[scene.id][1])
-                openings[scene.id] = await doorway_analysis(provider, web, mime)
+                openings[scene.id] = await doorway_analysis(
+                    provider, web, mime, coverage_of(scene.assets)
+                )
         graph = make_doorway_graph(openings)
     await progress(85)
 
@@ -305,6 +321,7 @@ async def run_assembly_v2(
             current,
             graph,
             replace=options.get("replace_ai_hotspots", True),
+            sequential=not spatial,
             created_ids=created_ids if created_ids is not None else [],
         )
     model = (

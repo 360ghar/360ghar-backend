@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.enums import HotspotAutoSource, HotspotType
 from app.models.tours import Hotspot, Scene
-from app.schemas.tour import ai_hotspot_position
 from app.schemas.tour_pipeline import AssemblyHotspots
 from app.services.tour_ai.assembly_layout import position
+from app.services.tour_ai.doorway_angles import coverage_of, visible_marker
 from app.services.tour_ai.geometry_links import hotspot_yaw_pitch, link_pairs
 
 
@@ -49,11 +49,15 @@ async def replace_links(
     *,
     replace: bool,
     created_ids: list[str],
+    sequential: bool = False,
 ) -> AssemblyHotspots:
     """A manual or legacy link always wins in its direction. Never replace a link to a skipped scene."""
     scenes = {s.id: s for s in rooms}
     source = HotspotAutoSource.llm if graph is not None else HotspotAutoSource.geometry
-    candidates = list(_doors(graph) if graph is not None else _geometry(scenes))
+    if sequential:
+        candidates = [(a.id, b.id, 0.0, 0.0) for a, b in zip(rooms, rooms[1:], strict=False)]
+    else:
+        candidates = list(_doors(graph) if graph is not None else _geometry(scenes))
     report = AssemblyHotspots(source="llm" if graph is not None else "geometry")
     if not candidates:
         return report
@@ -83,9 +87,9 @@ async def replace_links(
             scene_id=a,
             target_scene_id=b,
             type=HotspotType.navigation,
-            position=ai_hotspot_position(yaw, pitch),
+            position=visible_marker(coverage_of(scenes[a].assets), yaw, pitch),
             title=scenes[b].title or "Go here",
-            custom_data={"auto_generated": True, "spatial": True},
+            custom_data={"auto_generated": True, "spatial": not sequential},
             is_active=True,
             auto_source=source,
             order_index=order[a],

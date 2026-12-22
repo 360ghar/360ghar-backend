@@ -392,3 +392,174 @@ async def test_plan_north_uses_same_first_location_as_owner_routes(db_session, t
     model = await db_session.scalar(select(PlanModel).where(PlanModel.tour_id == tour.id))
     assert model.plan["north_deg"] == 343
     assert len(model.plan["rooms"]) == 2
+
+
+async def _worker_generation(db, job, **options):
+    @asynccontextmanager
+    async def factory():
+        yield db
+
+    with (
+        patch.object(background, "get_bg_session_factory", return_value=factory),
+        patch.object(background, "_get_ai_provider_safe", AsyncMock(return_value=Provider())),
+    ):
+        await background._run_tour_generation(
+            job.id, tour_id=job.tour_id, user_id=job.user_id, options=options
+        )
+    await db.refresh(job)
+    assert job.status == "completed", job.error_message
+    return job.result
+
+
+@pytest.mark.parametrize("suggest", [False, True])
+async def test_v2_form_hotspot_controls_are_atomic(db_session, test_user, media, suggest):
+    tour, rooms = await layout(db_session, test_user, media)
+    job = await assembly.enqueue_assembly(db_session, tour.id, test_user.id, TourAssembleRequest())
+    with patch.object(
+        background, "_ensure_navigation_hotspots", AsyncMock(return_value=[])
+    ) as legacy:
+        result = await _worker_generation(
+            db_session, job, assembly="v2", spatial=False, suggest_hotspots=suggest
+        )
+    legacy.assert_not_awaited()
+    saved = await links(db_session, rooms)
+    expected = {(a.id, b.id) for a, b in zip(rooms, rooms[1:], strict=False)} if suggest else set()
+    assert {(h.scene_id, h.target_scene_id) for h in saved} == expected
+    assert set(result["created_hotspots"]) == {h.id for h in saved}
+    assert result["assembly"]["hotspots"]["created"] == len(expected)
+
+
+async def test_v2_assembly_result_reflects_the_owner_tour(
+    db_session, test_user, test_property, media
+):
+    from app.services.tour.tours import publish_tour, tour_detail_view
+
+    tour, _ = await layout(db_session, test_user, media)
+    tour.property_id = test_property.id
+    tour.source_mode = "capture"
+    tour.moderation_status = "approved"
+    tour.moderation_note = "Reviewed"
+    await db_session.commit()
+    tour = await publish_tour(db_session, tour.id, test_user.id)
+    job = await assembly.enqueue_assembly(db_session, tour.id, test_user.id, TourAssembleRequest())
+    result = await _worker_generation(db_session, job, **job.payload["options"])
+    owner = await tour_detail_view(db_session, tour, job.user_id)
+    expected = owner.model_dump(mode="json")
+    for key in ("property_id", "source_mode", "short_code", "moderation_status", "moderation_note"):
+        assert expected[key] is not None
+        assert result["tour"][key] == expected[key]
+
+
+@pytest.mark.parametrize("failure", ["redirect", "oversize"])
+async def test_assembly_download_bounds_apply_before_vision(db_session, test_user, media, failure):
+    import httpx
+
+    from app.services.tour_ai import helpers
+
+    tour, _ = await layout(db_session, test_user, media)
+    calls = []
+    reads = []
+    provider = Provider()
+
+    class ImageStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for i in range(28):
+                reads.append(i)
+                yield b"a" * (1024 * 1024)
+
+    def handle(request):
+        calls.append(request.url)
+        if len(calls) > 1:
+            return httpx.Response(200, content=panorama())
+        if failure == "redirect":
+            return httpx.Response(302, headers={"Location": "https://example.invalid/photo"})
+        return httpx.Response(200, stream=ImageStream())
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handle), follow_redirects=True
+    ) as client:
+        with (
+            patch("app.core.http.get_general_client", return_value=client),
+            patch.object(assembly, "_download_image_as_base64", helpers._download_image_as_base64),
+            pytest.raises(ValueError, match="redirect" if failure == "redirect" else "exceeded"),
+        ):
+            await assembly.run_assembly_v2(db_session, tour, provider, {}, AsyncMock())
+    assert len(calls) == 1
+    assert not provider.calls
+    assert len(reads) == (0 if failure == "redirect" else 26)
+
+
+@pytest.mark.parametrize(
+    ("start", "stop", "bottom", "top", "expected_yaw", "expected_pitch"),
+    [(-90, 90, -20, 20, 45, -12), (150, 210, -30, 10, -165, -22), (50, 130, 10, 30, 110, 10)],
+)
+async def test_partial_doorways_use_covered_angles(
+    db_session, test_user, media, start, stop, bottom, top, expected_yaw, expected_pitch
+):
+    tour, rooms = await layout(db_session, test_user, media)
+    await db_session.delete(rooms.pop())
+    for room in rooms:
+        room.assets = {
+            **room.assets,
+            "coverage": {
+                "yaw_min_deg": start,
+                "yaw_max_deg": stop,
+                "pitch_min_deg": bottom,
+                "pitch_max_deg": top,
+                "estimated": False,
+            },
+        }
+    await db_session.commit()
+    provider = Provider()
+    provider.complete_json = AsyncMock(
+        return_value={
+            "room_type": "bedroom",
+            "suggested_title": "Bedroom",
+            "openings": [
+                {
+                    "type": "door",
+                    "x_fraction": 0.75,
+                    "floor_y_fraction": 0.8,
+                    "leads_to_room_type": "bedroom",
+                    "leads_to_confidence": 0.99,
+                }
+            ],
+        }
+    )
+
+    async def passthrough(provider, image, room_type, openings):
+        return openings
+
+    with patch.object(assembly, "refine_openings", AsyncMock(side_effect=passthrough)) as wrapped:
+        report = await assembly.run_assembly_v2(
+            db_session, tour, provider, {"plan": False}, AsyncMock()
+        )
+        await db_session.commit()
+    assert report.hotspots.source == "llm"
+    saved = await links(db_session, rooms)
+    assert len(saved) == 2
+    for link in saved:
+        assert link.position["yaw"] == pytest.approx(expected_yaw)
+        assert link.position["pitch"] == pytest.approx(expected_pitch)
+    wrapped.assert_not_awaited()
+
+
+async def test_partial_doorway_fallback_is_inside_an_offset_crop(db_session, test_user, media):
+    tour, rooms = await layout(db_session, test_user, media)
+    for room in rooms:
+        room.assets = {
+            **room.assets,
+            "coverage": {
+                "yaw_min_deg": 60,
+                "yaw_max_deg": 100,
+                "pitch_min_deg": -5,
+                "pitch_max_deg": 10,
+                "estimated": False,
+            },
+        }
+    await db_session.commit()
+    report = await run(db_session, tour, plan=False)
+    assert report.hotspots.created
+    for link in await links(db_session, rooms):
+        assert 60 <= link.position["yaw"] <= 100
+        assert -5 <= link.position["pitch"] <= 10

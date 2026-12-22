@@ -29,7 +29,9 @@ from collections import deque
 from typing import Any, cast
 
 from app.core.logging import get_logger
+from app.schemas.tour_assets import PanoCoverage
 from app.services.ai import AIMessage, AIRole, VisionInput
+from app.services.tour_ai.doorway_angles import pitch_from_crop, yaw_from_crop
 from app.services.tour_ai.helpers import ROOM_TYPES, _complete_json_with_retry
 
 logger = get_logger(__name__)
@@ -41,12 +43,14 @@ NAV_PITCH_MAX = -10.0
 OPENING_TYPES = ["door", "open_archway", "glass_sliding_door", "passage", "other"]
 
 
-SPATIAL_SYSTEM_PROMPT = (
+SPHERICAL_INTRO = (
     "You are an expert virtual-tour builder analysing a single 360 equirectangular "
     "room photo (a flat image that wraps 360 degrees horizontally; the LEFT edge and "
     "RIGHT edge are the same direction behind the camera; the horizontal CENTER is "
     "straight ahead). Identify the room and every traversable opening that leads to "
     "another space.\n\n"
+)
+OPENING_PROMPT = (
     "Report horizontal position as x_fraction in [0,1] (0 = left edge, 0.5 = center, "
     "1 = right edge) and the opening's FLOOR point as floor_y_fraction in [0,1] "
     "(0 = top, 1 = bottom; a doorway threshold floor is usually 0.6-0.8).\n\n"
@@ -66,6 +70,9 @@ SPATIAL_SYSTEM_PROMPT = (
     "If the door is closed, describe the door itself (e.g. 'brown wooden door', 'white paneled door').\n"
     "- Respond with STRICT JSON only, no prose."
 )
+
+
+SPATIAL_SYSTEM_PROMPT = SPHERICAL_INTRO + OPENING_PROMPT
 
 
 def _build_user_prompt(filename_hint: str | None) -> str:
@@ -129,6 +136,7 @@ async def analyze_panorama(
     image_base64: str,
     mime_type: str,
     filename_hint: str | None = None,
+    coverage: PanoCoverage | None = None,
 ) -> dict[str, Any]:
     """Run the vision model on one panorama; return normalized analysis.
 
@@ -136,8 +144,17 @@ async def analyze_panorama(
               facing_yaw, openings:[{type, yaw, pitch, leads_to_room_type,
               leads_to_confidence, label}]}
     """
+    prompt = SPATIAL_SYSTEM_PROMPT
+    wraps = coverage is None or coverage.yaw_max_deg - coverage.yaw_min_deg >= 360
+    if coverage:
+        prompt = (
+            "This image is a cropped equirectangular panorama. Report fractions within "
+            "the shown image only. Identify the room and visible traversable openings. "
+            + ("Its horizontal edges meet. " if wraps else "Its horizontal edges do not join. ")
+            + OPENING_PROMPT
+        )
     messages = [
-        AIMessage(role=AIRole.SYSTEM, content=SPATIAL_SYSTEM_PROMPT),
+        AIMessage(role=AIRole.SYSTEM, content=prompt),
         AIMessage(role=AIRole.USER, content=_build_user_prompt(filename_hint)),
     ]
     vision = VisionInput(image_base64=image_base64, mime_type=mime_type)
@@ -157,10 +174,13 @@ async def analyze_panorama(
         x_frac = float(op["x_fraction"])
         is_duplicate = False
         for ext in _raw_ops:
-            if min(abs(ext["x_fraction"] - x_frac), 1.0 - abs(ext["x_fraction"] - x_frac)) < 0.08:
+            separation = abs(float(ext["x_fraction"]) - x_frac)
+            if (min(separation, 1.0 - separation) if wraps else separation) < 0.08:
                 is_duplicate = True
                 # If this one has higher confidence, keep it instead.
-                if float(op.get("leads_to_confidence", 0)) > float(ext.get("leads_to_confidence", 0)):
+                if float(op.get("leads_to_confidence", 0)) > float(
+                    ext.get("leads_to_confidence", 0)
+                ):
                     ext.update(op)
                 break
         if not is_duplicate:
@@ -171,11 +191,24 @@ async def analyze_panorama(
         leads = str(leads).strip().lower().replace(" ", "_") if leads else None
         if leads not in ROOM_TYPES:
             leads = None
+        if coverage:
+            yaw = yaw_from_crop(coverage, float(op["x_fraction"]))
+            floor_y = op.get("floor_y_fraction")
+            pitch = pitch_from_crop(
+                coverage,
+                float(floor_y) if floor_y is not None else None,
+                low=NAV_PITCH_MIN,
+                high=NAV_PITCH_MAX,
+                default=NAV_PITCH_DEFAULT,
+            )
+        else:
+            yaw = _frac_to_yaw(op["x_fraction"])
+            pitch = _frac_to_floor_pitch(op.get("floor_y_fraction"))
         openings.append(
             {
                 "type": str(op.get("type") or "door"),
-                "yaw": _frac_to_yaw(op["x_fraction"]),
-                "pitch": _frac_to_floor_pitch(op.get("floor_y_fraction")),
+                "yaw": yaw,
+                "pitch": pitch,
                 "leads_to_room_type": leads,
                 "leads_to_confidence": float(op.get("leads_to_confidence") or 0.0),
                 "visual_context": str(op.get("visual_context") or "").strip(),
@@ -184,12 +217,16 @@ async def analyze_panorama(
         )
 
     facing = raw.get("facing_x_fraction")
-    facing_yaw = _frac_to_yaw(facing) if facing is not None else 0.0
+    if coverage:
+        facing_yaw = yaw_from_crop(coverage, float(facing) if facing is not None else 0.5)
+    else:
+        facing_yaw = _frac_to_yaw(facing) if facing is not None else 0.0
 
     return {
         "room_type": room_type,
         "room_confidence": float(raw.get("room_confidence") or 0.0),
-        "suggested_title": str(raw.get("suggested_title") or "").strip() or _title_from_type(room_type),
+        "suggested_title": str(raw.get("suggested_title") or "").strip()
+        or _title_from_type(room_type),
         "suggested_description": str(raw.get("suggested_description") or "").strip() or None,
         "facing_yaw": facing_yaw,
         "openings": openings,
@@ -787,6 +824,7 @@ async def analyze_and_build_scenes(
                     image_base64=p["image_base64"],
                     mime_type=p.get("mime_type", "image/jpeg"),
                     filename_hint=p.get("filename_hint") or p.get("key"),
+                    **({"coverage": p["coverage"]} if p.get("coverage") else {}),
                 )
         except Exception as exc:
             # One bad/over-loaded image shouldn't sink the whole tour — skip it and
@@ -804,7 +842,7 @@ async def analyze_and_build_scenes(
 
     async def _analyze_and_refine(p: dict[str, Any]) -> dict[str, Any] | None:
         analysis = await _analyze_one(p)
-        if analysis is None or not analysis["openings"]:
+        if analysis is None or not analysis["openings"] or p.get("coverage"):
             return analysis
         try:
             async with _VISION_SEMAPHORE:

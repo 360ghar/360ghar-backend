@@ -861,6 +861,10 @@ If an input failed, was removed or changed, generation fails and refunds
 the 10 credits. The draft stays available to the owner for repair.
 Cancelling generation leaves the separate image jobs in the draft.
 Use the presigned uploader for HEIC or resumable transfers.
+On the v2 form, set `spatial=false` to disable doorway detection. Then
+`suggest_hotspots=true` adds links in scene order. With both options off,
+the worker adds no links. The result lists the IDs it saved and includes
+the current owner tour fields, including the listing and share code.
 
 An empty scene with an open stitch, preprocess or derive job gives
 409 `SCENES_PROCESSING` with `details.scene_ids`. The owner can send
@@ -869,7 +873,11 @@ An empty scene with an open stitch, preprocess or derive job gives
 the remaining images. The result includes `assembly.skipped_scenes`
 with reasons `processing`, `failed` or `not_ready`.
 
-The worker sends the web variant to Agnes. It assigns room types and
+The worker reads the web variant without redirects. It stops the
+download above 25 MiB and checks that the image decodes before it sends
+the variant to Agnes. For a partial image, the worker maps doorway
+fractions into its covered angles. It skips full-sphere refinement on
+that image and keeps navigation links inside the visible crop. It assigns room types and
 unique room keys. It fills missing titles by default. To fill missing
 descriptions, set `generate_descriptions=true`. Use `language` for the
 output language. The owner can turn off `generate_titles`, `positions`,

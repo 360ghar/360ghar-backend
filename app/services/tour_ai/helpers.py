@@ -9,6 +9,7 @@ the tour AI jobs (``app/services/tour_ai/handlers.py``); its
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Iterable
 from typing import Any
@@ -294,47 +295,40 @@ async def _ensure_navigation_hotspots(
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 
 
-async def _download_image_bytes(url: str, timeout: float = 60.0) -> bytes:
-    """Download an image (or any asset) and return the raw bytes."""
+async def _bounded_download(url: str, timeout: float) -> tuple[bytes, str]:
+    """Stop before following a redirect or buffering a response beyond the worker limit."""
     from app.core.http import get_general_client
 
     client = get_general_client()
     async with client.stream("GET", url, timeout=timeout, follow_redirects=False) as response:
-        if response.is_redirect or 300 <= response.status_code < 400:
-            raise ValueError(
-                f"Refusing to follow redirect for {url} (status {response.status_code})"
-            )
+        if 300 <= response.status_code < 400:
+            raise ValueError(f"Refusing to follow redirect (status {response.status_code})")
         response.raise_for_status()
         buffer = bytearray()
         async for chunk in response.aiter_bytes():
+            if len(chunk) > MAX_DOWNLOAD_BYTES - len(buffer):
+                raise ValueError(f"Download exceeded {MAX_DOWNLOAD_BYTES} bytes")
             buffer.extend(chunk)
-            if len(buffer) > MAX_DOWNLOAD_BYTES:
-                raise ValueError(f"Download exceeded {MAX_DOWNLOAD_BYTES} bytes: {url}")
-        return bytes(buffer)
+        mime = response.headers.get("content-type", "image/jpeg").partition(";")[0].strip()
+        return bytes(buffer), mime
+
+
+async def _download_image_bytes(url: str, timeout: float = 60.0) -> bytes:
+    """Download an image or asset as raw bytes."""
+    data, _ = await _bounded_download(url, timeout)
+    return data
 
 
 async def _download_image_as_base64(url: str) -> tuple[str, str]:
-    """Download an image and convert to base64."""
-    from app.core.http import get_general_client
+    """Vision reads only a bounded, decodable image from the original host."""
     from app.services.image_processing import validate_image_decodes
 
-    client = get_general_client()
-    response = await client.get(url, timeout=60.0)
-    response.raise_for_status()
-
-    # The content-type header alone is not reliable evidence of a decodable
-    # image (redirects, stale/corrupted stored files, transcoding failures).
+    data, mime = await _bounded_download(url, 60.0)
     try:
-        validate_image_decodes(response.content)
+        await asyncio.to_thread(validate_image_decodes, data)
     except Exception as exc:
-        raise ValueError(f"Downloaded image at {url} is not a valid image: {exc}") from exc
-
-    content_type = response.headers.get("content-type", "image/jpeg")
-    if ";" in content_type:
-        content_type = content_type.split(";")[0].strip()
-
-    image_base64 = base64.b64encode(response.content).decode("utf-8")
-    return image_base64, content_type
+        raise ValueError("The download is not a valid image.") from exc
+    return base64.b64encode(data).decode("ascii"), mime
 
 
 async def _get_ai_provider_safe():

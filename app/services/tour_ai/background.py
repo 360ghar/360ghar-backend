@@ -28,9 +28,11 @@ from app.schemas.tour import (
     ai_hotspot_position,
     merge_ai_scene_metadata,
 )
+from app.schemas.tour import Tour as TourResponse
 from app.services.ai import AIMessage, AIProviderError, AIRole, VisionInput
 from app.utils.validators import ValidationUtils
 
+from .doorway_angles import coverage_of, visible_marker
 from .helpers import (
     ROOM_TYPES,
     _complete_json_with_retry,
@@ -384,7 +386,11 @@ Respond in JSON with:
 
                     await update_job_status(db, job_id, "processing", progress)
 
-            if not options.get("spatial") and options.get("suggest_hotspots"):
+            if (
+                assembly_report is None
+                and not options.get("spatial")
+                and options.get("suggest_hotspots")
+            ):
                 created = await _ensure_navigation_hotspots(db, tour)
                 created_hotspots = [hotspot.id for hotspot in created]
 
@@ -418,27 +424,7 @@ Respond in JSON with:
                 100,
                 result={
                     "tour_id": tour_id,
-                    "tour": {
-                        "id": tour.id,
-                        "user_id": tour.user_id,
-                        "title": tour.title,
-                        "description": tour.description,
-                        "status": tour.status,
-                        "is_public": tour.is_public,
-                        "visibility": tour.visibility,
-                        "settings": tour.settings,
-                        "is_featured": tour.is_featured,
-                        "view_count": tour.view_count,
-                        "like_count": tour.like_count,
-                        "share_count": tour.share_count,
-                        "thumbnail_url": tour.thumbnail_url,
-                        "published_at": tour.published_at,
-                        "archived_at": tour.archived_at,
-                        "created_at": tour.created_at.isoformat() if tour.created_at else None,
-                        "updated_at": tour.updated_at.isoformat() if tour.updated_at else None,
-                        "deleted_at": tour.deleted_at.isoformat() if tour.deleted_at else None,
-                        "scene_count": len(tour.scenes or []),
-                    },
+                    "tour": TourResponse.model_validate(tour).model_dump(mode="json"),
                     "generated": generated,
                     "created_hotspots": created_hotspots,
                     "spatial_summary": spatial_summary,
@@ -510,6 +496,7 @@ async def _apply_spatial_navigation(
                 "mime_type": mime_type,
                 "image_url": vision_image_url(scene),
                 "filename_hint": scene.title or None,
+                "coverage": coverage_of(scene.assets),
             }
         )
 
@@ -573,7 +560,9 @@ async def _apply_spatial_navigation(
                 id=hotspot_id,
                 scene_id=db_scene.id,
                 type=HotspotType.navigation,
-                position=ai_hotspot_position(hs_position.get("yaw"), hs_position.get("pitch")),
+                position=visible_marker(
+                    coverage_of(db_scene.assets), hs_position.get("yaw"), hs_position.get("pitch")
+                ),
                 target_scene_id=target_db_id,
                 title=hs.get("title") or "Go here",
                 description=None,
