@@ -144,12 +144,13 @@ def _patch(
             logo=mark,
             inpaint=OpenCvInpaintProvider(),
         )
-    ok, data = cv2.imencode(".png", mask)
-    if not ok:
-        raise NonRetryableJobError("NADIR_ENCODE_FAILED: Cannot encode the patch mask.")
+    try:
+        data = ops.fill_mask_png(mask)
+    except (cv2.error, ValueError) as exc:
+        raise NonRetryableJobError("NADIR_ENCODE_FAILED: Cannot encode the patch mask.") from exc
     report.applied = bool(np.any(mask))
     report.fill_fraction = float(np.count_nonzero(mask) / mask.size)
-    return patched, report, data.tobytes()
+    return patched, report, data
 
 
 def _depth(image: ImageArray, enabled: bool) -> tuple[PreprocessDepth, bytes | None]:
@@ -157,8 +158,8 @@ def _depth(image: ImageArray, enabled: bool) -> tuple[PreprocessDepth, bytes | N
     if not provider:
         reason = "disabled by owner" if not enabled else "No depth model configured"
         return PreprocessDepth(status="not_run", reason=reason), None
-    width = min(2048, image.shape[1])
-    small = cv2.resize(image, (width, width // 2), interpolation=cv2.INTER_AREA)
+    method = cv2.INTER_AREA if image.shape[1] >= 1024 else cv2.INTER_LINEAR
+    small = cv2.resize(image, (1024, 512), interpolation=method)
     try:
         result = provider.estimate(np.asarray(small, dtype=np.uint8))
     except ProviderUnavailableError as exc:

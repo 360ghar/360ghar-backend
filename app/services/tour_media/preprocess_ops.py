@@ -25,6 +25,7 @@ from app.services.tour_media.projection import estimate_tilt as estimate_tilt
 from app.services.tour_media.projection import rotate_equirect as rotate_equirect
 from app.services.tour_media.providers.inpaint import InpaintProvider
 from app.services.tour_media.providers.privacy import Box, Detection, Kind, PrivacyDetector
+from app.services.tour_media.tiles import VR_MAX_WIDTH
 
 
 @dataclass(frozen=True)
@@ -217,6 +218,18 @@ def nadir_patch(
         )
         result[mask == 0] = image[mask == 0]
     return result, mask
+
+
+def fill_mask_png(mask: ImageArray) -> bytes:
+    """One binary channel, a quarter of the VR dimensions even for a 16K original."""
+    width = min(VR_MAX_WIDTH, mask.shape[1])
+    size = (max(1, width // 4), max(1, width // 8))
+    # Keep a pixel when any of the full-resolution source pixels was filled.
+    scaled = cv2.resize(mask, size, interpolation=cv2.INTER_AREA)
+    ok, data = cv2.imencode(".png", np.asarray(scaled > 0, dtype=np.uint8) * 255)
+    if not ok:
+        raise ValueError("Cannot encode the fill mask")
+    return data.tobytes()
 
 
 def depth_to_png16(depth_m: FloatArray) -> bytes:

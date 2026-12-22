@@ -37,6 +37,7 @@ from app.services.tour_media.media_target import (
     lock_media_job,
 )
 from app.services.tour_media.preprocess import enqueue_preprocess
+from app.services.tour_media.preprocess_ops import fill_mask_png
 from app.services.tour_media.providers.base import ProviderUnavailableError
 from app.services.tour_media.providers.inpaint import OpenCvInpaintProvider, get_inpaint_provider
 from app.services.tour_media.stitch_frames import read_frames
@@ -194,13 +195,12 @@ def _stitch(frames: list[StitchV3Frame], width: int) -> tuple[StitchV3Quality, b
         raise NonRetryableJobError("STITCH_ENCODE_FAILED: Cannot encode the panorama.")
     mask_bytes = None
     if result.fill_mask.any():
-        scaled = cv2.resize(
-            result.fill_mask, (width // 4, width // 8), interpolation=cv2.INTER_AREA
-        )
-        ok, encoded = cv2.imencode(".png", np.asarray(scaled > 0, dtype=np.uint8) * 255)
-        if not ok:
-            raise NonRetryableJobError("STITCH_ENCODE_FAILED: Cannot encode the fill mask.")
-        mask_bytes = encoded.tobytes()
+        try:
+            mask_bytes = fill_mask_png(result.fill_mask)
+        except (cv2.error, ValueError) as exc:
+            raise NonRetryableJobError(
+                "STITCH_ENCODE_FAILED: Cannot encode the fill mask."
+            ) from exc
     quality.timings_s.encode = perf_counter() - start
     return quality, jpeg.tobytes(), mask_bytes
 
