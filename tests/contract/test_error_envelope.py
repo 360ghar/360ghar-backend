@@ -159,7 +159,7 @@ def test_429_from_raise_keeps_retry_after():
 
 
 def test_429_from_middleware_uses_envelope(monkeypatch):
-    async def always_limited(self, client_id, path):  # noqa: ARG001
+    async def always_limited(self, client_id, path, calls=None):  # noqa: ARG001
         return False
 
     monkeypatch.setattr(RateLimitMiddleware, "check_rate_limit", always_limited)

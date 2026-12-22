@@ -143,14 +143,21 @@ def render_fallback_page(
     this page loads and opens the app directly. This page is the fallback for
     when the app is not installed (or verification failed): it attempts a
     custom-scheme launch, then surfaces store / website buttons.
+
+    The website button uses the app's ``web_link_template`` when it has one,
+    else the canonical HTTPS path. An app with no store URL (neither Play nor
+    App Store) gets no "Get the App" button.
     """
     domain = _domain()
     scheme_url = app.scheme_url(entity, identifier) if identifier else ""
     web_url = app.web_fallback_url or f"https://{domain}"
-    # Deep web link mirrors the canonical path when we have an id.
     if identifier:
-        web_url = f"https://{domain}{app.https_path(entity, identifier)}"
+        # The app's own web page for this link, else the canonical path.
+        web_url = (
+            app.web_link(identifier) or f"https://{domain}{app.https_path(entity, identifier)}"
+        )
 
+    has_store = bool(app.play_store_url or app.app_store_url)
     store_url = app.play_store_url or app.app_store_url or web_url
     ios_store_url = app.app_store_url or store_url
 
@@ -159,6 +166,15 @@ def render_fallback_page(
     emoji_esc = html.escape(app.emoji)
     web_url_esc = html.escape(web_url)
     play_url_esc = html.escape(app.play_store_url or store_url)
+    if has_store:
+        hint = "If the app doesn't open automatically, install it below."
+        store_button = (
+            f'<a id="storeLink" href="{play_url_esc}" class="btn btn-primary">Get the App</a>\n'
+            "    <br />\n    "
+        )
+    else:
+        hint = "If the app doesn't open automatically, continue on the website."
+        store_button = ""
 
     # JS-safe encoding for inline <script>. json.dumps() alone does NOT escape
     # the "</script>" sequence, so we additionally neutralise "</" (matching the
@@ -221,10 +237,8 @@ def render_fallback_page(
     <div class="spinner"></div>
     <div class="logo">{emoji_esc}</div>
     <h1>Opening {name_esc}…</h1>
-    <p>If the app doesn't open automatically, install it below.</p>
-    <a id="storeLink" href="{play_url_esc}" class="btn btn-primary">Get the App</a>
-    <br />
-    <a id="webLink" href="{web_url_esc}" class="btn btn-secondary">View on Website</a>
+    <p>{hint}</p>
+    {store_button}<a id="webLink" href="{web_url_esc}" class="btn btn-secondary">View on Website</a>
   </div>
   <script>
     (function () {{
@@ -237,7 +251,11 @@ def render_fallback_page(
       var isAndroid = /android/i.test(ua);
 
       document.getElementById("webLink").href = web;
-      document.getElementById("storeLink").href = isIOS ? ios : play;
+      // An app without a store URL has no store button.
+      var storeLink = document.getElementById("storeLink");
+      if (storeLink) {{
+        storeLink.href = isIOS ? ios : play;
+      }}
 
       // Attempt to launch the installed app via its custom scheme. If the
       // verified App/Universal Link already opened the app, this page never ran.

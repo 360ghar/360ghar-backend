@@ -6,7 +6,7 @@ Active contributors: Saksham, Ravi
 
 ## Router composition
 
-All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter` named `api_router`, which the app factory mounts at `/api/v1`. The file imports 49 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and calls `include_router` 51 times, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
+All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter` named `api_router`, which the app factory mounts at `/api/v1`. The file imports 52 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and calls `include_router` 54 times, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
 
 ## Route groups
 
@@ -43,22 +43,25 @@ All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter
 | `/pm/reports` | pm-reports | `pm_reports.py` | PM financial and occupancy reports. |
 | `/design-studio` | design-studio | `design_studio.py` | AI image generation (public, 10/min per IP). `POST /design-studio/stage` virtually stages a room photo: fixed room and style choices, a visible "Virtually staged" band, `staged: true`, 5/min per IP, body cap 7.2 MB. |
 | `/vastu` | vastu | `vastu.py` | Vastu checker (public). |
-| `/deeplinks` | deeplinks | `app/api/deeplinks.py` | Public deep-link fallback pages and well-known files (no auth). The JSON link-generation API was removed. |
-| `/tours` | tours | `tours.py` | Virtual tour CRUD. Includes `POST /tours/{tour_id}/generate-3d` (textured skybox mesh AIJob). |
+| (root) | deeplinks | `app/api/deeplinks.py` | Public deep-link fallback pages and well-known files (no auth), mounted at the root. Apps: 360 Ghar, Estate, FlatMates, Stays and 360 Tours (`/tours/create/{propertyId}`, `new` when there is no property). See `docs/deep-linking.md`. The JSON link-generation API was removed. |
+| `/tours` | tours | `tours.py` | Virtual tour CRUD. Includes `POST /tours/{tour_id}/generate-3d` (textured skybox mesh AIJob) and `POST /tours/{tour_id}/scenes/from-upload` (scene from an R2 original; queues `pano_derive`, 202). |
+| `/tours` | tours | `tour_uploads.py` | Presigned R2 uploads of tour originals, video, capture logs, plans and capture frames: `POST /tours/{tour_id}/uploads`, `/uploads/complete`, `/uploads/abort` (owner). See `docs/tours-v2.md`. |
+| `/tours` | tours | `tour_worlds.py` | 3D worlds (`/tours/{tour_id}/worlds`) and the metric plan model (`/tours/{tour_id}/plan-model`, `/plan-model/confirm`), owner only. |
+| `/admin/tours` | tours-admin | `tours_admin.py` | Admin: tour jobs with timing and GPU cost, entitlements, credit adjustments, and the moderation queue. |
 | `/scenes` | scenes | `scenes.py` | Tour scenes. Includes `POST /scenes/{scene_id}/stitch` (cloud panorama stitch AIJob). |
 | `/hotspots` | hotspots | `hotspots.py` | Scene hotspots. |
 | `/tours` | floor-plans | `floor_plans.py` | Floor plan CRUD. Includes `POST /tours/{tour_id}/floor-plans/generate`, which draws a schematic plan from the tour's analyzed rooms and doorway links (replaces the previous AI-estimated row). |
 | `/dashboard` | dashboard | `dashboard.py` | Tour analytics dashboard. |
 | `/public` | public-tours | `public.py` | Unauthenticated tour viewer. |
 | `/ai` | ai | `listing_draft.py`, `legal_draft.py` | `POST /ai/listing-draft` (auth; 1 to 8 photos as Cloudinary URLs or base64, size, magic-byte and decode checks; title, description, room tags, flags; 3/min and 20/h per IP; body cap 36 MB; `legal-draft` body cap 32 KB). `POST /ai/legal-draft` (public; rent agreement or legal notice from fixed clauses, the model only rewords free text, fixed disclaimer on every response, 5/h per IP, fields never logged). |
-| `/ai` | ai | `ai.py` | Tour AI processing endpoints. Includes `POST /ai/tours/{tour_id}/connect-spatial` (re-runs doorway linking on an existing tour). |
-| `/lab` | lab | `lab.py` | 3D Splat Lab: Gaussian splatting pipeline jobs (create/start/upload/list). `POST /jobs/{id}/start` runs the Daytona sandbox pipeline (`lab_pipeline.py`) when `DAYTONA_API_KEY` is set, else the Modal GPU worker. |
+| `/ai` | ai | `ai.py` | Tour AI processing endpoints. Includes `POST /ai/tours/{tour_id}/connect-spatial` (re-runs doorway linking on an existing tour) and `GET /ai/credits` (tour credit balance). Job routes reserve credits (402 `QUOTA_EXCEEDED`) and queue the job for the worker. |
+| `/lab` | lab | `lab.py` (removed) | Removed 2026-08-08 (commit `d7f16cf`); routes no longer exist. History: the 3D Splat Lab ran Gaussian splatting pipeline jobs (create/start/upload/list). `POST /jobs/{id}/start` ran the Daytona sandbox pipeline (`lab_pipeline.py`) when `DAYTONA_API_KEY` was set, else the Modal GPU worker. |
 | `/custom-domains` | custom-domains | `custom_domains.py` | Vanity domain DNS verification. |
 | `/agent` | ai-agent | `agent_chat.py` | Pydantic AI agent chat (auth + public). Both take an optional closed-set `context` (property id or locality slug): the server loads the fact sheet, quotes owner text, caps the message at 500 characters; context calls on both `chat` and `chat-public` are 10/min and 40/day per IP. |
 | `/properties` | properties | `nl_search.py` | `POST /properties/nl-search {q <= 300}` returns `{filters, explanation}` for `GET /properties` (schema read from its query params, unknown keys dropped, 24 h cache, 20/min per IP). |
 | (root) | imagery | `imagery.py` | `GET /og/{kind}/{slug}` (property, locality, blog or post, city) 302 to a composed 1200x630 share card or the brand fallback; `POST /admin/imagery/run` (header `X-Cron-Secret`, bounded batch, 4-way concurrency, a provider 429 gives HTTP 429 with `Retry-After` when nothing was made, otherwise 200 with `retry_after` in the body). |
 | `/data-hub` | data-hub | `data_hub/` | Bank auctions, RERA, circle rates, gazette, jamabandi, zoning, neighbourhood. The four public RERA/builder routes return 503 before DB access while `HRERA_DATA_ENABLED=false`; manual HRERA triggers are rejected before import. |
-| (root) | webhooks | `webhooks/` | Inbound integrations. Router carries its own `/webhooks/auth` prefix. |
+| (root) | webhooks | `webhooks/` | Inbound integrations: `/webhooks/auth/...` and `POST /webhooks/gpu/events` (GPU job events, HMAC header `X-Tours-GPU-Signature`, no Bearer). |
 
 ## Health and docs
 

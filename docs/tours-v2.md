@@ -1,0 +1,982 @@
+# 360 Tours v2 backend foundations (WS0)
+
+This document describes the backend base of 360 Tours v2: the durable job
+queue, the worker service, the GPU contract, R2 storage, the panorama derive
+and tiles, credits, schema v2, moderation and the media purge.
+
+- Implementation plan and decision log (`D1`–`D83`, surprises `S1`–`S35`):
+  [WS0 plan](superpowers/plans/2026-12-16-tours-v2-ws0-foundations.md).
+- Product design: `360-tours/docs/design/2026-12-15-tours-v2-design.md`
+  (sections "Tour model v2" and "WS0 — Foundations").
+- Request and response shapes: [`docs/openapi.json`](openapi.json).
+
+All new response fields are optional. Clients that do not know them keep
+working.
+
+## New routes
+
+All routes are under `/api/v1`. "Owner" means the signed-in owner of a live
+tour. Another user's tour (also a published one) and a deleted tour give 404.
+
+| Method | Path | Access | Result |
+|---|---|---|---|
+| GET | `/ai/credits` | Bearer | `TourCreditSummary` (tier, grant, period, balance, usage, costs) |
+| POST | `/tours/{tour_id}/uploads` | Owner | 201 `TourUploadTicket` (presigned PUT or multipart) |
+| POST | `/tours/{tour_id}/uploads/complete` | Owner | `TourUploadResult` |
+| POST | `/tours/{tour_id}/uploads/abort` | Owner | 204 |
+| POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its `pano_derive` job) |
+| GET | `/tours/{tour_id}/worlds` | Owner | `CursorPage[TourWorld]` |
+| POST | `/tours/{tour_id}/worlds` | Owner | 201 `TourWorld` |
+| DELETE | `/tours/{tour_id}/worlds/{world_id}` | Owner | 204 |
+| GET | `/tours/{tour_id}/plan-model?floor_index=0` | Owner | `PlanModelResponse` |
+| PUT | `/tours/{tour_id}/plan-model` | Owner | `PlanModelResponse` (upsert, sets `verified=false`) |
+| POST | `/tours/{tour_id}/plan-model/confirm?floor_index=0` | Owner | `PlanModelResponse` (`verified=true`) |
+| POST | `/webhooks/gpu/events` | HMAC signature, no Bearer | `GpuEventAck` |
+| GET | `/admin/tours/jobs` | Admin | `CursorPage[AdminAIJob]` |
+| GET | `/admin/tours/jobs/{job_id}` | Admin | `AdminAIJob` |
+| GET, PUT | `/admin/tours/entitlements/{user_id}` | Admin | credit summary; set tier and grant |
+| POST | `/admin/tours/credits/{user_id}/adjust` | Admin | 201 `CreditLedgerEntry` |
+| GET | `/admin/tours/moderation?status=flagged` | Admin | `CursorPage[AdminTourModerationItem]` |
+| POST | `/admin/tours/{tour_id}/moderation` | Admin | `AdminTourModerationItem` |
+
+The tours-app deep link (`/tours/create/{propertyId}`, `tours360://create/{propertyId}`)
+is in [deep-linking.md](deep-linking.md), section 3.1.
+
+## Job queue (`ai_jobs`)
+
+The table `ai_jobs` is a durable queue. Code:
+[`app/services/tour_ai/jobs.py`](../app/services/tour_ai/jobs.py) (queue
+functions), [`app/services/tour_ai/job_registry.py`](../app/services/tour_ai/job_registry.py)
+(registry) and [`app/services/tour_ai/handlers.py`](../app/services/tour_ai/handlers.py)
+(job specs).
+
+### States
+
+```text
+enqueue_job ──► pending ── claim (FOR UPDATE SKIP LOCKED) ──► processing ──► completed
+                  │  ▲                                           │       ──► failed (final)
+                  │  └───────────────────────────────────────────┘       ──► cancelled
+                  │     retryable failure or expired lease
+                  │     (run_after = now() + backoff), or
+                  │     release at shutdown (run_after = now())
+                  └──► cancelled (user cancel before the claim)
+```
+
+- `pending`: waits for a worker. The worker claims it only when
+  `run_after <= now()` and `payload IS NOT NULL`.
+- `processing`: a worker holds the row (`locked_by`, `lease_until`), or an
+  external GPU job runs (`external_id` set, `locked_by` NULL).
+- `completed`, `failed`, `cancelled`: final. A final status clears
+  `lease_until` and `locked_by`.
+
+Every queue time uses the database clock (`now()`), not the host clock.
+
+### Queue columns
+
+| Column | Use |
+|---|---|
+| `queue` | `cpu` or `gpu` (`ai_job_queue`). From the job spec. |
+| `payload` | Handler arguments (JSONB). `enqueue_job` stores `{}` for no arguments, so `NULL` marks a legacy row. |
+| `input_ref` | Optional reference to the input (for example an R2 key). |
+| `attempts`, `max_attempts` | A claim adds 1 to `attempts`. `max_attempts` comes from the job spec (default 3). |
+| `run_after` | Earliest claim time. A retry moves it forward. |
+| `lease_until`, `heartbeat_at`, `locked_by` | The lease of the worker that holds the row. |
+| `external_id` | The id of the GPU job at the GPU backend. |
+| `cost_credits` | Credits reserved for the job. |
+| `gpu_seconds`, `gpu_cost_usd` | GPU time and cost from the GPU event. |
+
+### Enqueue
+
+`enqueue_job(db, user_id=…, job_type=…, tour_id=…, scene_id=…, payload=…, charge=True)`:
+
+1. adds the row with the queue and `max_attempts` of the job spec;
+2. reserves the credits of the job type when `charge` is true and the cost is
+   above 0 (see [Credits](#credits-and-quotas));
+3. commits the job, the reserve and the caller's pending rows in one
+   transaction. On a quota failure it rolls all of them back and raises 402.
+
+System jobs (`tour_media_purge`) use `charge=False`.
+
+### Claim, lease and heartbeat
+
+- `claim_next_job` selects one due `pending` row of the worker's queues
+  (`ORDER BY run_after, created_at LIMIT 1 FOR UPDATE SKIP LOCKED`). Two
+  workers never get the same row, and neither waits for the other.
+- The claim sets `processing`, `attempts += 1`, `locked_by`,
+  `lease_until = now() + WORKER_LEASE_S` (120 s) and `started_at` (first claim
+  only).
+- The worker sends a heartbeat every `WORKER_HEARTBEAT_S` (30 s). The
+  heartbeat moves `lease_until` forward. When the heartbeat finds that the
+  row is not `processing` under this worker (cancelled or recovered), the
+  worker stops the handler.
+- A handler that lost its lease cannot write the row again:
+  `update_job_status` raises `AIJobLeaseLostError` inside a worker run.
+
+### Results and retries
+
+| Handler outcome | Queue write |
+|---|---|
+| Returns a dict | `complete_job`: validates the result (`AI_RESULT_MODELS`), then `completed`, `progress=100`. A result that does not validate fails the job without retry. |
+| Returns `AwaitingExternal` | `mark_awaiting_external`: stays `processing`, sets `external_id`, `lease_until = deadline`, `locked_by = NULL`. |
+| Returns `None` | The handler wrote the final status itself. If the row is still `processing`, the job fails without retry. |
+| Raises `NonRetryableJobError` | `fail_job(retryable=False)`: `failed`. |
+| Raises another error, or passes `JobSpec.timeout_s` | `fail_job(retryable=True)`. |
+| Raises `AIJobCancelledError` | The worker stops and writes nothing. |
+
+A retryable failure with `attempts < max_attempts` sets the row back to
+`pending` with `run_after = now() + min(JOB_RETRY_BASE_S × 2^(attempts − 1), JOB_RETRY_MAX_S)`
+(30 s, 60 s, 120 s, … up to 900 s). It also clears the lease and
+`external_id`, so a late GPU event for the old attempt cannot end the new
+attempt. Otherwise the job becomes `failed`.
+
+### Recovery
+
+The worker runs `recover_expired_leases` at start and every
+`WORKER_RECOVERY_INTERVAL_S` (60 s). One pass changes at most 100 rows of each
+kind.
+
+- **Expired lease.** A `processing` row with a payload, `lease_until < now()`
+  and no `external_id` goes through the retryable failure path with the
+  message `lease expired`. The last attempt ends `failed`.
+- **Legacy row.** A row with `payload IS NULL` (written by an API process from
+  before the queue) that is `pending` or `processing` and did not change for
+  `JOB_STALE_PROCESSING_S` (900 s) becomes `failed` with the message
+  `legacy job without payload`. There is no retry. The wait keeps recovery
+  from failing a row that an old API process still runs during a rolling
+  deploy. The claim never takes a row without a payload.
+- **External GPU jobs** are not recovered here. The GPU sweep ends them (see
+  [GPU contract](#gpu-contract)).
+
+### Cancel
+
+`POST /api/v1/ai/jobs/{job_id}/cancel` calls `cancel_ai_job`:
+
+- A final job (`completed`, `failed` or `cancelled`) gives 409
+  `JOB_NOT_CANCELLABLE`, and nothing changes.
+- A system job (`tour_media_purge`) gives 409 `JOB_NOT_CANCELLABLE`. A user
+  cannot stop a DPDP purge.
+- Otherwise the route returns 200 with the job. The row becomes
+  `cancelled`, the credits come back, and a world
+  that the job builds becomes `failed`, in one transaction. After the commit,
+  the `on_cancel` hook of the job type runs when the row has an `external_id`
+  (GPU jobs: cancel at the GPU backend). The hook is best effort.
+- The worker sees the cancel at the next heartbeat or status write and stops.
+
+### Handler registry
+
+`JobSpec(job_type, queue, handler, max_attempts=3, timeout_s=900, on_cancel=None)`.
+`register_job` refuses a duplicate type. `handlers.py` registers every type
+when `app.services.tour_ai` is imported, so the API reads the queue and
+`max_attempts` at enqueue. A new job type needs a spec, a result model in
+`AI_RESULT_MODELS` and `AIJobResultUnion`, and a cost in `JOB_CREDIT_COSTS`.
+
+| Job types | Queue | Attempts | Handler timeout |
+|---|---|---|---|
+| `analyze_scenes`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `suggest_tour_hotspots` | cpu | 3 | 3600 s |
+| `analyze_scene`, `generate_description`, `suggest_hotspots`, `analyze_floor_plan` | cpu | 3 | 600 s |
+| `panorama_stitch` | cpu | 3 | 900 s |
+| `pano_derive` | cpu | 3 | 1800 s |
+| `tour_media_purge` | cpu | 3 | 1800 s |
+| `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint` | gpu | 2 | 300 s (submit only; GPU time limit is `GPU_JOB_TIMEOUT_S`) |
+
+The tour AI handlers call the existing runners with the payload as keyword
+arguments. A payload that does not fit the runner fails without retry. A
+runner catches its own errors and writes `failed` itself (the "Returns `None`"
+row above), so for these types the attempts count only a handler timeout, a
+lost lease or a worker crash. The AI provider retries transient HTTP errors
+inside one attempt.
+
+`pano_derive` and `tour_media_purge` do not use runners. Their handlers raise
+the error, and the worker records it and retries the job up to the attempts
+above. `NonRetryableJobError` (for example a bad payload or a deleted tour)
+fails the job without retry.
+
+## Worker service (`python -m app.worker`)
+
+The worker is a second process from the same image as the API. It claims
+jobs, runs the handlers, sends heartbeats, recovers expired leases and runs
+the GPU sweep. It never builds the FastAPI app or its lifespan. Code:
+[`app/worker/`](../app/worker/).
+
+### Process rules
+
+- `apply_worker_env` ([`app/worker/env.py`](../app/worker/env.py)) runs before
+  the settings load. It writes these values over any inherited value:
+  - scheduler flags: `SERVERLESS_ENABLED=true`, `AUTO_BLOG_ENABLED=false`,
+    `ENABLE_NOTIF_SCHEDULER=false`, `VECTOR_SYNC_ENABLED=false`,
+    `DATA_HUB_ENABLED=false`;
+  - main pool (queue bookkeeping): `DB_USE_NULL_POOL=false`, `DB_POOL_SIZE=2`,
+    `DB_MAX_OVERFLOW=0`;
+  - background pool (handlers): `DB_BG_POOL_SIZE = WORKER_CONCURRENCY + 1`,
+    `DB_BG_MAX_OVERFLOW=0`.
+- It reads `WORKER_CONCURRENCY` from the service env first, then from the env
+  file that the settings load (`ENVIRONMENT` selects it). Default: 2.
+- It keeps `DB_REPLICA_COUNT` and `DB_RESERVED_CLIENT_SLOTS` from the service
+  env or that env file. When neither sets them, it uses `1` and `12`.
+- The worker refuses to start when the background pool is smaller than
+  `WORKER_CONCURRENCY`, or when `WORKER_QUEUES` names an unknown queue.
+- At start the worker waits for the queue columns (`ai_jobs.queue`,
+  `payload`, `lease_until`). While a column is missing, it logs a warning and
+  waits 5 s, doubling up to `WORKER_SCHEMA_WAIT_MAX_S` (60 s). It does not
+  exit, so it does not restart-loop before the API migration has run.
+- On SIGTERM or SIGINT the worker stops claiming, waits
+  `WORKER_SHUTDOWN_GRACE_S` (25 s), and then releases the jobs that still run
+  (`pending`, `attempts − 1`, `run_after = now()`).
+- `pano_derive` runs one at a time per process (memory limit), whatever the
+  concurrency is.
+- Sentry uses the tag `service=worker`.
+
+### Worker settings
+
+| Setting | Default | Use |
+|---|---|---|
+| `WORKER_QUEUES` | `cpu,gpu` | Queues that this process claims. `gpu` also turns on the GPU sweep. |
+| `WORKER_CONCURRENCY` | 2 | Jobs that run at the same time. |
+| `WORKER_POLL_INTERVAL_S` | 2.0 | Wait when no job is due. |
+| `WORKER_LEASE_S` | 120 | Lease of a claim. |
+| `WORKER_HEARTBEAT_S` | 30 | Heartbeat interval. At most half of `WORKER_LEASE_S`, else the worker does not start. |
+| `WORKER_RECOVERY_INTERVAL_S` | 60 | Recovery and GPU sweep interval. |
+| `WORKER_SHUTDOWN_GRACE_S` | 25 | Wait after SIGTERM before release. |
+| `WORKER_SCHEMA_WAIT_MAX_S` | 60 | Longest wait between two schema checks. |
+| `JOB_RETRY_BASE_S`, `JOB_RETRY_MAX_S` | 30, 900 | Retry backoff. |
+| `JOB_STALE_PROCESSING_S` | 900 | Age of a legacy row before recovery fails it. |
+
+### Railway setup (manual)
+
+Railway does not read Config as Code for a new service ("New services cannot
+opt into Config as Code", docs.railway.com/infrastructure-as-code). So the
+repo has no worker config file, and [`railway.toml`](../railway.toml)
+configures the API service only. The worker sets its pools and scheduler
+flags in code.
+
+Set up the worker service in the Railway dashboard:
+
+1. In the API project, add a service from the same GitHub repo and branch.
+   Builder: Dockerfile (the same `Dockerfile` as the API).
+2. Start command: `python -m app.worker`.
+3. Restart policy: `ALWAYS`.
+4. Health check: none. The worker has no HTTP server.
+5. Pre-deploy command: none. The API deploy runs the migrations.
+6. Variables:
+   - the shared API variables that the handlers need: `DATABASE_URL`,
+     `ENVIRONMENT=production`, `SUPABASE_*`, `CLOUDINARY_*`, `AGNES_*`,
+     `R2_*`, `GPU_*`, `MODAL_*`, `PUBLIC_BASE_URL`, `SENTRY_DSN`, `REDIS_URL`;
+   - `WORKER_CONCURRENCY` (default 2);
+   - `DB_REPLICA_COUNT` = the worker replica count (normally 1). Set it
+     explicitly: a shared variable can copy the API value;
+   - `DB_RESERVED_CLIENT_SLOTS` = 12 × the API replica count.
+7. Replicas: 1 to start. More worker replicas need a larger
+   `DB_RESERVED_CLIENT_SLOTS` on the API (see the budget below).
+
+The same setup as a `.railway/railway.ts` Infrastructure-as-Code snippet. This
+is documentation only. It is not in the repo and was not applied.
+
+```ts
+// Not applied. Every service of the project must be in this file first.
+import { defineRailway, project, service } from "railway/iac";
+
+const worker = service("worker", {
+  build: { builder: "DOCKERFILE" },
+  start: "python -m app.worker",
+  replicas: 1,
+  env: {
+    WORKER_CONCURRENCY: "2",
+    DB_REPLICA_COUNT: "1",
+    DB_RESERVED_CLIENT_SLOTS: "12",
+    // plus the shared API variables listed above
+  },
+});
+```
+
+**Warning.** `railway config apply` applies one project definition, and it
+deletes every resource that the file omits (services, databases, volumes).
+Do not apply a file that lists only the worker. Add the API service and every
+other resource of the project first, and read the plan before you apply.
+
+The Railway IaC reference (read on 2026-12-18) gives no restart-policy key.
+Set the restart policy `ALWAYS` in the dashboard. The snippet has no
+`healthcheck` and no `preDeploy` on purpose.
+
+### Database connection budget
+
+Every process on the Supabase pooler counts toward `DB_POOLER_CLIENT_BUDGET`
+(120 in production).
+
+- API, per replica: `8 + 2 + 2 + 0 = 12` clients (`railway.toml`).
+- Worker, per replica: `worker_client_total(c) = 2 + 0 + (c + 1) + 0`, so 5 at
+  `WORKER_CONCURRENCY=2`.
+- Rule: `12 × API replicas + worker_client_total(c) × worker replicas ≤ DB_POOLER_CLIENT_BUDGET`.
+- Each process checks its own part at import of `app/core/database.py`:
+  `DB_REPLICA_COUNT × own pools + DB_RESERVED_CLIENT_SLOTS ≤ DB_POOLER_CLIENT_BUDGET`.
+  Production refuses to start when the check fails.
+- `railway.toml` sets `DB_RESERVED_CLIENT_SLOTS=5` on the API (one worker
+  replica at concurrency 2). With 5 reserved, up to 9 API replicas fit
+  (`9 × 12 + 5 = 113`). Change it when the worker count or the concurrency
+  changes.
+
+### Railway Config-as-Code deprecation
+
+Railway stops reading Config-as-Code files (`railway.toml`) on 2027-01-01. The
+API service must move to Infrastructure-as-Code (`railway config migrate`)
+before that date. Add the worker to the same IaC file at that time. This is an
+open item; it needs project access and was not run.
+
+### Deploy order
+
+After the queue change, the API only enqueues tour AI jobs. No job runs until
+the worker service exists.
+
+1. Deploy the API release that has the queue. Its pre-deploy command
+   (`scripts/run_supabase_migrations.py`) adds the queue columns before the
+   new API starts.
+2. Create the worker service (steps above) and deploy the same commit with
+   that API release. A worker that starts before the migration waits for the
+   queue columns.
+3. Jobs that the new API enqueues before the worker runs stay `pending` and
+   run when the worker starts. Rows that an old API process wrote during the
+   rolling deploy have no payload; recovery fails them after
+   `JOB_STALE_PROCESSING_S` if the old process did not finish them.
+
+## Job progress over WebSocket
+
+Both routes read job rows on a timer, so they see writes from the worker and
+work with more than one API replica. Code:
+[`app/api/api_v1/endpoints/websocket.py`](../app/api/api_v1/endpoints/websocket.py).
+
+- **`/ws/jobs/{job_id}`.** After the snapshot, the route reads the row every
+  1 s (`JOB_POLL_INTERVAL_S`) and sends a job frame only when `status`,
+  `progress`, `error_message` or `result` changed. After a final frame it
+  stops reading and keeps answering `ping`. A heartbeat goes out after 30 s
+  with no frame. A job that disappears closes the socket with 4004.
+- **`/ws/user`.** The route reads the caller's newly finished jobs every 5 s
+  (`USER_JOB_POLL_INTERVAL_S`), at most 20 a read, and sends one
+  `notification` frame for each job. The frame data is the same as before:
+  `{id, type: job_completed | job_failed, title, message, created_at}`.
+  - There is no backlog: only jobs that end after the connect.
+  - A notice can arrive up to about 5 s after the job ends.
+  - A `cancelled` job sends no notice. A system job (`tour_media_purge`)
+    sends no notice.
+  - Each read uses a 30 s overlap and skips the ids that the socket already
+    sent, so a job that commits late is not lost.
+  - Other `/ws/user` notifications still reach only sockets in the process
+    that sends them.
+
+`update_job_status` sends no socket frames. Every job ends in the worker
+process, which has no sockets.
+
+## Credits and quotas
+
+Code: [`app/services/tour_credits/`](../app/services/tour_credits/). Tables:
+`tour_entitlements` and `ai_credit_ledger`.
+
+- **Tier.** `tour_entitlements.tier` when an admin set it (`granted_by` not
+  NULL). Otherwise the role default: `agent → agent`, `admin → team`, any
+  other role → `free`. The entitlement row is created lazily.
+- **Monthly grant.** `tour_entitlements.monthly_grant` when set. Otherwise the
+  tier default: `TOUR_CREDITS_GRANT_FREE=30`, `TOUR_CREDITS_GRANT_AGENT=200`,
+  `TOUR_CREDITS_GRANT_BUILDER=1000`, `TOUR_CREDITS_GRANT_TEAM=10000`. These
+  numbers are provisional.
+- **Period.** The UTC month `YYYY-MM`. Credits do not roll over. The balance
+  is the sum of the user's ledger rows in the current period. The
+  `monthly_grant` ledger row is written once per user and period, on the
+  first balance read or reserve.
+- **Grant change during a month.** The grant row of a period is written once.
+  A tier or grant change applies from the next period. An admin gives credits
+  now with an adjustment.
+- **Reserve.** At enqueue, under `SELECT … FOR UPDATE` on the entitlement row:
+  a ledger row with `delta = −cost`. Two parallel enqueues cannot spend the
+  same balance.
+- **Refund.** Once, when the job reaches final `failed` or `cancelled`, in the
+  period of its reserve. A retry does not refund. A job without a reserve row
+  (cost 0, `charge=False`, or a legacy row) gets no refund.
+
+### Costs (provisional)
+
+| Job type | Credits |
+|---|---|
+| `analyze_scene`, `generate_description`, `suggest_hotspots` | 1 |
+| `generate_descriptions`, `panorama_stitch`, `depth`, `blur` | 2 |
+| `analyze_scenes`, `analyze_floor_plan`, `suggest_tour_hotspots`, `inpaint` | 3 |
+| `optimize_tour`, `spatial_connect`, `pano_stitch_v3` | 5 |
+| `generate_tour` | 10 |
+| `floorplan_build` | 20 |
+| `floorplan_render` | 30 |
+| `video_to_tour` | 60 |
+| `video_to_world` | 100 |
+| `pano_derive`, `tour_media_purge` | 0 |
+
+`GET /api/v1/ai/credits` returns the costs with the summary.
+
+### Quota error (402)
+
+When the balance is smaller than the cost, the enqueue gives HTTP 402 with the
+code `QUOTA_EXCEEDED` (UPPER_SNAKE, like every envelope code). No job row and
+no ledger row remain.
+
+```json
+{
+  "error": {
+    "code": "QUOTA_EXCEEDED",
+    "message": "Not enough tour credits for generate_tour: needs 10, balance 4. Credits reset on 2027-01-01.",
+    "details": {
+      "reason": "insufficient_credits",
+      "job_type": "generate_tour",
+      "cost": 10,
+      "balance": 4,
+      "tier": "free",
+      "monthly_grant": 30,
+      "period": "2026-12",
+      "resets_at": "2027-01-01T00:00:00Z"
+    }
+  }
+}
+```
+
+### Burst limits
+
+Every job-creating tour AI route has a per-IP burst limit (`ai_limit`,
+429 when passed): `tours-ai:analyze` 10/min, `tours-ai:connect-spatial`
+5/min, `tours-ai:generate` 3/min and 20/hour, `tours-ai:scene-hotspots`
+10/min, `tours-ai:descriptions` 10/min, `tours-ai:stitch` 6/min and
+`tours-media:derive` 30/min. `POST /ai/tours/generate` checks the balance
+before it uploads the images.
+
+## R2 storage
+
+Code: [`app/services/r2/`](../app/services/r2/) (`ObjectStore` protocol,
+`S3ObjectStore` on boto3, `InMemoryObjectStore` for tests).
+
+- Two buckets: private (`R2_PRIVATE_BUCKET`: originals, uploads, GPU inputs
+  and outputs) and public (`R2_PUBLIC_BUCKET`, served at
+  `R2_PUBLIC_BASE_URL`, proposed custom domain `media.360ghar.com`).
+- The endpoint is `R2_ENDPOINT` or `https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  region `auto`, SigV4, path-style addressing.
+- R2 is configured only when the keys, both buckets, the public base URL and
+  the endpoint or account id are set. Otherwise the R2 routes give 503
+  `R2_NOT_CONFIGURED`.
+- Presigned URLs carry no checksum parameters, so a browser PUT works.
+
+### Key layout
+
+Each tour gets a random storage prefix on first use (the first upload ticket
+or the first GPU job): `secrets.token_hex(12)`, 24 lowercase hex characters,
+stored in `tours.storage_prefix` and never changed. A tour without a prefix
+has no R2 objects. `duplicate_tour` does not copy the prefix.
+
+Private bucket:
+
+```text
+t/{prefix}/originals/{upload_id}.{ext}      pano_original uploads
+t/{prefix}/video/{upload_id}.{ext}          video uploads
+t/{prefix}/capture/{upload_id}.zip          capture_log uploads
+t/{prefix}/plans/{upload_id}.{ext}          floor_plan uploads
+t/{prefix}/roomplan/{upload_id}.{ext}       roomplan uploads
+t/{prefix}/frames/{upload_id}.jpg           capture_frame uploads
+t/{prefix}/jobs/{job_id}/{name}             GPU job inputs and outputs
+```
+
+Public bucket (objects have `Cache-Control: public, max-age=31536000, immutable`):
+
+```text
+t/{prefix}/scenes/{scene_id}/{rev}/vr.jpg
+t/{prefix}/scenes/{scene_id}/{rev}/tiles/{level}/{col}_{row}.jpg
+t/{prefix}/worlds/{world_id}/{name}
+```
+
+`rev` is the first 12 hex characters of the `pano_derive` job id. A new
+derive writes a new folder, so cached files never go stale.
+
+### Uploads
+
+The API never handles the file bytes.
+
+1. `POST /tours/{tour_id}/uploads` with `{kind, filename, content_type, size_bytes}`.
+   - A file of at most 100 MiB gets one presigned `PUT` (15 min). The URL
+     signs `Content-Type` and `Content-Length`; send the `headers` of the
+     ticket.
+   - A larger file gets a multipart upload with 64 MiB parts. The ticket has
+     every part URL (6 h).
+2. The client sends the bytes. For multipart, it reads the `ETag` header of
+   each part response.
+3. `POST /tours/{tour_id}/uploads/complete` with `{key, multipart_upload_id?, parts?}`.
+   The server reads the object (HEAD) and checks the size and type again. An
+   object over the limits is deleted (422). A missing object gives 409
+   `UPLOAD_NOT_IN_STORAGE`. A key outside this tour gives 404
+   `UPLOAD_NOT_FOUND`. A repeat call after success gives 200.
+4. To stop, `POST /tours/{tour_id}/uploads/abort` with `{key, multipart_upload_id?}`
+   (204). It aborts the multipart upload and deletes the object.
+
+| Kind | Max size | Content types |
+|---|---|---|
+| `pano_original` | 200 MiB | `image/jpeg`, `image/png`, `image/webp`. No HEIC: convert HEIC to JPEG on the device. |
+| `video` | 4 GiB | `video/mp4`, `video/quicktime` |
+| `capture_log` | 500 MiB | `application/zip`, `application/x-zip-compressed` |
+| `floor_plan` | 50 MiB | JPEG, PNG, WebP, GIF, HEIC, HEIF, AVIF, TIFF, BMP, PDF. No SVG. |
+| `roomplan` | 200 MiB | `application/json`, `model/vnd.usdz+zip` |
+| `capture_frame` | 50 MiB | `image/jpeg`. One frame of a phone capture session; the key is `t/{prefix}/frames/{upload_id}.jpg`. |
+
+Other types give 422 `UPLOAD_TYPE_NOT_ALLOWED`; larger files give 422
+`UPLOAD_LIMIT_EXCEEDED`.
+
+### Bucket CORS
+
+Browsers send the bytes straight to R2 with presigned URLs, so the buckets
+need CORS rules. Paste each JSON into the Cloudflare dashboard, bucket
+**Settings → CORS Policy**, JSON tab. (The `wrangler r2 bucket cors set` file
+uses another format, `{"rules": [...]}`.) Add the dev origins that you use.
+Setting these rules is NOT-RUN: there are no R2 buckets yet.
+
+Private bucket (uploads from the tours web app; `ETag` is needed for
+multipart complete):
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "https://tours.360ghar.com",
+      "http://localhost:5173",
+      "http://localhost:4173"
+    ],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Public bucket (VR textures, tiles and world files for any viewer and embed):
+
+```json
+[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "MaxAgeSeconds": 86400
+  }
+]
+```
+
+After a change to the public bucket rules on a custom domain, purge the CDN
+cache so cached files get the new headers. R2 sends no CORS headers on an
+expired presigned URL response.
+
+## Full-resolution panoramas (`pano_derive`)
+
+Code: [`app/services/tour_media/derive.py`](../app/services/tour_media/derive.py).
+
+1. Upload the original as `pano_original` (above).
+2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
+   - The key must be a `pano_original` of this tour that exists (404
+     `UPLOAD_NOT_FOUND`, 409 `UPLOAD_NOT_IN_STORAGE`).
+   - The route creates the scene with `image_url = ""`, `is_processed=false`
+     and `assets.original`, and enqueues `pano_derive` (0 credits). It
+     returns 202 with the scene and the job.
+   - When the body has no `provenance`, the scene stores `null`. The server
+     never guesses `camera_360`. Clients send the provenance that they know.
+3. The worker derive:
+   - reads the original (at most 200 MiB) and checks it: JPEG, PNG or WebP,
+     2:1 within 0.02, width at most 16384, pixels at most 16384 × 8192.
+     Another shape fails without retry;
+   - makes the Cloudinary web variant (4096 px WebP) and thumbnail (512 px);
+   - writes the VR texture (`vr.jpg`, width `min(8192, source width)`, JPEG
+     quality 88) and the tiles to the public bucket;
+   - writes `image_url`, `thumbnail_url`, `vr_url`, `is_processed=true` and
+     `assets` (`original`, `web`, `vr`, `tiles`).
+4. Follow the job on `/ws/jobs/{job_id}`.
+
+A failed, cancelled or timed-out derive leaves `image_url = ""`. There is no
+re-derive route: delete the scene and call `from-upload` again with the same
+key. Existing scenes keep their URLs.
+
+A new image sets `thumbnail_url`, `assets` and `vr_url` to `null`, because
+they were made from the old image: a `PATCH /scenes/{scene_id}` that changes
+`image_url` (a `thumbnail_url` in the same body is kept), or a panorama stitch
+(its scene step then makes the new thumbnail). A derive that ends after such a change writes nothing and
+fails without retry (no `processing_error`); its files stay until the tour
+purge.
+
+**2048 px fix.** A 2:1 image in a panorama folder (`TOUR_ORIGINAL`,
+`SCENE_ORIGINAL`, `SCENE_WEB`, `GENERIC_UPLOAD`) is now cut to 4096 px, not
+2048 px. Other folders keep their bound.
+
+### Scene readiness
+
+A scene is ready when `image_url != ""`.
+
+- Public views, the non-owner scenes page and its `total`, the property tour
+  cover, and share previews skip scenes that are not ready.
+- Tour-wide AI jobs use ready scenes only.
+- `analyze_scene`, `generate_description` and `suggest_hotspots` on a scene
+  that is not ready give 409 `SCENE_NOT_READY` before the enqueue, so no
+  credits are reserved.
+
+## Tiles layout and Photo Sphere Viewer mapping
+
+Code: [`app/services/tour_media/tiles.py`](../app/services/tour_media/tiles.py).
+
+- Tiles are 512 × 512 px JPEG (quality 85).
+- Candidate level widths are 2048, 4096, 8192 and 16384. A level is used only
+  when its width is at most the source width. A source narrower than 2048 px
+  gets no tiles (`assets.tiles` is `null`).
+- Each level has `cols = width / 512` and `rows = cols / 2` (powers of two, as
+  PSV requires). Level 0 is the smallest level.
+- `col` counts from the left (yaw −180°), `row` from the top.
+- The tile URL is `{assets.tiles.base_url}/{level}/{col}_{row}.jpg`.
+
+`scene.assets.tiles`:
+
+```json
+{
+  "base_url": "https://media.360ghar.com/t/{prefix}/scenes/{scene_id}/{rev}/tiles",
+  "tile_size": 512,
+  "format": "jpg",
+  "levels": [
+    {"width": 2048, "cols": 4, "rows": 2},
+    {"width": 4096, "cols": 8, "rows": 4}
+  ]
+}
+```
+
+Photo Sphere Viewer `EquirectangularTilesAdapter` (multi-level). Pass
+`levels` as it is; `zoomRange` is deprecated in PSV.
+
+```js
+panorama: {
+  baseUrl: scene.image_url,
+  levels: scene.assets.tiles.levels,
+  tileUrl: (col, row, level) =>
+    `${scene.assets.tiles.base_url}/${level}/${col}_${row}.jpg`,
+}
+```
+
+The VR app reads `scene.vr_url` (8192 px at most). The browser render of the
+tiles is NOT-RUN in this lane (web lane work).
+
+## GPU contract
+
+The API sends `queue=gpu` jobs to a GPU backend. The GPU worker in
+[`workers/gpu/`](../workers/gpu/README.md) runs them and calls back with a
+signed webhook. Both sides validate the same golden files in
+[`workers/gpu/contract/`](../workers/gpu/contract/). API code:
+[`app/services/compute/`](../app/services/compute/).
+
+### Job request (`tours360.gpu-job/1`)
+
+```text
+{schema, job_id, job_type, params, inputs, outputs, limits, callback, submitted_at}
+inputs:   [{name, url (signed GET), content_type, size_bytes|null}]
+outputs:  [{name, url (signed PUT), content_type, key}]
+limits:   {timeout_s, max_video_s: 600, max_input_bytes: 4294967296, max_plan_rooms: 15}
+callback: {url, signature_header: "X-Tours-GPU-Signature"}
+```
+
+`job_type` is one of `pano_stitch_v3`, `floorplan_build`, `floorplan_render`,
+`video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint`. Inputs must be
+files of the job's tour. Signed URLs are valid for the GPU timeout + 1 h.
+
+### Event (`tours360.gpu-event/1`)
+
+```text
+{schema, job_id, external_id|null, event: progress|completed|failed, progress: 0..100,
+ result|null, error: {code, message, retryable}|null,
+ metrics: {gpu_seconds, gpu_type|null, cost_usd|null}|null, sent_at}
+```
+
+Contract error codes are lower case: `not_implemented`, `limit_exceeded`,
+`input_unavailable`, `timeout`, `internal`. They are separate from the API
+envelope codes. A `completed` result is `{outputs: {name: key}, data}`. Each
+output key must be `t/{prefix}/jobs/{job_id}/{name}`. The job stores
+`GpuJobResult {outputs, metrics, data}` with keys, never URLs.
+
+### Signing
+
+- Header `X-Tours-GPU-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(GPU_WEBHOOK_SECRET, "<t>." + raw body)>`.
+- Tolerance ±300 s. Any matching `v1=` value passes, so the secret can rotate.
+- The same header signs the API → GPU submit body.
+- `workers/gpu/contract/signing-vector.json` holds a fixed vector that both
+  test suites check.
+
+### Limits
+
+`GPU_LIMIT_EXCEEDED` (422, details `{limit, value}`) and the worker check:
+
+- every input at most 4 GiB (all job types);
+- `video_duration_s` at most 600 for `video_to_tour` and `video_to_world`;
+- at most 15 rooms in `plan.rooms` for `floorplan_build` and `floorplan_render`;
+- GPU time at most `GPU_JOB_TIMEOUT_S` (default 3600, hard cap 14400).
+
+### Flow
+
+1. The worker claims the gpu row and calls `dispatch_gpu_job`: it signs the
+   inputs and outputs, submits to the backend and returns `AwaitingExternal`
+   with the deadline `now() + GPU_JOB_TIMEOUT_S + 300 s`. Missing GPU or R2
+   config fails the job without retry (credits come back).
+2. The GPU worker posts events to `POST /api/v1/webhooks/gpu/events`:
+   - an empty `GPU_WEBHOOK_SECRET` gives 503 `GPU_WEBHOOK_DISABLED`;
+   - a bad or stale signature gives 401 `GPU_SIGNATURE_INVALID`;
+   - an unknown job gives 404; an `external_id` that differs from the stored
+     one gives 409 `GPU_EVENT_MISMATCH` (the worker retries a 409);
+   - success gives 200 `GpuEventAck {job_id, status, applied}`. A duplicate
+     event, an event for a final job and an event for a retried (`pending`)
+     job change nothing (`applied=false`);
+   - `completed` stores `gpu_seconds` and `gpu_cost_usd` and completes the
+     job; `failed` fails it, with retry when `error.retryable` is true;
+   - rate limit 600 calls a minute per IP.
+3. The worker sweep (every recovery tick, when the worker claims `gpu`) polls
+   rows past `lease_until` or unchanged for 600 s. Past the deadline it
+   cancels at the backend and fails the job with `GPU timeout`.
+4. A user cancel calls the backend cancel after the commit.
+
+### Backends
+
+`GPU_BACKEND`:
+
+- `disabled` (default): GPU jobs fail without retry and refund.
+- `fake`: `LocalFakeGpuBackend` in the process. Local runs and tests only.
+- `modal`: `ModalHttpGpuBackend` (`POST {base}/submit`, `GET {base}/status/{id}`,
+  `POST {base}/cancel/{id}`, Modal proxy-auth headers). Needs
+  `MODAL_GPU_BASE_URL`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` and
+  `GPU_WEBHOOK_SECRET`, else 503 `GPU_NOT_CONFIGURED`. The callback base URL is
+  `GPU_CALLBACK_BASE_URL` or `PUBLIC_BASE_URL`. The live check is NOT-RUN.
+
+No GPU job type does work yet. Every slot of the GPU worker returns
+`not_implemented` (`retryable: false`), the job fails and the credits come
+back. No route enqueues a GPU job yet.
+
+### World providers
+
+[`app/services/tour_ai/world_providers/`](../app/services/tour_ai/world_providers/)
+has the `WorldProvider` protocol, `SelfHostedProvider` and `AtlasProvider`.
+`WORLD_PROVIDER` selects one (`self_hosted` default).
+
+- `SelfHostedProvider` maps (video, splat) and (video, mesh) to
+  `video_to_world`, and (floor_plan, dollhouse or massing) to
+  `floorplan_build`. It creates a `pending` world and its gpu job in one
+  transaction. The world row has `job_id` in that commit, so a worker that
+  ends the job at once still finds the world.
+- `AtlasProvider` raises 503 `WORLD_PROVIDER_NOT_CONFIGURED`.
+- When the job ends `failed` or `cancelled`, the world becomes `failed`.
+- No route starts a world build yet.
+
+## Schema v2
+
+Migrations: `supabase/migrations/20261216000000_tours_v2_schema.sql` and
+`20261216000100_tours_v2_queue_and_credits.sql`; for P1,
+`20261217000000_plan_model_source_panoramas.sql` and
+`20261217000100_tours_v2_p1_capture_and_location.sql`. All changes are additive.
+
+| Table | New columns or table |
+|---|---|
+| `scenes` | `position_m` (JSON `{x, y, z, estimated}`, metres, +y up, origin at the first scene), `heading_deg` (0 ≤ x < 360), `floor_index` (0..200), `room_key` (≤ 64), `assets` (JSON, server-written), `provenance`, `capture_meta` (JSON object, at most 16 KB). `vr_url` already existed. |
+| `tours` | `source_mode`, `storage_prefix`, `moderation_status` (default `none`), `moderation_note`, `moderated_by`, `moderated_at` |
+| `hotspots` | `auto_source` |
+| `tour_locations` | `heading_deg`. P1: `source` (`TourLocationSource`), `accuracy_m`, `heading_accuracy_deg`. There is no unique index on `tour_id`; the service keeps one row per tour. |
+| `capture_sessions` (P1) | `capture_meta` (JSON client data, at most 16 KB), `processing` (JSON server data of complete), `created_tour` (default `false`). The session API does not return `capture_meta` yet (P1 Task 5). |
+| `capture_frames` (P1) | `r2_key` (private R2 key of a `capture_frame` upload). The frame API does not accept it yet (P1 Task 5). |
+| `tour_worlds` (new) | `kind`, `format`, `url`, `transform_4x4` (16 numbers, row-major), `geo_anchor`, `splat_count`, `provenance`, `status`, `job_id` |
+| `plan_models` (new) | `floor_index`, `floor_plan_id`, `source`, `plan` (JSON `tours360.plan-model/1`), `verified`, `verified_by`, `verified_at`; one row per tour and floor |
+| `ai_jobs` | the [queue columns](#queue-columns) |
+| `tour_entitlements`, `ai_credit_ledger` (new) | [credits](#credits-and-quotas) |
+
+Enums (`app/models/enums.py`):
+
+| Enum | Values |
+|---|---|
+| `SceneProvenance` | `camera_360`, `phone_stitch`, `rendered_from_plan`, `video_keyframe`, `ai_edited`, `ai_generated` |
+| `TourSourceMode` | `capture`, `upload`, `video`, `floor_plan`, `mixed`, `map` |
+| `TourModerationStatus` | `none`, `flagged`, `approved`, `rejected` |
+| `WorldKind` | `splat`, `mesh`, `dollhouse`, `massing`, `exterior` |
+| `WorldFormat` | `sog`, `spz`, `rad`, `glb` |
+| `WorldStatus` | `pending`, `processing`, `ready`, `failed` |
+| `WorldProvenance` | `video_capture`, `rendered_from_plan`, `map_data`, `ai_generated`, `uploaded` |
+| `PlanSource` | `image`, `roomplan`, `video`, `panoramas` (P1) |
+| `TourLocationSource` (P1) | `capture`, `exif`, `owner`. `capture` and `exif` fill only empty fields; `owner` always wins. |
+| `CaptureTrackingBackend` (new values) | `coremotion`, `game_rotation_vector`, `synthetic` |
+| `TourModerationAction` (API only, not stored) | `flag`, `approve`, `reject` |
+| `TourUploadKind` (API only, not stored) | `pano_original`, `video`, `capture_log`, `floor_plan`, `roomplan`, `capture_frame` |
+| `HotspotAutoSource` | `geometry`, `llm`, `manual` |
+| `AIJobQueue` | `cpu`, `gpu` |
+| `TourTier` | `free`, `agent`, `builder`, `team` |
+| `CreditLedgerReason` | `monthly_grant`, `reserve`, `refund`, `adjust` |
+| `AIJobType` (new values) | `pano_derive`, `tour_media_purge`, `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint`, `pano_preprocess` (P1) |
+
+Response rules:
+
+- Owner responses include `scenes[].assets.original` and `capture_meta`.
+  Public responses and the scene list of a non-owner set both to `null`
+  (`PublicScene` has no `capture_meta`).
+- `capture_meta` has free keys. Expected keys: `method`, `capture_mode`,
+  `device`, `pose_source`, `quality`, `covered_yaw_deg`. The capture mode is
+  a client value; the server never fills it.
+- A position written with `estimated=false` is confirmed by a person.
+- `duplicate_tour` copies the v2 scene and hotspot fields, `vr_url` and
+  `source_mode`. It does not copy `storage_prefix` or the moderation state.
+  A tour that moderation flagged or rejected gives 409
+  `TOUR_UNDER_MODERATION` (`details.moderation_status`), so a copy cannot
+  make hidden content public again.
+
+### Hotspot `auto_source`
+
+The server sets `auto_source`; no request body accepts it. Clients show
+`geometry` and `llm` hotspots as "estimated" until a person confirms them.
+
+| Write path | `auto_source` |
+|---|---|
+| `POST /scenes/{scene_id}/hotspots` (owner) | `manual` |
+| Owner applies AI suggestions; AI tour plan and spatial connect | `llm` |
+| Sequential fallback links at yaw 0 | `geometry` |
+| `PATCH /hotspots/{id}` with `position` or `target_scene_id`, or `PUT /hotspots/{id}/position` (the confirm action) | `manual` |
+| `PATCH` of other fields only | unchanged |
+| `duplicate_tour` | copied |
+| Rows from before the migration | `null` (treat like `manual`) |
+
+A `PATCH` that sends `position` or `target_scene_id` confirms the hotspot,
+also when the value did not change. Send only the fields that changed.
+
+### Publish rule
+
+`POST /tours/{tour_id}/publish` succeeds when the tour has at least one ready
+scene (`image_url != ""`) or at least one `ready` world. Otherwise it gives
+400 `BAD_REQUEST`: `Cannot publish a tour without a scene or a ready 3D world`.
+
+### Worlds and plan models
+
+- **Worlds.** The owner adds a world file that already exists:
+  `{kind, format, url, transform_4x4?, geo_anchor?, splat_count?, provenance, status = ready}`.
+  The URL must be `https` with a host, at most 500 characters. A URL that
+  names another tour's storage prefix or Cloudinary folder gives 422
+  `WORLD_URL_NOT_ALLOWED`. A tour has at most 50 worlds (409
+  `WORLD_LIMIT_REACHED`). A delete cancels a running build job first. The
+  owner tour detail lists every world; the public tour response lists only
+  `ready` worlds (`PublicTourWorld`, no `job_id`).
+- **Plan model.** `PUT` stores a `PlanModelData` plan
+  (`{schema: "tours360.plan-model/1", units: "m", ceiling_height_m, north_deg, declared_carpet_area_m2, walls, openings, rooms}`;
+  at most 500 walls, 300 openings and 60 rooms; every coordinate at most
+  1000 m; every `opening.wall_id` names a wall). Each `PUT` sets
+  `verified=false`; `confirm` sets it to `true`. A `floor_plan_id` of another
+  tour gives 422 `FLOOR_PLAN_NOT_IN_TOUR`. A missing model gives 404
+  `PLAN_MODEL_NOT_FOUND`.
+
+## Moderation
+
+A tour has `moderation_status` `none`, `flagged`, `approved` or `rejected`.
+
+- A `flagged` or `rejected` tour gives 404 on every public path:
+  `GET /public/tours/{id}`, `GET /public/tours/{id}/scenes`, likes, events and
+  embeds, `GET /tours/{id}` for a signed-in user who is not the owner, and
+  `/share/tours/{id}`. A property does not link to it (`tour_id` and
+  `tour_cover_pano_url` are `null`).
+- The owner still sees the tour and its `moderation_status` and
+  `moderation_note`.
+- Admins work the queue with `GET /admin/tours/moderation?status=flagged`
+  and act with `POST /admin/tours/{tour_id}/moderation` (`flag`, `approve`,
+  `reject`; a note of 3 to 1000 characters is required for `flag` and
+  `reject`).
+- The owner cannot duplicate a `flagged` or `rejected` tour (409
+  `TOUR_UNDER_MODERATION`).
+- No user route flags a tour yet. The owner is not told when an admin flags
+  or rejects the tour.
+
+## Admin API
+
+All routes need the admin role (403 `ADMIN_REQUIRED` otherwise).
+
+- `GET /admin/tours/jobs?status&job_type&user_id&queue&tour_id` (newest
+  first, cursor bound to the filters) returns jobs with attempts, lease,
+  error, credits, GPU time and cost, `queue_wait_s` (`started_at − created_at`)
+  and `run_s` (`completed_at − started_at`, retries included).
+- `GET`/`PUT /admin/tours/entitlements/{user_id}`: read the credit summary;
+  set `{tier, monthly_grant: 0..1000000 | null}`. A change applies from the
+  next period.
+- `POST /admin/tours/credits/{user_id}/adjust` with
+  `{delta: −100000..100000, not 0, note: 3..500}` writes an `adjust` ledger row
+  in the current period (201).
+- An unknown user gives 404 `USER_NOT_FOUND`.
+
+## DPDP media purge
+
+`delete_tour` soft-deletes the tour and enqueues `tour_media_purge`
+(`charge=False`) in one transaction. Code:
+[`app/services/tour_media/purge.py`](../app/services/tour_media/purge.py).
+
+What the purge deletes:
+
+- every R2 object under `t/{prefix}/` in both buckets, and the open multipart
+  uploads under it;
+- the Cloudinary folder `360ghar/tours/{tour_id}/` (image, video and raw
+  files; upload and authenticated types).
+
+Rules:
+
+- A tour that is not deleted is skipped (`tour_not_deleted`).
+- A tour without a prefix skips the R2 part (`no_storage_prefix`). The
+  Cloudinary part runs without R2.
+- A tour with a prefix and no R2 config runs the Cloudinary part and then
+  fails with retry. After 3 attempts the job is `failed`, so an admin sees
+  that R2 objects remain.
+- Guard: when a live tour of the same owner has a scene, thumbnail, floor
+  plan or world URL that contains this tour's `t/{prefix}/` or
+  `/tours/{tour_id}/`, the matching part is skipped
+  (`referenced_by_live_tour`). Only the owner can duplicate a tour, so a
+  duplicate is always a tour of the same owner. A tour of another user never
+  stops the purge: those URLs come from the user, and a user could otherwise
+  name another user's folder or prefix. When the tour row is gone, the guard
+  uses the user of the purge job (the owner at delete time).
+- Cascade: after the deletes, the purge enqueues a purge for each
+  soft-deleted tour of the same owner that this tour's media pointed at and
+  that has no queued or running purge, when one of these is true: it has no
+  purge yet, a guard skipped a part of its last purge (for example the source
+  of a duplicate), or its last purge did not complete (`failed` after its
+  retries, or `cancelled`), so media can remain.
+- The user cannot cancel the purge, and `/ws/user` sends no notice for it.
+  `GET /ai/jobs` lists it.
+- Media jobs that are still running: `pano_derive` checks the tour before
+  and when it writes the scene. A panorama stitch and the scene thumbnail
+  step lock the tour row (`FOR SHARE`) when they write the scene. When the
+  tour was deleted first, they delete their new file and write nothing; when
+  they write first, the delete waits and the purge then deletes their file.
+
+Limits (open items in the plan):
+
+- Account deletion does not purge the user's tours yet.
+- Wizard uploads (`uploads/{user_id}`) and media library rows are not purged.
+- A single-PUT URL lives 15 min. A file sent with a URL issued just before the
+  delete can arrive after the purge and stays in R2.
+- When two tours that use each other's media are deleted within seconds, a
+  skipped part can stay.
+
+## Configuration
+
+Every setting is in `app/core/config.py` and in `.env.example` with a
+placeholder. Secrets (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+`GPU_WEBHOOK_SECRET`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`) are in
+`SECRET_FIELD_NAMES`.
+
+| Group | Settings |
+|---|---|
+| Worker and queue | `WORKER_*`, `JOB_RETRY_BASE_S`, `JOB_RETRY_MAX_S`, `JOB_STALE_PROCESSING_S` |
+| DB budget | `DB_RESERVED_CLIENT_SLOTS` |
+| Credits | `TOUR_CREDITS_GRANT_FREE`, `_AGENT`, `_BUILDER`, `_TEAM` |
+| R2 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PRIVATE_BUCKET`, `R2_PUBLIC_BUCKET`, `R2_PUBLIC_BASE_URL`, `R2_ENDPOINT` |
+| GPU | `GPU_BACKEND`, `MODAL_GPU_BASE_URL`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `GPU_WEBHOOK_SECRET`, `GPU_JOB_TIMEOUT_S`, `GPU_CALLBACK_BASE_URL`, `WORLD_PROVIDER` |
+| Tours deep link | `DEEPLINK_TOURS_*` (see [deep-linking.md](deep-linking.md)) |
+
+## Tests
+
+- Queue tests that need two real transactions use `committed_session_factory`
+  in `tests/integration/tour_queue/conftest.py`.
+- R2 integration tests run against a local moto S3 server and skip without
+  `TOURS_S3_TEST_ENDPOINT` (for example `http://127.0.0.1:59000`).
+- GPU worker tests: `cd workers/gpu && uv run --python 3.13 python -m pytest -q`.
+
+See [testing-contract.md](testing-contract.md).
+
+## Not run here
+
+These checks need accounts, devices or deploys that this build does not have:
+Modal live calls, the GPU image on a real GPU, real Cloudflare R2 (presigned
+uploads, bucket CORS, the `media.360ghar.com` domain), live Cloudinary upload
+and delete, the Railway worker service and its deploy, hosted Supabase
+migrations, deep links on devices, live Agnes calls, and the browser render of
+the tiles. The plan lists each one with its reason.
