@@ -90,6 +90,13 @@ again returns its existing jobs. Each accepted room and waypoint costs
 five credits. Follow `next_job_id` to the image job before showing a
 public scene. Treat the local preview as private.
 
+If the stitch succeeds and the image job fails, send `{}` to
+`POST /scenes/{scene_id}/preprocess`. Follow the job ID in that response.
+The API reuses the private stitch when the expected scene image still
+matches. A retry costs zero credits. The old image stays in place until
+the new one passes the checks. A new phone image replaces the old crop,
+location and lens metadata. It keeps unrelated owner metadata.
+
 ### Calibrated stitching
 
 Each of 2 to 64 calibrated frames needs a camera-to-world unit quaternion
@@ -817,9 +824,11 @@ these steps before creating the web image, VR texture and tiles.
 3. To cover the tripod, choose `nadir=inpaint` or `nadir=logo` and a radius
    from 5° to 45°. Supply `nadir_logo_url` on an allowed HTTPS host for a
    logo. The default is `none`. The patch writes `assets.fill_mask_url`.
+   The mask is a binary 8-bit grayscale PNG at a quarter of the width
+   and height of the VR texture.
 4. Request depth by default. `TOUR_DEPTH_PROVIDER=disabled` records
    `not_run`. A metric provider writes `assets.depth_url` as a 16-bit PNG
-   in millimetres. Zero means unknown. The worker can scale relative
+   of 1024 × 512 pixels in millimetres. Zero means unknown. The worker can scale relative
    depth with the floor and `TOUR_CAMERA_HEIGHT_M` (1.5 m). A partial
    panorama skips level, nadir and depth.
 
@@ -1136,7 +1145,8 @@ Response rules:
 - A position written with `estimated=false` is confirmed by a person.
 - `duplicate_tour` copies the v2 scene and hotspot fields, `vr_url` and
   `source_mode`. Each unfinished copy has a zero-credit `pano_derive` job
-  and its own output prefix. A pending job waits for the original stitch.
+  and its own output prefix. The copy keeps an independent record of an
+  owner correction or a cleared map pin. A pending job waits for the original stitch.
   A cancelled or failed stitch gives the copy `SOURCE_STITCH_FAILED`. The
   [copy service](../app/services/tour_media/copies.py) checks the owner of the
   original on each attempt. The copy starts with a new moderation state.

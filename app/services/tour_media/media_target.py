@@ -48,17 +48,53 @@ def check_image(scene: Scene, expected: str | None, *, retry_url: str | None = N
         )
 
 
+# These describe the previous image. Owner extensions and view settings survive.
+_IMAGE_FIELDS = frozenset(
+    {
+        "intake",
+        "covered_yaw_deg",
+        "covered_pitch_deg",
+        "compass_heading_deg",
+        "capture_session_id",
+        "capture_mode",
+        "room_id",
+        "waypoint_id",
+        "lens",
+        "pose_source",
+        "quality",
+        "preprocess",
+        "device",
+        "extra",
+        "gps",
+        "exif",
+    }
+)
+
+
 def apply_scene_updates(scene: Scene, raw: Any) -> dict[str, Any]:
     """Validate the merged object before modifying a persistent attribute."""
     if raw is None:
         return {}
     try:
         changes = SceneUpdates.model_validate(raw)
-        meta = _META.validate_python({**(scene.capture_meta or {}), **(changes.capture_meta or {})})
+        previous = scene.capture_meta or {}
+        phone = (
+            changes.provenance == "phone_stitch"
+            and (changes.capture_meta or {}).get("method") == "phone_stitch_v3"
+        )
+        if phone:
+            previous = {key: value for key, value in previous.items() if key not in _IMAGE_FIELDS}
+        meta = _META.validate_python({**previous, **(changes.capture_meta or {})})
     except (TypeError, ValidationError) as exc:
         raise NonRetryableJobError(
             "SCENE_UPDATE_INVALID: Invalid scene updates or capture_meta over 16 KiB."
         ) from exc
+    if phone and scene.scene_metadata:
+        scene.scene_metadata = {
+            k: v
+            for k, v in scene.scene_metadata.items()
+            if k not in ("gps", "exif", "compass_heading_deg")
+        }
     if changes.capture_meta is not None:
         scene.capture_meta = meta
     if changes.provenance is not None:

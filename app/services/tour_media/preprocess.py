@@ -59,6 +59,77 @@ async def enqueue_preprocess(
     )
 
 
+async def _retry_stitched_image(
+    db: AsyncSession, scene: Scene, tour: Tour, options: ScenePreprocessOptions
+) -> AIJob | None:
+    """A replacement keeps its old image until privacy and delivery succeed.
+
+    Use only the latest scene operation, the original recorded by a successful
+    stitch of this owner, and the image that operation expected to replace.
+    The previous scene asset can still point to a different panorama.
+    """
+    latest = await db.scalar(
+        select(AIJob)
+        .where(
+            AIJob.scene_id == scene.id,
+            AIJob.tour_id == tour.id,
+            AIJob.user_id == tour.user_id,
+            AIJob.job_type.in_(("pano_stitch_v3", "pano_preprocess", "pano_derive")),
+        )
+        .order_by(AIJob.created_at.desc(), AIJob.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    if latest is None or latest.status not in ("failed", "pending", "processing"):
+        return None
+    payload = latest.payload or {}
+    updates = payload.get("scene_updates")
+    key = latest.input_ref
+    if (
+        not isinstance(updates, dict)
+        or updates.get("provenance") != "phone_stitch"
+        or payload.get("expected_image_url") != scene.image_url
+        or not key
+        or payload.get("original_key") != key
+        or not tour.storage_prefix
+        or keys.parse_upload_key(key) != (tour.storage_prefix, TourUploadKind.pano_original)
+    ):
+        return None
+    parent = await db.scalar(
+        select(AIJob.id)
+        .where(
+            AIJob.scene_id == scene.id,
+            AIJob.tour_id == tour.id,
+            AIJob.user_id == tour.user_id,
+            AIJob.job_type == "pano_stitch_v3",
+            AIJob.status == "completed",
+            AIJob.result["original_key"].as_string() == key,
+        )
+        .limit(1)
+    )
+    if not parent:
+        return None
+    if "level" not in options.model_fields_set:
+        # Stitching already used the gravity direction.
+        options = options.model_copy(update={"level": False})
+    if latest.status != "failed":
+        if payload.get("options") != options.model_dump(mode="json"):
+            raise ConflictException(
+                "This image is still processing.", error_code="SCENES_PROCESSING"
+            )
+        await db.commit()
+        return latest
+    await require_stored_upload(get_object_store(), tour, key, TourUploadKind.pano_original)
+    return await enqueue_preprocess(
+        db,
+        user_id=tour.user_id,
+        scene=scene,
+        original_key=key,
+        options=options,
+        scene_updates=updates,
+    )
+
+
 async def request_preprocess(
     db: AsyncSession, *, scene_id: str, user_id: int, options: ScenePreprocessOptions
 ) -> AIJob:
@@ -75,6 +146,9 @@ async def request_preprocess(
     if row is None:
         raise SceneNotFoundException()
     scene, tour = row
+    retry = await _retry_stitched_image(db, scene, tour, options)
+    if retry is not None:
+        return retry
     original = (scene.assets or {}).get("original")
     key = original.get("key") if isinstance(original, dict) else None
     parsed = keys.parse_upload_key(key) if isinstance(key, str) else None

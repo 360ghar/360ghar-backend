@@ -176,3 +176,111 @@ async def test_cancellation_during_compute_keeps_scene_and_enqueues_no_child(
             select(AIJob.id).where(AIJob.scene_id == scene.id, AIJob.id != job.id)
         )
         assert not children.all()
+
+
+@pytest.mark.parametrize("new", [True, False])
+@pytest.mark.usefixtures("bg_sessions", "cloudinary")
+async def test_retry_after_stitch_reuses_new_original_and_preserves_existing_image(
+    new, committed_session_factory, committed_user, store, tmp_path, privacy_checks, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from app.schemas.tour_pipeline import ScenePreprocessOptions
+    from app.services.tour_media.preprocess import request_preprocess
+    from app.services.tour_media.providers.base import ProviderUnavailableError
+
+    factory = committed_session_factory
+    frames = await put_frames(store, tmp_path / "retry", PREFIX)
+    scene, jid = await _queued(factory, committed_user, frames, new=new)
+    old_key = f"t/{PREFIX}/originals/{uuid4().hex}.jpg"
+    if not new:
+        from tests.fixtures.intake import panorama
+
+        await store.put_bytes(store.private_bucket, old_key, panorama(), content_type="image/jpeg")
+        async with factory() as db:
+            previous = await db.get(Scene, scene.id)
+            previous.assets = {"original": {"key": old_key}}
+            await db.commit()
+    worker = _worker(factory)
+    assert await worker.run_once()
+    _, parent = await _rows(factory, scene.id, jid)
+    assert parent.status == "completed", parent.error_message
+    key = parent.result["original_key"]
+    with monkeypatch.context() as down:
+        down.setattr(
+            privacy_checks, "detect", Mock(side_effect=ProviderUnavailableError("missing"))
+        )
+        assert await worker.run_once()
+    before, child = await _rows(factory, scene.id, parent.result["next_job_id"])
+    assert child.status == "failed" and "PRIVACY_UNAVAILABLE" in child.error_message
+    assert before.image_url == scene.image_url
+    async with factory() as db:
+        retry = await request_preprocess(
+            db, scene_id=scene.id, user_id=committed_user.id, options=ScenePreprocessOptions()
+        )
+        assert retry.input_ref == key != old_key
+        assert retry.cost_credits == 0
+        assert retry.payload["scene_updates"] == child.payload["scene_updates"]
+        # A lost retry response cannot create two workers for the same revision.
+        repeat = await request_preprocess(
+            db, scene_id=scene.id, user_id=committed_user.id, options=ScenePreprocessOptions()
+        )
+        assert repeat.id == retry.id
+    assert await worker.run_once()
+    saved, job = await _rows(factory, scene.id, retry.id)
+    assert job.status == "completed", job.error_message
+    assert saved.assets["original"]["key"] == key
+    assert saved.assets["fill_mask_url"] == parent.result["fill_mask_url"]
+    assert saved.capture_meta["quality"] == parent.result["quality"]
+    assert saved.image_url != scene.image_url and saved.processing_error is None
+    async with factory() as db:
+        debits = list(
+            await db.scalars(
+                select(AICreditLedger.delta).where(
+                    AICreditLedger.user_id == committed_user.id, AICreditLedger.delta < 0
+                )
+            )
+        )
+        assert debits == [-5]
+
+
+@pytest.mark.usefixtures("bg_sessions", "cloudinary", "privacy_checks")
+async def test_phone_replacement_removes_old_gpano_and_gps_but_keeps_owner_fields(
+    committed_session_factory, committed_user, store, tmp_path
+):
+    factory = committed_session_factory
+    frames = await put_frames(store, tmp_path / "replace", PREFIX)
+    scene, jid = await _queued(factory, committed_user, frames)
+    async with factory() as db:
+        row = await db.get(Scene, scene.id)
+        row.capture_meta = {
+            "preserved": True,
+            "intake": {"kind": "partial", "source": "gpano", "filename": "old.jpg"},
+            "covered_yaw_deg": [-90, 90],
+            "covered_pitch_deg": [-10, 30],
+            "compass_heading_deg": 150,
+            "lens": "old",
+            "capture_session_id": "old-session",
+        }
+        row.scene_metadata = {
+            "gps": {"latitude": 28.6, "longitude": 77.2},
+            "exif": {"camera": "Old camera"},
+            "initial_view": {"yaw": 72},
+        }
+        await db.commit()
+    worker = _worker(factory)
+    assert await worker.run_once()
+    assert await worker.run_once()
+    saved, parent = await _rows(factory, scene.id, jid)
+    assert parent.status == "completed" and saved.provenance == "phone_stitch"
+    assert saved.capture_meta["method"] == "phone_stitch_v3" and saved.capture_meta["preserved"]
+    assert not {
+        "intake",
+        "covered_yaw_deg",
+        "covered_pitch_deg",
+        "compass_heading_deg",
+        "lens",
+        "capture_session_id",
+    }.intersection(saved.capture_meta)
+    assert "gps" not in saved.scene_metadata and "exif" not in saved.scene_metadata
+    assert saved.scene_metadata["initial_view"]["yaw"] == 72
