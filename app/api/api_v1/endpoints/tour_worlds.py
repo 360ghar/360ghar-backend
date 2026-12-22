@@ -88,8 +88,8 @@ async def create_tour_world(
 ):
     """Add a 3D world file (https URL) to the caller's tour.
 
-    Send the provenance of the file. The status is ready unless the body says
-    otherwise. A ready world lets the tour be published without a scene.
+    Send the provenance of a ready file. Only a build job can create a pending world.
+    A ready world lets the tour be published without a scene.
     """
     world = await world_service.create_world(db, tour_id, current_user.id, body)
     return TourWorld.model_validate(world)

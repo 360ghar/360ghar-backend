@@ -72,6 +72,7 @@ from app.schemas.tour_assets import (
     SceneAssets,
     ScenePosition,
 )
+from app.schemas.tour_geo import PublicTourLocation, TourLocation
 from app.schemas.tour_pipeline import (
     PanoDeriveResult,
     PanoPreprocessResult,
@@ -970,7 +971,7 @@ class TourWorldCreate(WriteModel):
     geo_anchor: GeoAnchor | None = None
     splat_count: int | None = Field(default=None, ge=0, le=_INT4_MAX)
     provenance: WorldProvenance
-    status: WorldStatus = WorldStatus.ready
+    status: Literal[WorldStatus.ready] = WorldStatus.ready
 
     @field_validator("url")
     @classmethod
@@ -1052,6 +1053,7 @@ class TourWithScenes(Tour):
     scenes: list[Scene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
     worlds: list[TourWorld] = Field(default_factory=list)
+    location: TourLocation | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1070,6 +1072,7 @@ class PublicTourWithScenes(TourCore):
     scenes: list[PublicScene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
     worlds: list[PublicTourWorld] = Field(default_factory=list)
+    location: PublicTourLocation | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property

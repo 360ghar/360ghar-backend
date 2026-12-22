@@ -41,6 +41,7 @@ from app.schemas.tour import (
 )
 from app.schemas.tour import Scene as SceneSchema
 from app.schemas.tour import TourWorld as TourWorldSchema
+from app.schemas.tour_geo import PublicTourLocation
 from app.services.tour.helpers import (
     _ensure_tour_ownership,
     drop_keys,
@@ -48,6 +49,7 @@ from app.services.tour.helpers import (
     get_owned_live_tour,
     merge_json,
 )
+from app.services.tour.locations import get_tour_location, public_location
 from app.services.tour.moderation import is_publicly_visible
 from app.services.tour.worlds import list_tour_worlds, ready_world_exists
 from app.services.tour_ai.jobs import enqueue_job
@@ -214,7 +216,9 @@ def scene_for_non_owner(scene: SceneSchema) -> SceneSchema:
     return scene.model_copy(update={"capture_meta": None, "assets": assets})
 
 
-def public_tour_view(tour: Tour, worlds: Sequence[TourWorld] = ()) -> PublicTourWithScenes:
+def public_tour_view(
+    tour: Tour, worlds: Sequence[TourWorld] = (), *, location: PublicTourLocation | None = None
+) -> PublicTourWithScenes:
     """The viewer shape of a tour: no user_id, and ready scenes with active hotspots only.
 
     A scene is ready when its image_url is not empty. A scene from an uploaded
@@ -228,6 +232,7 @@ def public_tour_view(tour: Tour, worlds: Sequence[TourWorld] = ()) -> PublicTour
     update: dict[str, Any] = {
         "scenes": scenes,
         "scene_count": len(scenes),
+        "location": location,
         "worlds": [
             PublicTourWorld.model_validate(w) for w in worlds if w.status == WorldStatus.ready
         ],
@@ -251,9 +256,16 @@ async def tour_detail_view(
         worlds = await list_tour_worlds(db, tour.id)
         view = TourWithScenes.model_validate(tour)
         return view.model_copy(
-            update={"worlds": [TourWorldSchema.model_validate(w) for w in worlds]}
+            update={
+                "worlds": [TourWorldSchema.model_validate(w) for w in worlds],
+                "location": await get_tour_location(db, tour.id, viewer_id),
+            }
         )
-    return public_tour_view(tour, await list_tour_worlds(db, tour.id, ready_only=True))
+    return public_tour_view(
+        tour,
+        await list_tour_worlds(db, tour.id, ready_only=True),
+        location=await public_location(db, tour.id),
+    )
 
 
 def _apply_publish_state(tour: Tour) -> None:

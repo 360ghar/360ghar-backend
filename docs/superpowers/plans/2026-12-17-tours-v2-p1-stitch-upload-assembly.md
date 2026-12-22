@@ -429,14 +429,14 @@ pixel convention in the inverse map from a filled cube face.
 - `async get_tour_location(db, tour_id, user_id) -> TourLocation | None`; `async patch_tour_location(db, tour_id, user_id, data) -> TourLocation` (commits); `async public_location(db, tour_id) -> PublicTourLocation | None`.
 - `TourLocationPatch` (PatchModel): `latitude` and `longitude` are sent together or not at all (422); `heading_deg` 0 ≤ x < 360; `accuracy_m` and `heading_accuracy_deg` ≥ 0; text fields with the model lengths.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - Service: `test_capture_inserts_once`, `test_exif_fills_only_missing_fields`, `test_owner_patch_wins_over_later_capture_and_exif`, `test_oldest_row_is_used_when_duplicates_exist`.
   - Concurrency (committed sessions): `test_two_parallel_writers_make_one_row`.
   - API: `test_owner_get_and_patch`, `test_patch_creates_row_with_source_owner`, `test_foreign_tour_404`, `test_heading_out_of_range_422`, `test_latitude_without_longitude_422`, `test_public_tour_exposes_location_and_heading`, `test_public_tour_without_location_is_null`, `test_owner_tour_detail_has_full_location`.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/services/tour/test_locations.py tests/integration/tour_queue/test_location_concurrency.py tests/api/test_tour_location.py tests/api/test_tour_v2_fields.py tests/api/test_public_tour_moderation.py tests/unit/app/test_app_composition.py`, then `lint`, `types`. Baseline; OpenAPI.
-- [ ] **Step 5: Commit.** `feat(tours-v2): add the tour map anchor with owner north correction`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/unit/services/tour/test_locations.py tests/integration/tour_queue/test_location_concurrency.py tests/api/test_tour_location.py tests/api/test_tour_v2_fields.py tests/api/test_public_tour_moderation.py tests/unit/app/test_app_composition.py`, then `lint`, `types`. Baseline; OpenAPI.
+- [x] **Step 5: Commit.** `feat(tours-v2): add the tour map anchor with owner north correction`.
 
 ### Task 5: Capture sessions to scenes (M1.4) and Android pose data (M1.5 backend)
 
@@ -649,7 +649,7 @@ pixel convention in the inverse map from a filled cube face.
 - [x] Task 1: schema, enums, result models and admin `user_id` bounds (2026-12-21).
 - [x] Task 2: stitch v3 pipeline and the inpaint provider.
 - [x] Task 3: `pano_stitch_v3` job and the v3 stitch route.
-- [ ] Task 4: map anchor.
+- [x] Task 4: map anchor.
 - [ ] Task 5: capture sessions to scenes and Android pose data.
 - [ ] Task 6: 360-photo intake.
 - [ ] Task 7: per-scene preprocess job.
@@ -658,6 +658,16 @@ pixel convention in the inverse map from a filled cube face.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T4, 22 December 2026. Owner corrections lock the live tour. A two-connection test wrote one row
+  with both fixes. Viewers receive the coordinates and heading only. The
+  first pass compared the first response with a later change and still had
+  the old route inventory. The test now reads the row again. The updated
+  inventory and all 84 tests passed, with two SQLAlchemy warnings in the
+  existing moderation test. An explicit type for the optional query result
+  fixed a mypy error. Fresh mypy, Ruff, formatting, docs and OpenAPI generation
+  passed. Manual world creation now accepts only ready files. Build jobs can
+  still move through each internal state.
 
 - T3, 22 December 2026. A 25-frame synthetic replay with 12 MP input and 8192 × 4096 output
   had 99.977% coverage before fill, 0.055° maximum error and 3,170 MiB
