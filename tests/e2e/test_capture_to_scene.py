@@ -24,12 +24,13 @@ from tests.integration.tour_queue.conftest import (
 from tests.integration.tour_queue.test_pano_derive_worker import _worker
 from tests.integration.tour_queue.test_pano_derive_worker import bg_sessions as bg_sessions
 from tests.integration.tour_queue.test_pano_derive_worker import cloudinary as cloudinary
+from tests.integration.tour_queue.test_pano_derive_worker import privacy_checks as privacy_checks
 from tests.integration.tour_queue.test_pano_derive_worker import store as store
 from tests.unit.services.tour_media._capture import put_frames
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("bg_sessions", "cloudinary")
+@pytest.mark.usefixtures("bg_sessions", "cloudinary", "privacy_checks")
 async def test_capture_to_scene_end_to_end(
     committed_session_factory, committed_user, store, tmp_path, monkeypatch
 ):
@@ -93,7 +94,9 @@ async def test_capture_to_scene_end_to_end(
         assert copy_job.payload["awaiting_stitch_job_id"] == item["job_id"]
     spec = get_job_spec(AIJobType.pano_stitch_v3)
     assert spec.handler is handlers.handle_pano_stitch_v3
-    with registry_override(spec, get_job_spec(AIJobType.pano_derive)):
+    with registry_override(
+        spec, get_job_spec(AIJobType.pano_derive), get_job_spec(AIJobType.pano_preprocess)
+    ):
         worker = _worker(factory)
         assert await worker.run_once()
         async with factory() as db:
@@ -111,6 +114,9 @@ async def test_capture_to_scene_end_to_end(
         assert finished.status == "completed", finished.error_message
         completed_copy = await db.get(Scene, copy_scene.id)
         assert completed_copy.image_url and completed_copy.capture_meta["quality"]["passed"]
+        assert (
+            completed_copy.capture_meta["preprocess"]["privacy"]["faces"]["status"] == "none_found"
+        )
         assert completed_copy.assets["original"]["key"] == parent.result["original_key"]
         child = await db.get(AIJob, parent.result["next_job_id"])
         assert child.status == "completed", child.error_message

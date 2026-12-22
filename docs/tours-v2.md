@@ -26,7 +26,8 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 | POST | `/tours/{tour_id}/uploads/complete` | Owner | `TourUploadResult` |
 | POST | `/tours/{tour_id}/uploads/abort` | Owner | 204 |
 | POST | `/tours/{tour_id}/scenes/from-uploads` | Owner | 202 `SceneBatchDeriveResponse` (1–50 items) |
-| POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its `pano_derive` job) |
+| POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its media job) |
+| POST | `/scenes/{scene_id}/preprocess` | Owner | Repeat processing of the stored original |
 | GET | `/tours/{tour_id}/worlds` | Owner | `CursorPage[TourWorld]` |
 | POST | `/tours/{tour_id}/worlds` | Owner | 201 `TourWorld` |
 | DELETE | `/tours/{tour_id}/worlds/{world_id}` | Owner | 204 |
@@ -178,6 +179,7 @@ when `app.services.tour_ai` is imported, so the API reads the queue and
 | `analyze_scene`, `generate_description`, `suggest_hotspots`, `analyze_floor_plan` | cpu | 3 | 600 s |
 | `panorama_stitch` | cpu | 3 | 900 s |
 | `pano_derive` | cpu | 3 | 1800 s |
+| `pano_preprocess` | cpu | 3 | 2400 s |
 | `tour_media_purge` | cpu | 3 | 1800 s |
 | `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint` | gpu | 2 | 300 s (submit only; GPU time limit is `GPU_JOB_TIMEOUT_S`) |
 
@@ -224,7 +226,7 @@ the GPU sweep. It never builds the FastAPI app or its lifespan. Code:
 - On SIGTERM or SIGINT the worker stops claiming, waits
   `WORKER_SHUTDOWN_GRACE_S` (25 s), and then releases the jobs that still run
   (`pending`, `attempts − 1`, `run_after = now()`).
-- `pano_derive` runs one at a time per process (memory limit), whatever the
+- `pano_preprocess` and `pano_derive` share one slot per process (memory limit), whatever the
   concurrency is.
 - Sentry uses the tag `service=worker`.
 
@@ -431,7 +433,7 @@ Code: [`app/services/tour_credits/`](../app/services/tour_credits/). Tables:
 | `floorplan_render` | 30 |
 | `video_to_tour` | 60 |
 | `video_to_world` | 100 |
-| `pano_derive`, `tour_media_purge` | 0 |
+| `pano_derive`, `pano_preprocess`, `tour_media_purge` | 0 |
 
 `GET /api/v1/ai/credits` returns the costs with the summary.
 
@@ -511,7 +513,7 @@ t/{prefix}/scenes/{scene_id}/{rev}/tiles/{level}/{col}_{row}.jpg
 t/{prefix}/worlds/{world_id}/{name}
 ```
 
-`rev` is the first 12 hex characters of the `pano_derive` job id. A new
+`rev` is the first 12 hex characters of the media job id. A new
 derive writes a new folder, so cached files never go stale.
 
 ### Uploads
@@ -594,7 +596,7 @@ After a change to the public bucket rules on a custom domain, purge the CDN
 cache so cached files get the new headers. R2 sends no CORS headers on an
 expired presigned URL response.
 
-## Full-resolution panoramas (`pano_derive`)
+## Full-resolution panoramas (`pano_preprocess` and `pano_derive`)
 
 [Intake](../app/services/tour_media/intake_service.py) reads up to 256 KiB
 from the private file. [The worker](../app/services/tour_media/derive.py)
@@ -610,12 +612,12 @@ key on retry. A lock on the tour protects scene order and returns the existing
 scene and job for a key that is still attached.
 
 1. Upload the original as `pano_original` (above).
-2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, filename?, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
+2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, preprocess?, filename?, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
    - The key must be a `pano_original` of this tour that exists (404
      `UPLOAD_NOT_FOUND`, 409 `UPLOAD_NOT_IN_STORAGE`).
    - The route creates the scene with `image_url = ""`, `is_processed=false`
-     and `assets.original`, and enqueues `pano_derive` (0 credits). It
-     returns 202 with the scene and the job.
+     and `assets.original`, and queues `pano_preprocess` (0 credits). Set all steps
+     to off for `pano_derive`. The route returns 202 with the scene and the job.
    - When the body has no `provenance`, the scene stores `null`. The server
      never guesses `camera_360`. Clients send the provenance that they know.
 3. The worker reads at most 200 MiB and checks the decoded image.
@@ -636,9 +638,12 @@ scene and job for a key that is still attached.
      `assets` (`original`, `web`, `vr`, `tiles`).
 4. Follow the job on `/ws/jobs/{job_id}`.
 
-A failed, cancelled or timed-out derive leaves `image_url = ""`. There is no
-re-derive route: delete the scene and call `from-upload` again with the same
-key. Existing scenes keep their URLs.
+A failed derive leaves a new scene empty. The owner can inspect
+`processing_error` and repeat the job with `POST /scenes/{scene_id}/preprocess`.
+Send `ScenePreprocessOptions` in the body. The API takes the key from the scene.
+A missing original gives 409 `SCENE_HAS_NO_ORIGINAL`. The owner can also
+repeat a job on a ready scene. Its old image stays in place until the new
+job succeeds.
 
 A new image sets `thumbnail_url`, `assets` and `vr_url` to `null`, because
 they were made from the old image: a `PATCH /scenes/{scene_id}` that changes
@@ -650,6 +655,37 @@ purge.
 **2048 px fix.** A 2:1 image in a panorama folder (`TOUR_ORIGINAL`,
 `SCENE_ORIGINAL`, `SCENE_WEB`, `GENERIC_UPLOAD`) is now cut to 4096 px, not
 2048 px. Other folders keep their bound.
+
+### Process a scene before delivery
+
+The worker reads and classifies the private original once. It applies
+these steps before creating the web image, VR texture and tiles.
+
+1. Level a full panorama. Use GPano pitch and roll if present. Otherwise
+   use vertical lines when the estimate has confidence of 0.6 or more.
+   Ignore tilts below 0.3° or above 15°. A phone stitch skips this step.
+2. Blur faces and licence plates by default. `TOUR_PRIVACY_DETECTOR=cpu`
+   uses YuNet and an OpenCV plate detector on 14 perspective views.
+   A partial scene uses overlapping crops. The Docker image pins the
+   YuNet weights and MIT licence by SHA-256. A local worker needs the
+   same weights at `TOUR_FACE_DETECTOR_MODEL_PATH`. If required detection
+   fails, the job stops with `PRIVACY_UNAVAILABLE` before it writes a photo.
+   The detector can miss subjects or blur signs and repeated patterns.
+   Check each result before publishing. Only an explicit `blur=false`
+   disables this step. The report records the reason and counts.
+3. To cover the tripod, choose `nadir=inpaint` or `nadir=logo` and a radius
+   from 5° to 45°. Supply `nadir_logo_url` on an allowed HTTPS host for a
+   logo. The default is `none`. The patch writes `assets.fill_mask_url`.
+4. Request depth by default. `TOUR_DEPTH_PROVIDER=disabled` records
+   `not_run`. A metric provider writes `assets.depth_url` as a 16-bit PNG
+   in millimetres. Zero means unknown. The worker can scale relative
+   depth with the floor and `TOUR_CAMERA_HEIGHT_M` (1.5 m). A partial
+   panorama skips level, nadir and depth.
+
+The report is in `capture_meta.preprocess`. `pano_preprocess` returns the
+report and a nested `derive` result. A copy of an unfinished scene runs
+`pano_derive` with the same privacy checks. EgoBlur and Depth Anything V2
+are provider slots. Tests can use local fakes.
 
 ### Scene readiness
 

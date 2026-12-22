@@ -470,3 +470,11 @@ def test_tour_pipeline_imports_only_tour_assets_of_app_schemas() -> None:
             imported.update(alias.name for alias in node.names)
     schema_modules = {name for name in imported if name.startswith("app.schemas")}
     assert schema_modules == {"app.schemas.tour_assets"}
+
+
+@pytest.mark.parametrize(
+    "authority", ["a@res.cloudinary.com", "res.cloudinary.com:8080", "res.cloudinary.com:abc"]
+)
+def test_logo_requires_plain_https_authority(authority):
+    with pytest.raises(ValidationError):
+        ScenePreprocessOptions(nadir="logo", nadir_logo_url=f"https://{authority}/logo.png")

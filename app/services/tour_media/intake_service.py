@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BaseAPIException, ValidationException
-from app.models.enums import AIJobType, TourLocationSource, TourUploadKind
+from app.models.enums import TourLocationSource, TourUploadKind
 from app.models.tours import AIJob, Scene
 from app.schemas.tour import AIJobBase, SceneFromUpload
 from app.schemas.tour import Scene as SceneResponse
@@ -23,10 +23,11 @@ from app.schemas.tour_intake import (
     SceneBatchFromUpload,
     SceneBatchItem,
 )
+from app.schemas.tour_pipeline import ScenePreprocessOptions
 from app.services.r2 import ObjectNotFoundError, get_object_store
 from app.services.r2.service import ObjectStoreError
-from app.services.tour_ai.jobs import enqueue_job
 from app.services.tour_media.intake import PROBE_BYTES, HeaderProbe, IntakeError, probe_header
+from app.services.tour_media.preprocess import enqueue_preprocess
 from app.services.tour_media.uploads import (
     UploadNotInStorageError,
     get_owned_tour,
@@ -116,44 +117,37 @@ async def create_scene_from_upload(
         )
     max_order = await db.scalar(select(func.max(Scene.order_index)).where(Scene.tour_id == tour_id))
     scene_id = str(uuid4())
-    db.add(
-        Scene(
-            id=scene_id,
-            tour_id=tour_id,
-            title=data.title,
-            description=data.description,
-            image_url="",
-            thumbnail_url=None,
-            order_index=(-1 if max_order is None else max_order) + 1,
-            is_processed=False,
-            position_m=data.position_m.model_dump() if data.position_m else None,
-            heading_deg=data.heading_deg,
-            floor_index=data.floor_index,
-            room_key=data.room_key,
-            provenance=data.provenance,
-            capture_meta=meta,
-            scene_metadata={"gps": {k: gps[k] for k in ("latitude", "longitude")}} if gps else None,
-            assets=SceneAssets(
-                original=AssetOriginal(
-                    key=key, size_bytes=info.size_bytes, content_type=info.content_type
-                )
-            ).model_dump(mode="json"),
-        )
+    pending = Scene(
+        id=scene_id,
+        tour_id=tour_id,
+        title=data.title,
+        description=data.description,
+        image_url="",
+        thumbnail_url=None,
+        order_index=(-1 if max_order is None else max_order) + 1,
+        is_processed=False,
+        position_m=data.position_m.model_dump() if data.position_m else None,
+        heading_deg=data.heading_deg,
+        floor_index=data.floor_index,
+        room_key=data.room_key,
+        provenance=data.provenance,
+        capture_meta=meta,
+        scene_metadata={"gps": {k: gps[k] for k in ("latitude", "longitude")}} if gps else None,
+        assets=SceneAssets(
+            original=AssetOriginal(
+                key=key, size_bytes=info.size_bytes, content_type=info.content_type
+            )
+        ).model_dump(mode="json"),
     )
+    db.add(pending)
     await db.flush()
-    job = await enqueue_job(
+    job = await enqueue_preprocess(
         db,
         user_id=user_id,
-        job_type=AIJobType.pano_derive,
-        tour_id=tour_id,
-        scene_id=scene_id,
-        input_ref=key,
-        payload={
-            "scene_id": scene_id,
-            "original_key": key,
-            "expected_image_url": "",
-            "intake": probe.info.payload() if probe.info else None,
-        },
+        scene=pending,
+        original_key=key,
+        options=data.preprocess or ScenePreprocessOptions(),
+        intake=probe.info.payload() if probe.info else None,
     )
     return await get_scene(db, scene_id, user_id), job
 

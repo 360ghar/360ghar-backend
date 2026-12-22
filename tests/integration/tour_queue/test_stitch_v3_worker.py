@@ -22,6 +22,7 @@ from tests.integration.tour_queue.test_pano_derive_worker import (
     bg_sessions,  # noqa: F401
     cloudinary,  # noqa: F401
 )
+from tests.integration.tour_queue.test_pano_derive_worker import privacy_checks as privacy_checks
 from tests.integration.tour_queue.test_pano_derive_worker import (
     store as store,
 )
@@ -36,7 +37,9 @@ def _handler(monkeypatch, committed_session_factory):
     monkeypatch.setattr(stitch_v3, "get_bg_session_factory", lambda: committed_session_factory)
     spec = get_job_spec(AIJobType.pano_stitch_v3)
     assert spec.handler is handlers.handle_pano_stitch_v3
-    with registry_override(spec, get_job_spec(AIJobType.pano_derive)):
+    with registry_override(
+        spec, get_job_spec(AIJobType.pano_derive), get_job_spec(AIJobType.pano_preprocess)
+    ):
         yield
 
 
@@ -74,8 +77,8 @@ async def _queued(factory, owner, frames, *, new=False):
         return scene, job.id
 
 
-@pytest.mark.usefixtures("bg_sessions", "cloudinary")
-async def test_job_writes_original_and_enqueues_derive(
+@pytest.mark.usefixtures("bg_sessions", "cloudinary", "privacy_checks")
+async def test_job_writes_original_and_enqueues_preprocess(
     committed_session_factory, committed_user, store, tmp_path
 ):
     frames = await put_frames(store, tmp_path / "cap", PREFIX)
@@ -92,7 +95,10 @@ async def test_job_writes_original_and_enqueues_derive(
     assert "/originals/" in key and key in store.keys(store.private_bucket)
     async with committed_session_factory() as db:
         next_job = await db.get(AIJob, job.result["next_job_id"])
-        assert next_job.job_type == "pano_derive"
+        assert next_job.job_type == "pano_preprocess"
+        options = next_job.payload["options"]
+        assert options["blur"] and options["depth"] and not options["level"]
+        assert options["nadir"] == "none"
         assert next_job.payload["expected_image_url"] == scene.image_url
         assert next_job.payload["scene_updates"]["provenance"] == "phone_stitch"
     assert await worker.run_once()

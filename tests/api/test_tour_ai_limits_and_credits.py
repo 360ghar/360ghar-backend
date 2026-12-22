@@ -56,6 +56,7 @@ ROUTERS = {
 }
 # (router name, path) of every route that enqueues a tour AI job, and its limit.
 EXPECTED_LIMITS = {
+    ("scenes", "/{scene_id}/preprocess"): ("tours-media:preprocess", {60: 30}),
     ("tour_intake", "/{tour_id}/scenes/from-uploads"): ("tours-media:derive-batch", {60: 10}),
     ("ai", "/tours/{tour_id}/analyze"): ("tours-ai:analyze", {60: 10}),
     ("ai", "/tours/{tour_id}/connect-spatial"): ("tours-ai:connect-spatial", {60: 5}),

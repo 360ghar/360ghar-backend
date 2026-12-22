@@ -59,6 +59,8 @@ class GPanoInfo:
     left: int | None = None
     top: int | None = None
     heading: float | None = None
+    pitch: float | None = None
+    roll: float | None = None
 
 
 @dataclass(frozen=True)
@@ -132,12 +134,22 @@ def parse_gpano(packet: bytes | None) -> GPanoInfo | None:
                 heading = degrees % 360
         except ValueError:
             pass
+
+    def angle(name: str, limit: int) -> float | None:
+        try:
+            value = float(values[name])
+        except (KeyError, ValueError):
+            return None
+        return value if -limit <= value <= limit else None
+
+    pitch = angle("PosePitchDegrees", 90)
+    roll = angle("PoseRollDegrees", 180)
     if not any(k in values for k in _FIELDS):
-        return GPanoInfo(heading=heading)
+        return GPanoInfo(heading=heading, pitch=pitch, roll=roll)
     if not all(re.fullmatch(r"[0-9]{1,8}", values.get(k, "")) for k in _FIELDS):
         raise IntakeError("NOT_A_PANORAMA", "The GPano crop is incomplete or invalid.")
     fw, fh, cw, ch, left, top = (int(values[k]) for k in _FIELDS)
-    return GPanoInfo(fw, fh, cw, ch, left, top, heading=heading)
+    return GPanoInfo(fw, fh, cw, ch, left, top, heading=heading, pitch=pitch, roll=roll)
 
 
 def _gpano_coverage(width: int, height: int, gp: GPanoInfo) -> PanoCoverage | None:

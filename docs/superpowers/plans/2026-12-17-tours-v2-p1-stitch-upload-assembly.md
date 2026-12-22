@@ -514,19 +514,19 @@ pixel convention in the inverse map from a filled cube face.
 - Test: `tests/unit/services/tour_media/_room.py` (helper: ray-cast a box room equirect with vertical stripes and a known tilt), `tests/unit/services/tour_media/test_preprocess_ops.py`, `tests/unit/services/tour_media/providers/test_depth_privacy.py`, `tests/unit/services/tour_media/test_preprocess_job.py`, `tests/api/test_scene_preprocess.py`.
 
 **Interfaces:**
-- Handler: take `_DERIVE_SLOT` once (the handler is the only code that takes it) → read the original (≤ 200 MiB) → decode (HEIC too) → classify → steps (see "Preprocess") → depth PNG to `{base}/depth.png` and fill mask to `{base}/fill_mask.png` (public, immutable) → `derive_scene_from_image(...)` (no slot inside) with `scene_updates` that add `capture_meta.preprocess`, `assets.depth_url`, `assets.fill_mask_url`, `assets.coverage` → `PanoPreprocessResult`. A detector or depth provider that raises `ProviderUnavailableError` gives `not_run` with a reason; it does not fail the job. Use the CPU fallback for both faces and plates. Never commit weights.
+- Handler: take `_DERIVE_SLOT` once (the handler is the only code that takes it) → read the original (≤ 200 MiB) → decode (HEIC too) → classify → steps (see "Preprocess") → depth PNG to `{base}/depth.png` and fill mask to `{base}/fill_mask.png` (public, immutable) → `derive_scene_from_image(...)` (no slot inside) with `scene_updates` that add `capture_meta.preprocess`, `assets.depth_url`, `assets.fill_mask_url`, `assets.coverage` → `PanoPreprocessResult`. An unavailable depth provider gives `not_run` with a reason. Use the CPU fallback for both faces and plates. If detection is required and the fallback cannot run, stop before writing the image. Never commit weights.
 - Failures follow the Scene failure rule: `NonRetryableJobError` (`INSTA360_EXPORT_REQUIRED: …`, `NOT_A_PANORAMA: …`) and every retryable error call `record_scene_failure` with the coded message, so a new scene that fails never stays "processing". `enqueue_preprocess` sets the scene's `processing_error` to NULL in its transaction.
 - Re-run route: the scene must be the caller's and have `assets.original.key` (else 409 `SCENE_HAS_NO_ORIGINAL`); a scene of a deleted tour is 404.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - Ops: `test_tilt_estimate_recovers_known_tilt` (box room, pitch 4°, roll −3°, error < 0.5°), `test_rotate_equirect_round_trip`, `test_blur_changes_only_detected_regions`, `test_blur_box_across_dateline`, `test_nadir_inpaint_mask_radius`, `test_nadir_logo_patch`, `test_depth_png_round_trip_mm`, `test_floor_height_from_fake_depth` (1.5 ± 0.02 m).
   - Providers: `test_fake_depth_box_room`, `test_da2_slot_unavailable`, `test_cpu_detector_with_default_settings`, `test_yunet_adapter_maps_boxes` (`cv2.FaceDetectorYN.create` mocked), `test_egoblur_slot_unavailable`.
   - Job: `test_preprocess_then_derive_in_one_job` (scene ready, one revision folder), `test_preprocess_job_completes_through_worker` (one `pano_preprocess` job through `Worker.run_once` inside `asyncio.wait_for(…, timeout=120)`: the job ends `completed`; a nested slot take would hang and fail the timeout), `test_privacy_status_never_blurred_without_detector`, `test_fake_detector_blurs_and_counts`, `test_depth_url_written_with_fake_provider`, `test_partial_skips_level_nadir_depth`, `test_gpano_pose_used_for_level`, `test_stitch_chains_preprocess_with_blur_only`, `test_failed_preprocess_records_coded_processing_error` (new scene, dual fisheye: `processing_error` starts with `INSTA360_EXPORT_REQUIRED:`).
   - API: `test_from_upload_default_enqueues_preprocess`, `test_from_upload_all_steps_off_enqueues_derive`, `test_batch_items_enqueue_preprocess`, `test_rerun_preprocess_route_owner_only`, `test_rerun_without_r2_original_409`; the updated limits test (`preprocess` limit).
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/services/tour_media tests/api/test_scene_preprocess.py tests/api/test_scene_intake.py tests/api/test_scene_from_upload.py tests/api/test_tour_ai_limits_and_credits.py tests/integration/tour_queue tests/e2e/test_capture_to_scene.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.tour_media.preprocess app.services.tour_media.preprocess_ops app.services.tour_media.intake_service`. Baseline; OpenAPI.
-- [ ] **Step 5: Commit.** `feat(tour-media): add the per-scene preprocess job (level, privacy blur, nadir, depth)`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/unit/services/tour_media tests/api/test_scene_preprocess.py tests/api/test_scene_intake.py tests/api/test_scene_from_upload.py tests/api/test_tour_ai_limits_and_credits.py tests/integration/tour_queue tests/e2e/test_capture_to_scene.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.tour_media.preprocess app.services.tour_media.preprocess_ops app.services.tour_media.intake_service`. Baseline; OpenAPI.
+- [x] **Step 5: Commit.** `feat(tour-media): add the per-scene preprocess job (level, privacy blur, nadir, depth)`.
 
 ### Task 8: Tour assembly v2 and the position routes (WS2 step 3)
 
@@ -652,12 +652,14 @@ pixel convention in the inverse map from a filled cube face.
 - [x] Task 4: map anchor.
 - [x] Task 5: capture sessions to scenes and Android pose data.
 - [x] Task 6: 360-photo intake.
-- [ ] Task 7: per-scene preprocess job.
+- [x] Task 7: per-scene preprocess job.
 - [ ] Task 8: tour assembly v2 and the position routes.
 - [ ] Task 9: property link route and the evaluation harness.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T7, 22 December 2026. A CPU job now uses one decode and one media slot. Blur runs by default for uploads, phone stitches and unfinished copies. An unavailable face detector stops delivery under D6. A missing depth model gives `not_run`. Reprocessing clears stale depth and patch assets. Tests found a missed straight plate and tilt bias on scaled input. The fix checks text rows at two scales and smooths resampled edges. The lane checks passed 418 tests, then 27 focused tests including the new upscaling case. Ruff, docs, cold imports, OpenAPI (323 paths) and Python 3.12 mypy passed. In a local 16384 × 8192 synthetic check with CPU YuNet, inpaint and fake depth, the worker image functions took 18.1 seconds and peaked at 2554 MiB. Tilt was 3.89° and −3.08° for inputs of 4° and −3°. The face and synthetic plate replay passed on both sides of the seam. Six CC0 controls included false detections on wallpaper and wood. These are smoke checks. No field accuracy estimate or live depth result is available.
 
 - T6, 22 December 2026. The first run had 18 failures. The copy tests also reproduced F1. A copy now queues one free `pano_derive` per unfinished scene. A stable private key protects a pending stitch during purge. The queue waits for the source before it spends an attempt. A cancelled source gives a visible failure. The owner check also covers a copy of a copy. A direct stitch held frame keys only in its job payload, so the first abort test returned 204. It now returns 409. Replaced the P0 placeholder JPEG with a real fixture. To test the worker's aspect check, replace a valid image after the header probe. The task suite passed 428 tests. After the abort and full EXIF changes, 75 focused tests passed. Five cold imports, lint, format, OpenAPI, the docs contract and fresh Python 3.12 mypy passed after correcting the GPano arguments. The Linux HEIC fixture uses the commands in `tests/fixtures/intake/__init__.py`.
 

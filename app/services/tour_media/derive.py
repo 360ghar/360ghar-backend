@@ -27,15 +27,16 @@ import asyncio
 import io
 import re
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, TypeVar
 
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select, update
 
 from app.core.database import get_bg_session_factory
 from app.core.logging import get_logger
-from app.models.enums import TourLocationSource, TourUploadKind
+from app.models.enums import AIJobType, TourLocationSource, TourUploadKind
 from app.models.tours import Scene, Tour
 from app.schemas.tour import PanoDeriveResult
 from app.schemas.tour_assets import (
@@ -91,6 +92,17 @@ PROCESSING_ERROR_MAX = 500
 _SCENE_ID_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,35}")
 # One derive at a time in a process: a 16384 px source takes about 400 MB as RGB.
 _DERIVE_SLOT = asyncio.Semaphore(1)
+_T = TypeVar("_T")
+
+
+async def in_media_thread(operation: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
+    """Do not release a buffer or its memory slot while a cancelled thread still uses it."""
+    future = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        await asyncio.gather(future, return_exceptions=True)
+        raise
 
 
 @dataclass(frozen=True)
@@ -227,11 +239,11 @@ async def _upload_public_files(
 ) -> _PublicFiles:
     """Put the VR texture and every tile level in the public bucket. Progress goes from 50 to 95."""
     if coverage is not None:
-        vr_bytes, vr_width, vr_height = await asyncio.to_thread(
+        vr_bytes, vr_width, vr_height = await in_media_thread(
             tiles.make_partial_vr_texture, image, coverage
         )
     else:
-        vr_bytes, vr_width, vr_height = await asyncio.to_thread(tiles.make_vr_texture, image)
+        vr_bytes, vr_width, vr_height = await in_media_thread(tiles.make_vr_texture, image)
     vr_key = f"{base}/vr.jpg"
     await _put_public(store, [(vr_key, vr_bytes)])
     del vr_bytes
@@ -241,7 +253,7 @@ async def _upload_public_files(
     total = tiles.tile_count(levels)
     done = 0
     for index, level in enumerate(levels):
-        level_tiles = await asyncio.to_thread(tiles.encode_level_tiles, image, index, level)
+        level_tiles = await in_media_thread(tiles.encode_level_tiles, image, index, level)
         await _put_public(
             store,
             [(f"{base}/tiles/{lv}/{col}_{row}.jpg", data) for lv, col, row, data in level_tiles],
@@ -339,7 +351,7 @@ async def _discard_outputs(
         )
     folder = f"{CLOUDINARY_ROOT}/tours/{tour_id}/scenes/{scene_id}"
     for public_id in (f"{folder}/web/{rev}_web", f"{folder}/thumbnail/{rev}_thumb"):
-        if not await asyncio.to_thread(cloudinary.delete_file, public_id):
+        if not await in_media_thread(cloudinary.delete_file, public_id):
             logger.warning("pano_derive: could not delete Cloudinary asset %s", public_id)
 
 
@@ -410,7 +422,15 @@ async def _write_scene(
             if public.levels
             else None
         )
+        old_steps = (scene.capture_meta or {}).get("preprocess")
         additions = apply_scene_updates(scene, ctx.payload.get("scene_updates"))
+        # A rerun reads the original, so older depth and patches no longer describe it.
+        # Preserve a stitcher's own mask if the old post-process did not patch it.
+        if "options" in ctx.payload or ctx.job_type == AIJobType.pano_preprocess:
+            additions.setdefault("depth_url", None)
+            old_patch = old_steps.get("nadir") if isinstance(old_steps, dict) else None
+            if isinstance(old_patch, dict) and old_patch.get("applied"):
+                additions.setdefault("fill_mask_url", None)
         if "intake" in ctx.payload or info.coverage:
             authoritative = info.metadata()
             prior = (scene.capture_meta or {}).get("intake")
@@ -504,14 +524,14 @@ async def record_scene_failure(
 
 async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str, Any]:
     store = _object_store()
-    tour_id, prefix = await _load_target(ctx, scene_id, original_key)
+    _, prefix = await _load_target(ctx, scene_id, original_key)
     rev = derive_revision(ctx.job_id)
     base = keys.scene_public_base(prefix, scene_id, rev)
     await _report_progress(ctx, 5)
 
     data = await _read_original(store, original_key)
     size_bytes = len(data)
-    source = await asyncio.to_thread(_decode, data)
+    source = await in_media_thread(_decode, data)
     del data
     original = AssetOriginal(
         key=original_key,
@@ -520,17 +540,54 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
         size_bytes=size_bytes,
         content_type=source.content_type,
     )
-    cloudinary = get_cloudinary_service()
     try:
-        await _report_progress(ctx, 20)
-        web = await asyncio.to_thread(
-            _cloudinary_variants, cloudinary, source.image, tour_id, scene_id, rev
+        if (
+            ctx.job_type == AIJobType.pano_preprocess
+            or ctx.payload.get("copy_source_tour_id")
+            or "options" in ctx.payload
+        ):
+            # Imported here: preprocess imports the derive core. A copy must retain the privacy step.
+            from app.services.tour_media.preprocess import process_source
+
+            result = await process_source(
+                ctx, source=source, original=original, store=store, base=base
+            )
+            if ctx.job_type == AIJobType.pano_preprocess:
+                return result.model_dump(mode="json")
+            return result.derive.model_dump(mode="json")
+        derived = await derive_scene_from_image(
+            ctx,
+            scene_id=scene_id,
+            original=original,
+            image=source.image,
+            intake=source.info,
+            scene_updates=ctx.payload.get("scene_updates"),
         )
-        await _report_progress(ctx, 40)
-        public = await _upload_public_files(ctx, store, source.image, base, source.info.coverage)
+        return derived.model_dump(mode="json")
     finally:
         source.image.close()
 
+
+async def derive_scene_from_image(
+    ctx: JobContext,
+    *,
+    scene_id: str,
+    original: AssetOriginal,
+    image: Image.Image,
+    intake: intake.IntakeInfo,
+    scene_updates: dict[str, Any] | None,
+) -> PanoDeriveResult:
+    """Write one revision. The caller owns the decoded image and the memory slot."""
+    ctx = replace(ctx, payload={**ctx.payload, "scene_updates": scene_updates})
+    store = _object_store()
+    tour_id, prefix = await _load_target(ctx, scene_id, original.key)
+    rev = derive_revision(ctx.job_id)
+    base = keys.scene_public_base(prefix, scene_id, rev)
+    cloudinary = get_cloudinary_service()
+    await _report_progress(ctx, 30)
+    web = await in_media_thread(_cloudinary_variants, cloudinary, image, tour_id, scene_id, rev)
+    await _report_progress(ctx, 40)
+    public = await _upload_public_files(ctx, store, image, base, intake.coverage)
     written = await _write_scene(
         ctx=ctx,
         scene_id=scene_id,
@@ -538,7 +595,7 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
         web=web,
         public=public,
         base_url=store.public_url(base),
-        info=source.info,
+        info=intake,
     )
     if not written:
         await _discard_outputs(
@@ -550,20 +607,22 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
     logger.info(
         "pano_derive: scene %s derived (%dx%d, %d tiles)",
         scene_id,
-        source.width,
-        source.height,
+        original.width,
+        original.height,
         public.tile_count,
     )
+    if original.width is None or original.height is None:
+        raise NonRetryableJobError("The original has no dimensions.")
     return PanoDeriveResult(
         scene_id=scene_id,
-        width=source.width,
-        height=source.height,
+        width=original.width,
+        height=original.height,
         web_url=web["web_url"],
         thumbnail_url=web["thumbnail_url"],
         vr_url=public.vr.url,
         tile_levels=public.levels,
         tile_count=public.tile_count,
-    ).model_dump(mode="json")
+    )
 
 
 async def run_pano_derive(ctx: JobContext) -> dict[str, Any]:
@@ -574,6 +633,11 @@ async def run_pano_derive(ctx: JobContext) -> dict[str, Any]:
     the worker retries the job. Every failure is also written to
     ``scenes.processing_error``.
     """
+    return await run_media_job(ctx)
+
+
+async def run_media_job(ctx: JobContext) -> dict[str, Any]:
+    """Keep a single decode and one slot across preprocess, upload and the final write."""
     scene_id = ctx.scene_id or ""
     try:
         if ctx.payload.get("copy_source_tour_id"):
@@ -603,6 +667,8 @@ __all__ = [
     "MAX_ORIGINAL_BYTES",
     "check_equirect",
     "derive_revision",
+    "derive_scene_from_image",
+    "run_media_job",
     "run_pano_derive",
     "record_scene_failure",
 ]

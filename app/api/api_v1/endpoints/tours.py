@@ -346,8 +346,9 @@ async def create_scene_from_upload(
 
     Upload the original first (POST /tours/{tour_id}/uploads, kind pano_original,
     then /uploads/complete). The scene goes last. It has image_url "" and
-    is_processed false until its pano_derive job makes the 4096 px web image, the
-    thumbnail, the VR texture and the tiles. Follow the job on /ws/jobs/{job_id}.
+    is_processed false until processing makes the 4096 px web image, the
+    thumbnail, the VR texture and any tiles. Privacy blur is on by default.
+    Follow the job on /ws/jobs/{job_id}.
     Public views do not show the scene before then. Send the provenance that you
     know; without it the scene stores null.
     """

@@ -136,6 +136,12 @@ async def handle_pano_derive(ctx: JobContext) -> HandlerResult:
     return await media_derive.run_pano_derive(ctx)
 
 
+async def handle_pano_preprocess(ctx: JobContext) -> HandlerResult:
+    from app.services.tour_media import preprocess
+
+    return await preprocess.run_pano_preprocess(ctx)
+
+
 async def handle_pano_stitch_v3(ctx: JobContext) -> HandlerResult:
     """Run the calibrated stitch and commit its result with its child job."""
     await media_stitch_v3.run_pano_stitch_v3(ctx)
@@ -166,6 +172,15 @@ def _register_runner_specs() -> None:
 
 
 def _register_media_specs() -> None:
+    register_job(
+        JobSpec(
+            job_type=AIJobType.pano_preprocess,
+            queue=AIJobQueue.cpu,
+            handler=handle_pano_preprocess,
+            max_attempts=3,
+            timeout_s=2400,
+        )
+    )
     register_job(
         JobSpec(
             job_type=AIJobType.pano_stitch_v3,

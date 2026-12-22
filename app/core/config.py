@@ -90,7 +90,9 @@ class Settings(BaseSettings):
     VALID_API_KEYS: str = ""  # API keys for middleware (comma-separated)
 
     # ── Serverless ──────────────────────────────────────────────────────────────
-    SERVERLESS_ENABLED: bool = False  # When true, skips in-process schedulers to allow scale-to-zero
+    SERVERLESS_ENABLED: bool = (
+        False  # When true, skips in-process schedulers to allow scale-to-zero
+    )
 
     # ── Public URLs ─────────────────────────────────────────────────────────────
     PUBLIC_BASE_URL: str | None = None  # e.g., https://xyz.ngrok-free.app (OAuth/MCP)
@@ -272,10 +274,7 @@ class Settings(BaseSettings):
     @property
     def sentry_test_endpoint_enabled(self) -> bool:
         """Return True when the intentional Sentry crash route should be mounted."""
-        return (
-            self.ENABLE_SENTRY_TEST_ENDPOINT
-            and self.ENVIRONMENT.lower() != "production"
-        )
+        return self.ENABLE_SENTRY_TEST_ENDPOINT and self.ENVIRONMENT.lower() != "production"
 
     # ── Google OAuth client IDs (surfaced to clients via /api/v1/auth/config) ───
     GOOGLE_WEB_CLIENT_ID: str | None = None
@@ -354,6 +353,10 @@ class Settings(BaseSettings):
     TOUR_STITCH_V3_WIDTH: int = Field(default=8192, ge=512, le=16384, multiple_of=2)
     TOUR_STITCH_V3_MAX_FRAMES: int = Field(default=64, ge=2, le=64)
     TOUR_INPAINT_PROVIDER: Literal["opencv", "lama"] = "opencv"
+    TOUR_DEPTH_PROVIDER: Literal["disabled", "fake", "da2"] = "disabled"
+    TOUR_PRIVACY_DETECTOR: Literal["cpu", "egoblur", "fake", "disabled"] = "cpu"
+    TOUR_FACE_DETECTOR_MODEL_PATH: str = ""
+    TOUR_CAMERA_HEIGHT_M: float = Field(default=1.5, gt=0, le=20, allow_inf_nan=False)
 
     # ── GPU jobs (app/services/compute/gpu.py, workers/gpu) ────────────────────
     # disabled: GPU jobs fail without retry and refund their credits.
@@ -518,24 +521,16 @@ class Settings(BaseSettings):
     # colon-delimited hex). These are the canonical Play Console App-signing
     # fingerprints supplied by the product owner. SHA-256 cert fingerprints are
     # public (they appear in the served assetlinks.json), so they live here.
-    DEEPLINK_GHAR_ANDROID_SHA256: str = (
-        "E2:9C:60:26:A3:79:20:19:25:5F:93:BE:D1:35:CF:5F:3A:89:52:DD:44:EA:F9:41:08:87:7C:08:74:B0:64:E2"
-    )
-    DEEPLINK_ESTATE_ANDROID_SHA256: str = (
-        "22:D1:C2:25:DA:5E:3A:A9:98:C3:22:A7:C9:1D:F5:D8:1D:DD:FB:E3:31:3A:A5:C1:7B:40:D8:E0:79:07:85:3F"
-    )
-    DEEPLINK_FLATMATES_ANDROID_SHA256: str = (
-        "5F:D6:8C:1A:EB:C0:9C:85:B3:69:3C:D1:E4:C3:59:0B:E4:F8:9B:57:2C:3F:09:26:2D:2D:C7:31:F9:B0:F3:65"
-    )
+    DEEPLINK_GHAR_ANDROID_SHA256: str = "E2:9C:60:26:A3:79:20:19:25:5F:93:BE:D1:35:CF:5F:3A:89:52:DD:44:EA:F9:41:08:87:7C:08:74:B0:64:E2"
+    DEEPLINK_ESTATE_ANDROID_SHA256: str = "22:D1:C2:25:DA:5E:3A:A9:98:C3:22:A7:C9:1D:F5:D8:1D:DD:FB:E3:31:3A:A5:C1:7B:40:D8:E0:79:07:85:3F"
+    DEEPLINK_FLATMATES_ANDROID_SHA256: str = "5F:D6:8C:1A:EB:C0:9C:85:B3:69:3C:D1:E4:C3:59:0B:E4:F8:9B:57:2C:3F:09:26:2D:2D:C7:31:F9:B0:F3:65"
     # Legacy FlatMates package (com.the360ghar.flatmates) signing fingerprint(s).
     # Left empty by default: the legacy entry is emitted with an empty
     # fingerprint list until the old app-signing SHA-256 is supplied, so it can
     # never verify against the wrong key. Set this to re-enable App Links for
     # users still on the old build.
     DEEPLINK_FLATMATES_LEGACY_ANDROID_SHA256: str = ""
-    DEEPLINK_STAYS_ANDROID_SHA256: str = (
-        "EE:6D:96:51:3A:2C:53:0D:33:66:6B:26:02:C4:1B:20:F3:5B:5D:65:94:CE:46:EF:B9:16:53:B3:5A:13:96:0D"
-    )
+    DEEPLINK_STAYS_ANDROID_SHA256: str = "EE:6D:96:51:3A:2C:53:0D:33:66:6B:26:02:C4:1B:20:F3:5B:5D:65:94:CE:46:EF:B9:16:53:B3:5A:13:96:0D"
     # 360 Tours app ("Create 360 tour" link: /tours/create/{propertyId} and
     # tours360://create/{propertyId}). The ids default to the current app ids;
     # an empty value also gives the default. The registry reads these values
@@ -596,9 +591,7 @@ class Settings(BaseSettings):
     def _redact_mapping(cls, data: dict[str, Any]) -> dict[str, Any]:
         return {
             field_name: (
-                cls._redact_secret_value(value)
-                if cls._should_redact_field(field_name)
-                else value
+                cls._redact_secret_value(value) if cls._should_redact_field(field_name) else value
             )
             for field_name, value in data.items()
         }

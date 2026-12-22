@@ -1,6 +1,6 @@
 """POST /api/v1/tours/{tour_id}/scenes/from-upload and scene readiness on public paths.
 
-A scene from an R2 original has image_url "" until its pano_derive job ends.
+A scene from an R2 original has image_url "" until its pano_preprocess job ends.
 Public views, the non-owner scene list and the property cover skip such a scene.
 The object store is ``InMemoryObjectStore``; no R2 or network call is made.
 """
@@ -182,7 +182,7 @@ async def test_from_upload_creates_pending_scene_and_job(user_client, db_session
     assert scene["hotspots"] == []
 
     job = body["job"]
-    assert job["job_type"] == "pano_derive"
+    assert job["job_type"] == "pano_preprocess"
     assert job["status"] == "pending"
     assert job["queue"] == "cpu"
     assert job["cost_credits"] == 0
@@ -193,12 +193,20 @@ async def test_from_upload_creates_pending_scene_and_job(user_client, db_session
         "scene_id": scene["id"],
         "original_key": key,
         "expected_image_url": "",
+        "options": {
+            "level": True,
+            "blur": True,
+            "nadir": "none",
+            "depth": True,
+            "nadir_radius_deg": 20.0,
+            "nadir_logo_url": None,
+        },
         "intake": {"kind": "full", "coverage": None},
     }
     assert row.input_ref == key
     assert row.queue == AIJobQueue.cpu
     assert row.status == AIJobStatus.pending.value
-    assert row.job_type == AIJobType.pano_derive.value
+    assert row.job_type == AIJobType.pano_preprocess.value
 
 
 async def test_from_upload_without_provenance_stores_null(

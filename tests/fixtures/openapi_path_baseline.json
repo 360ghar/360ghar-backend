@@ -243,6 +243,7 @@
   "/api/v1/public/tours/{tour_id}/scenes",
   "/api/v1/scenes/{scene_id}",
   "/api/v1/scenes/{scene_id}/hotspots",
+  "/api/v1/scenes/{scene_id}/preprocess",
   "/api/v1/scenes/{scene_id}/stitch",
   "/api/v1/swipes",
   "/api/v1/swipes/batch-remove",

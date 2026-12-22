@@ -22161,7 +22161,7 @@
           "tours"
         ],
         "summary": "Create a scene from an uploaded panorama",
-        "description": "Add a scene from a panorama original that the owner uploaded to R2.\n\nUpload the original first (POST /tours/{tour_id}/uploads, kind pano_original,\nthen /uploads/complete). The scene goes last. It has image_url \"\" and\nis_processed false until its pano_derive job makes the 4096 px web image, the\nthumbnail, the VR texture and the tiles. Follow the job on /ws/jobs/{job_id}.\nPublic views do not show the scene before then. Send the provenance that you\nknow; without it the scene stores null.",
+        "description": "Add a scene from a panorama original that the owner uploaded to R2.\n\nUpload the original first (POST /tours/{tour_id}/uploads, kind pano_original,\nthen /uploads/complete). The scene goes last. It has image_url \"\" and\nis_processed false until processing makes the 4096 px web image, the\nthumbnail, the VR texture and any tiles. Privacy blur is on by default.\nFollow the job on /ws/jobs/{job_id}.\nPublic views do not show the scene before then. Send the provenance that you\nknow; without it the scene stores null.",
         "operationId": "create_scene_from_upload_api_v1_tours__tour_id__scenes_from_upload_post",
         "parameters": [
           {
@@ -24273,6 +24273,94 @@
           },
           "404": {
             "description": "No such tour, or the tour is deleted (TOUR_NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/preprocess": {
+      "post": {
+        "tags": [
+          "scenes"
+        ],
+        "summary": "Repeat panorama processing",
+        "description": "Use the attached private original. Keep the current photo until the new one is ready.",
+        "operationId": "preprocess_scene_api_v1_scenes__scene_id__preprocess_post",
+        "parameters": [
+          {
+            "name": "scene_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenePreprocessOptions"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJobResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Scene unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No original file is attached.",
             "content": {
               "application/json": {
                 "schema": {
@@ -69471,7 +69559,7 @@
           "job"
         ],
         "title": "SceneDeriveResponse",
-        "description": "202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its pano_derive job.\n\nThe scene has image_url \"\" and is_processed false until the job ends."
+        "description": "202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its processing job.\n\nThe scene has image_url \"\" and is_processed false until the job ends."
       },
       "SceneDimensions": {
         "properties": {
@@ -69691,6 +69779,16 @@
             "maxLength": 500,
             "minLength": 1,
             "title": "Original Key"
+          },
+          "preprocess": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScenePreprocessOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "filename": {
             "anyOf": [
@@ -70005,6 +70103,58 @@
         ],
         "title": "ScenePosition",
         "description": "Scene position in metres. +y is up. The origin is the first scene.\n\nestimated is true for AI or sensor estimates. A person confirms a position by\nwriting it with estimated=false."
+      },
+      "ScenePreprocessOptions": {
+        "properties": {
+          "level": {
+            "type": "boolean",
+            "title": "Level",
+            "default": true
+          },
+          "blur": {
+            "type": "boolean",
+            "title": "Blur",
+            "default": true
+          },
+          "nadir": {
+            "type": "string",
+            "enum": [
+              "none",
+              "inpaint",
+              "logo"
+            ],
+            "title": "Nadir",
+            "default": "none"
+          },
+          "nadir_radius_deg": {
+            "type": "number",
+            "maximum": 45.0,
+            "minimum": 5.0,
+            "title": "Nadir Radius Deg",
+            "default": 20.0
+          },
+          "nadir_logo_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadir Logo Url"
+          },
+          "depth": {
+            "type": "boolean",
+            "title": "Depth",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScenePreprocessOptions",
+        "description": "Steps of the per-scene preprocess job. Unknown keys give 422.\n\nOrder: level, blur, nadir, depth, then the derive code in the same job.\nnadir=\"logo\" needs nadir_logo_url (https on an allowed host)."
       },
       "SceneProvenance": {
         "type": "string",

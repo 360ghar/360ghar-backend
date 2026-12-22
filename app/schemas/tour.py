@@ -77,6 +77,7 @@ from app.schemas.tour_pipeline import (
     PanoDeriveResult,
     PanoPreprocessResult,
     PanoStitchV3Result,
+    ScenePreprocessOptions,
     TourAssemblyReport,
 )
 
@@ -767,6 +768,7 @@ class SceneFromUpload(WriteModel):
     """
 
     original_key: str = Field(..., min_length=1, max_length=500)
+    preprocess: ScenePreprocessOptions | None = None
     filename: str | None = Field(default=None, min_length=1, max_length=255)
     title: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
@@ -1260,7 +1262,7 @@ class AIJobResponse(BaseModel):
 
 
 class SceneDeriveResponse(BaseModel):
-    """202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its pano_derive job.
+    """202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its processing job.
 
     The scene has image_url "" and is_processed false until the job ends.
     """

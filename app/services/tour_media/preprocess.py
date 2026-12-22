@@ -1,0 +1,183 @@
+"""Queue owner-approved image operations and produce all variants in a single attempt."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import ConflictException, SceneNotFoundException
+from app.models.enums import AIJobType, TourUploadKind
+from app.models.tours import AIJob, Scene, Tour
+from app.schemas.tour_assets import AssetOriginal
+from app.schemas.tour_pipeline import PanoPreprocessResult, ScenePreprocessOptions
+from app.services.r2 import PUBLIC_CACHE_CONTROL, ObjectStore, get_object_store, keys
+from app.services.tour_ai.job_registry import JobContext, NonRetryableJobError
+from app.services.tour_ai.jobs import enqueue_job
+from app.services.tour_media import derive
+from app.services.tour_media.preprocess_image import process_image
+from app.services.tour_media.uploads import require_stored_upload
+
+
+async def enqueue_preprocess(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    scene: Scene,
+    original_key: str,
+    options: ScenePreprocessOptions,
+    intake: dict[str, Any] | None = None,
+    scene_updates: dict[str, Any] | None = None,
+    commit: bool = True,
+    copy_source_tour_id: str | None = None,
+) -> AIJob:
+    """The caller holds the tour lock. The requested image must still be current at commit."""
+    payload: dict[str, Any] = {
+        "scene_id": scene.id,
+        "original_key": original_key,
+        "options": options.model_dump(mode="json"),
+        "expected_image_url": scene.image_url,
+    }
+    if scene_updates is not None:
+        payload["scene_updates"] = scene_updates
+    else:
+        payload["intake"] = intake
+    if copy_source_tour_id:
+        payload["copy_source_tour_id"] = copy_source_tour_id
+    scene.processing_error = None
+    return await enqueue_job(
+        db,
+        user_id=user_id,
+        scene_id=scene.id,
+        tour_id=scene.tour_id,
+        job_type=AIJobType.pano_preprocess if options.any_step else AIJobType.pano_derive,
+        input_ref=original_key,
+        payload=payload,
+        commit=commit,
+    )
+
+
+async def request_preprocess(
+    db: AsyncSession, *, scene_id: str, user_id: int, options: ScenePreprocessOptions
+) -> AIJob:
+    """Only an owner can repeat processing. Never accept a storage key from this request."""
+    row = (
+        await db.execute(
+            select(Scene, Tour)
+            .join(Tour, Tour.id == Scene.tour_id)
+            .where(Scene.id == scene_id, Tour.user_id == user_id, Tour.deleted_at.is_(None))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if row is None:
+        raise SceneNotFoundException()
+    scene, tour = row
+    original = (scene.assets or {}).get("original")
+    key = original.get("key") if isinstance(original, dict) else None
+    parsed = keys.parse_upload_key(key) if isinstance(key, str) else None
+    if not isinstance(key, str) or not parsed or parsed[1] != TourUploadKind.pano_original:
+        raise ConflictException(
+            "This scene has no private original.", error_code="SCENE_HAS_NO_ORIGINAL"
+        )
+    source = tour
+    if parsed[0] != tour.storage_prefix:
+        owner_source = await db.scalar(
+            select(Tour).where(Tour.storage_prefix == parsed[0], Tour.user_id == user_id)
+        )
+        if owner_source is None:
+            raise SceneNotFoundException()
+        source = owner_source
+    await require_stored_upload(get_object_store(), source, key, TourUploadKind.pano_original)
+    return await enqueue_preprocess(
+        db,
+        user_id=user_id,
+        scene=scene,
+        original_key=key,
+        options=options,
+        copy_source_tour_id=source.id if source.id != tour.id else None,
+    )
+
+
+async def process_source(
+    ctx: JobContext,
+    *,
+    source: derive._Source,
+    original: AssetOriginal,
+    store: ObjectStore,
+    base: str,
+) -> PanoPreprocessResult:
+    """Keep one decoded image and one revision. Do not write any pixels before privacy checks."""
+    from app.services.tour_ai.helpers import _download_image_bytes
+
+    try:
+        options = ScenePreprocessOptions.model_validate(ctx.payload.get("options", {}))
+    except ValidationError as exc:
+        raise NonRetryableJobError(
+            "INVALID_PREPROCESS_OPTIONS: Check the panorama settings."
+        ) from exc
+    if ctx.scene_id is None:
+        raise NonRetryableJobError("SCENE_NOT_FOUND: Missing target.")
+    logo = None
+    if options.nadir == "logo" and source.info.kind == "full" and options.nadir_logo_url:
+        logo = await _download_image_bytes(options.nadir_logo_url)
+    await derive._report_progress(ctx, 10)
+    result = await derive.in_media_thread(process_image, source.image, source.info, options, logo)
+    try:
+        # A cancel or lost scene during CPU work must stop the publish.
+        await derive._report_progress(ctx, 25)
+        await derive._load_target(ctx, ctx.scene_id, original.key)
+        updates = dict(ctx.payload.get("scene_updates") or {})
+        assets = dict(updates.get("assets") or {})
+        for field, name, data in (
+            ("depth_url", "depth.png", result.depth_png),
+            ("fill_mask_url", "fill_mask.png", result.fill_mask_png),
+        ):
+            if data is None:
+                continue
+            key = f"{base}/{name}"
+            await store.put_bytes(
+                store.public_bucket,
+                key,
+                data,
+                content_type="image/png",
+                cache_control=PUBLIC_CACHE_CONTROL,
+            )
+            assets[field] = store.public_url(key)
+        updates["assets"] = assets
+        steps = {
+            name: value.model_dump(mode="json") if value is not None else None
+            for name, value in (
+                ("level", result.level),
+                ("privacy", result.privacy),
+                ("nadir", result.nadir),
+                ("depth", result.depth),
+            )
+        }
+        updates["capture_meta"] = {**(updates.get("capture_meta") or {}), "preprocess": steps}
+        derived = await derive.derive_scene_from_image(
+            ctx,
+            scene_id=ctx.scene_id,
+            original=original,
+            image=result.image,
+            intake=source.info,
+            scene_updates=updates,
+        )
+        return PanoPreprocessResult(
+            scene_id=ctx.scene_id,
+            kind=source.info.kind,
+            level=result.level,
+            privacy=result.privacy,
+            nadir=result.nadir,
+            depth=result.depth,
+            derive=derived,
+        )
+    finally:
+        result.image.close()
+
+
+async def run_pano_preprocess(ctx: JobContext) -> dict[str, Any]:
+    """Use the same slot, image guard, storage bounds and error reporting as pano_derive."""
+    return await derive.run_media_job(ctx)

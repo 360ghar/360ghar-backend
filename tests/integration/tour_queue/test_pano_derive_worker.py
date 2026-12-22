@@ -23,9 +23,20 @@ from sqlalchemy import select
 from app.models.enums import AIJobQueue, AIJobStatus, TourStatus, TourVisibility
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour import SceneFromUpload
+from app.schemas.tour_pipeline import ScenePreprocessOptions
 from app.services.r2 import InMemoryObjectStore, set_object_store
 from app.services.tour_media import derive, intake_service
+from app.services.tour_media.providers.privacy import FakePrivacyDetector, set_privacy_detector
 from app.worker.runner import Worker
+
+
+@pytest.fixture
+def privacy_checks():
+    fake = FakePrivacyDetector()
+    set_privacy_detector(fake)
+    yield fake
+    set_privacy_detector(None)
+
 
 pytestmark = pytest.mark.asyncio
 
@@ -79,7 +90,13 @@ def _jpeg(width: int, height: int) -> bytes:
 
 
 async def _queued_scene(
-    factory, user, store: InMemoryObjectStore, width: int, height: int
+    factory,
+    user,
+    store: InMemoryObjectStore,
+    width: int,
+    height: int,
+    *,
+    default_steps: bool = False,
 ) -> tuple[str, str]:
     """A committed tour and a scene from an uploaded original. Returns (scene id, job id)."""
     tour_id = str(uuid.uuid4())
@@ -102,7 +119,15 @@ async def _queued_scene(
     )
     async with factory() as db:
         scene, job = await intake_service.create_scene_from_upload(
-            db, tour_id=tour_id, user_id=user.id, data=SceneFromUpload(original_key=key)
+            db,
+            tour_id=tour_id,
+            user_id=user.id,
+            data=SceneFromUpload(
+                original_key=key,
+                preprocess=None
+                if default_steps
+                else ScenePreprocessOptions(level=False, blur=False, depth=False),
+            ),
         )
         return scene.id, job.id
 
@@ -215,12 +240,14 @@ async def test_parallel_uploads_to_one_tour_get_distinct_order_indexes(
 
 
 async def test_copy_pending_upload_gets_own_derive_and_prefix(
-    committed_session_factory, committed_user, store, cloudinary, bg_sessions
+    committed_session_factory, committed_user, store, cloudinary, bg_sessions, privacy_checks
 ):
     from app.services.tour.tours import duplicate_tour
 
     factory = committed_session_factory
-    scene_id, main_id = await _queued_scene(factory, committed_user, store, 1024, 512)
+    scene_id, main_id = await _queued_scene(
+        factory, committed_user, store, 1024, 512, default_steps=True
+    )
     async with factory() as db:
         main = await db.get(AIJob, main_id)
         copy = await duplicate_tour(db, main.tour_id, committed_user.id)
@@ -237,6 +264,8 @@ async def test_copy_pending_upload_gets_own_derive_and_prefix(
     stored, job = await _rows(factory, copied.id, duplicate.id)
     assert job.status == "completed", job.error_message
     assert stored.image_url and copy.storage_prefix in stored.vr_url
+    assert privacy_checks.calls == 42
+    assert stored.capture_meta["preprocess"]["privacy"]["faces"]["status"] == "none_found"
     async with factory() as db:
         assert (await db.get(Scene, copied2.id)).image_url
         assert (await db.get(Scene, scene_id)).image_url != stored.image_url
@@ -306,3 +335,19 @@ async def test_parallel_retry_returns_same_scene_and_job(
 
     left, right = await asyncio.gather(submit(), submit())
     assert left == right
+
+
+async def test_worker_preprocesses_then_derives_by_default(
+    committed_session_factory, committed_user, store, cloudinary, bg_sessions, privacy_checks
+):
+    scene_id, job_id = await _queued_scene(
+        committed_session_factory, committed_user, store, 2048, 1024, default_steps=True
+    )
+    assert await asyncio.wait_for(_worker(committed_session_factory).run_once(), timeout=120)
+    stored, job = await _rows(committed_session_factory, scene_id, job_id)
+    assert job.status == "completed", job.error_message
+    assert job.job_type == "pano_preprocess" and job.cost_credits == 0
+    assert job.result["derive"]["tile_count"] == 8
+    assert stored.image_url == job.result["derive"]["web_url"]
+    assert len(store.keys(store.public_bucket)) == 9
+    assert privacy_checks.calls == 14

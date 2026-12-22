@@ -21,7 +21,7 @@ from app.models.enums import AIJobType, TourUploadKind
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.stitch_v3 import StitchV3FrameInput, StitchV3Payload
 from app.schemas.tour import SceneStitchRequest
-from app.schemas.tour_pipeline import PanoStitchV3Result, StitchV3Quality
+from app.schemas.tour_pipeline import PanoStitchV3Result, ScenePreprocessOptions, StitchV3Quality
 from app.services.capture_stitch.compose import ImageArray
 from app.services.capture_stitch.pipeline import StitchV3Frame, stitch_v3
 from app.services.r2 import PUBLIC_CACHE_CONTROL, ObjectStore, get_object_store, keys
@@ -36,6 +36,7 @@ from app.services.tour_media.media_target import (
     check_image,
     lock_media_job,
 )
+from app.services.tour_media.preprocess import enqueue_preprocess
 from app.services.tour_media.providers.base import ProviderUnavailableError
 from app.services.tour_media.providers.inpaint import OpenCvInpaintProvider, get_inpaint_provider
 from app.services.tour_media.stitch_frames import read_frames
@@ -220,7 +221,7 @@ async def _next_job(
     quality: StitchV3Quality,
     key: str,
     mask_url: str | None,
-    expected: str,
+    scene: Scene,
 ) -> AIJob:
     meta = {
         **payload.capture_meta,
@@ -235,20 +236,14 @@ async def _next_job(
         "capture_meta": meta,
         "assets": {"fill_mask_url": mask_url},
     }
-    return await enqueue_job(
+    return await enqueue_preprocess(
         db,
         user_id=ctx.user_id,
-        tour_id=payload.tour_id,
-        scene_id=payload.scene_id,
-        job_type=AIJobType.pano_derive,
-        input_ref=key,
+        scene=scene,
+        original_key=key,
+        options=ScenePreprocessOptions(level=False, blur=True, nadir="none", depth=True),
+        scene_updates=updates,
         commit=False,
-        payload={
-            "scene_id": payload.scene_id,
-            "original_key": key,
-            "scene_updates": updates,
-            "expected_image_url": expected,
-        },
     )
 
 
@@ -277,7 +272,7 @@ async def _finish(
             )
             return
         key, mask_url = stored
-        child = await _next_job(db, ctx, payload, quality, key, mask_url, scene.image_url)
+        child = await _next_job(db, ctx, payload, quality, key, mask_url, scene)
         result = PanoStitchV3Result(
             scene_id=scene.id,
             passed=True,

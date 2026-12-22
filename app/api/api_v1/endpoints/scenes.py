@@ -16,6 +16,7 @@ from app.middleware.ai_limits import ai_limit
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.stitch_v3 import LEGACY_FRAME_KEYS
 from app.schemas.tour import (
+    AIJobBase,
     AIJobResponse,
     Hotspot,
     HotspotCreate,
@@ -23,9 +24,11 @@ from app.schemas.tour import (
     SceneStitchRequest,
     SceneUpdate,
 )
+from app.schemas.tour_pipeline import ScenePreprocessOptions
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
 from app.services import tour_ai
+from app.services.tour_media.preprocess import request_preprocess
 from app.services.tour_media.stitch_v3 import request_scene_stitch_v3
 
 router = APIRouter()
@@ -33,6 +36,29 @@ logger = get_logger(__name__)
 
 # Per-IP burst limit of the stitch route, which enqueues a panorama_stitch job.
 _stitch_limit = ai_limit("tours-ai:stitch", per_minute=6)
+_preprocess_limit = ai_limit("tours-media:preprocess", per_minute=30)
+
+
+@router.post(
+    "/{scene_id}/preprocess",
+    response_model=AIJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(_preprocess_limit)],
+    summary="Repeat panorama processing",
+    responses={
+        404: {"description": "Scene unavailable."},
+        409: {"description": "No original file is attached."},
+    },
+)
+async def preprocess_scene(
+    scene_id: str,
+    body: ScenePreprocessOptions,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> AIJobResponse:
+    """Use the attached private original. Keep the current photo until the new one is ready."""
+    job = await request_preprocess(db, scene_id=scene_id, user_id=current_user.id, options=body)
+    return AIJobResponse(job=AIJobBase.model_validate(job))
 
 
 @router.patch("/{scene_id}", response_model=Scene, summary="Update scene")

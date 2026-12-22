@@ -92,6 +92,7 @@ async def test_batch_creates_scene_per_item_with_item_errors(
         assert [r["original_key"] for r in response] == keys
         assert [r["index"] for r in response] == [0, 1, 2]
         assert response[1]["error"]["code"] == "INSTA360_EXPORT_REQUIRED"
+        assert all(response[index]["job"]["job_type"] == "pano_preprocess" for index in (0, 2))
         assert response[1]["scene"] is None and response[1]["job"] is None
         assert [response[n]["scene"]["title"] for n in (0, 2)] == ["Room 0", "Room 2"]
         return [(r["scene"]["id"], r["job"]["id"]) for r in response if not r["error"]]
