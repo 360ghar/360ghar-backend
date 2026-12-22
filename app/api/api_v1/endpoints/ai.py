@@ -16,7 +16,7 @@ reserves the job's credits when it enqueues. Too few credits give 402
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +25,7 @@ from app.api.api_v1.dependencies.auth import (
     get_current_active_user,
     get_current_active_user_short_session,
 )
+from app.api.api_v1.dependencies.tour_request import TourRequestHeader
 from app.core.database import get_bg_session_factory, get_db
 from app.core.exceptions import QuotaExceededError
 from app.core.logging import get_logger
@@ -36,6 +37,7 @@ from app.schemas.tour import (
     AIJobResponse,
     AIJobStatusResponse,
     DescriptionOptions,
+    TourAssembleRequest,
     TourGenerationRequest,
     TourGenerationResponse,
 )
@@ -43,6 +45,7 @@ from app.schemas.tour_credits import TourCreditSummary
 from app.schemas.user import User as UserSchema
 from app.services import tour_ai, tour_credits
 from app.services.storage import storage_service
+from app.services.tour_ai.assembly import enqueue_assembly
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -138,6 +141,31 @@ async def connect_tour_spatial(
 
 
 @router.post(
+    "/tours/{tour_id}/assemble",
+    response_model=AIJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Assemble ready scenes into a tour",
+    dependencies=[Depends(ai_limit("tours-ai:assemble", per_minute=3, per_hour=20))],
+    responses={
+        **JOB_ROUTE_RESPONSES,
+        409: {"description": "SCENES_PROCESSING, SCENE_NOT_READY or IDEMPOTENCY_KEY_CONFLICT."},
+    },
+)
+async def assemble_tour(
+    tour_id: str,
+    body: TourAssembleRequest,
+    idempotency_key: TourRequestHeader = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> AIJobResponse:
+    """Use existing ready scenes. Reserve 10 credits and return a generate_tour job."""
+    job = await enqueue_assembly(
+        db, tour_id, current_user.id, body, idempotency_key=idempotency_key
+    )
+    return AIJobResponse(job=AIJobBase.model_validate(job))
+
+
+@router.post(
     "/tours/generate",
     response_model=TourGenerationResponse,
     summary="Generate tour",
@@ -153,6 +181,7 @@ async def generate_tour(
     suggest_hotspots: bool = Form(
         False, description="Suggest hotspot placements without spatial detection"
     ),
+    assembly: Literal["v1", "v2"] = Form("v1", description="Use v2 for estimated plan geometry"),
     spatial: bool = Form(True, description="Use spatial doorway detection for hotspot placement"),
     apply_to_scenes: bool = Form(
         True, description="Apply the generated titles and descriptions to the scenes"
@@ -236,6 +265,7 @@ async def generate_tour(
         generate_descriptions=generate_descriptions,
         suggest_hotspots=suggest_hotspots and not spatial,
         spatial=spatial,
+        assembly=assembly,
         apply_to_scenes=apply_to_scenes,
         language=language,
     )

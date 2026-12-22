@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.enums import TourLocationSource
 from app.schemas.base import PatchModel, UtcDateTime, WriteModel
+from app.schemas.tour_assets import ScenePosition
 
 Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
@@ -81,3 +82,48 @@ class TourLocation(BaseModel):
 
 class TourLocationResponse(BaseModel):
     location: TourLocation | None
+
+
+SceneIdentifier = Annotated[str, Field(min_length=1, max_length=64)]
+Coordinate = Annotated[float, Field(ge=-1000, le=1000, allow_inf_nan=False)]
+
+
+class ScenePositionItem(WriteModel):
+    scene_id: SceneIdentifier
+    x: Coordinate
+    y: Coordinate
+    z: Coordinate
+    heading_deg: Heading | None = None
+    floor_index: int | None = Field(default=None, ge=0, le=200)
+
+
+class ScenePositionsPut(WriteModel):
+    items: list[ScenePositionItem] = Field(min_length=1, max_length=200)
+    recompute_hotspots: bool = True
+
+    @model_validator(mode="after")
+    def unique_scenes(self) -> Self:
+        if len({item.scene_id for item in self.items}) != len(self.items):
+            raise ValueError("Send each scene only once.")
+        return self
+
+
+class ScenePositionsConfirm(WriteModel):
+    scene_ids: list[SceneIdentifier] | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def unique_scenes(self) -> Self:
+        if self.scene_ids and len(set(self.scene_ids)) != len(self.scene_ids):
+            raise ValueError("Send each scene only once.")
+        return self
+
+
+class StoredScenePosition(BaseModel):
+    scene_id: str
+    position_m: ScenePosition
+    heading_deg: float | None
+    floor_index: int | None
+
+
+class ScenePositionsResponse(BaseModel):
+    items: list[StoredScenePosition]

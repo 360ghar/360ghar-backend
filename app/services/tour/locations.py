@@ -109,3 +109,11 @@ async def public_location(db: AsyncSession, tour_id: str) -> PublicTourLocation 
     except ValidationError:
         # An invalid legacy fix must not block the viewer.
         return None
+
+
+async def plan_north_deg(db: AsyncSession, tour_id: str) -> float | None:
+    """Get the plan bearing of north from the same row the owner corrects."""
+    row = await _first(db, tour_id)
+    if row is None or row.heading_deg is None:
+        return None
+    return (-row.heading_deg) % 360

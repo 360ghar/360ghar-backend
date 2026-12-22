@@ -543,15 +543,15 @@ pixel convention in the inverse map from a filled cube face.
 - Rules in "Assembly v2 rules". Depth maps come from `assets.depth_url` through the object store (public bucket key from `public_key_from_url`); a scene without one has no room polygon.
 - Position routes: every `scene_id` must be a scene of the tour (404 `SCENE_NOT_FOUND`, nothing written). A written position has `estimated=false`. `recompute_hotspots` moves only `auto_source=geometry` hotspots whose source or target moved.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - Geometry: `test_yaw_pitch_from_positions_and_heading` (four compass cases), `test_links_mst_plus_near_connected_and_capped`, `test_umeyama_aligns_to_confirmed`, `test_room_polygon_from_box_depth_area` (within 5 % of 12 m²).
   - Assembly (provider mocked, fake pose and depth): `test_assembly_writes_room_types_positions_hotspots_plan`, `test_positions_scaled_by_camera_height`, `test_confirmed_positions_kept_and_used_as_anchor`, `test_pose_unavailable_falls_back_to_llm_graph`, `test_manual_and_legacy_hotspots_untouched`, `test_verified_plan_not_overwritten`, `test_vision_reads_web_variant_not_original` (no R2 read of `assets.original`), `test_report_shape`.
   - API: `test_assemble_enqueues_generate_tour_v2_and_charges_10`, `test_assemble_409_when_scenes_processing`, `test_assemble_skip_processing_flag`, `test_assemble_no_ready_scene_409`, `test_generate_accepts_assembly_v2`, `test_failed_new_scene_does_not_block_assemble` (one ready scene and one scene with `image_url=""`, `processing_error="STITCH_QUALITY_FAILED: …"` and no open job: 202; the report lists it in `skipped_scenes` with reason `failed`), `test_cancelled_job_scene_does_not_block_assemble` (`image_url=""`, no `processing_error`, its only job `cancelled`: 202, reason `not_ready`), `test_scene_with_open_job_and_stale_error_is_processing` (409 `SCENES_PROCESSING`). `test_assemble_409_when_scenes_processing` uses a scene with an open `pano_preprocess` job.
   - Positions: `test_put_positions_confirms`, `test_confirm_all_estimated`, `test_scene_of_other_tour_404_and_nothing_written`, `test_geometry_hotspots_recomputed`, `test_manual_hotspots_not_recomputed`.
-- [ ] **Step 2: Run.** Expect FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the gates.** `tests tests/unit/services/tour_ai tests/api/test_tour_assemble.py tests/api/test_scene_positions.py tests/api/test_tour_ai_limits_and_credits.py tests/api/test_tour_round1_api.py tests/api/test_tour_round2_api.py tests/api/test_tour_worlds.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.tour_ai.assembly app.services.tour.positions app.services.tour_media.providers.pose`. Baseline; OpenAPI.
-- [ ] **Step 5: Commit.** `feat(tour-ai): add tour assembly v2 with estimated positions, geometry hotspots and plan`.
+- [x] **Step 2: Run.** Expect FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the gates.** `tests tests/unit/services/tour_ai tests/api/test_tour_assemble.py tests/api/test_scene_positions.py tests/api/test_tour_ai_limits_and_credits.py tests/api/test_tour_round1_api.py tests/api/test_tour_round2_api.py tests/api/test_tour_worlds.py tests/unit/app`, then `lint`, `types`, the import-order check for `app.services.tour_ai.assembly app.services.tour.positions app.services.tour_media.providers.pose`. Baseline; OpenAPI.
+- [x] **Step 5: Commit.** `feat(tour-ai): add tour assembly v2 with estimated positions, geometry hotspots and plan`.
 
 ### Task 9: Property link route and the evaluation harness (WS2 step 5)
 
@@ -653,11 +653,13 @@ pixel convention in the inverse map from a filled cube face.
 - [x] Task 5: capture sessions to scenes and Android pose data.
 - [x] Task 6: 360-photo intake.
 - [x] Task 7: per-scene preprocess job.
-- [ ] Task 8: tour assembly v2 and the position routes.
+- [x] Task 8: tour assembly v2 and the position routes.
 - [ ] Task 9: property link route and the evaluation harness.
 - [ ] Task 10: docs, wiki, OpenAPI, repo contract and full lane gates.
 
 ## Surprises & Discoveries
+
+- T8, 22 December 2026. Assembly v2 runs under the existing `generate_tour` job. Two simultaneous retries produced one 10-credit reserve. The worker reads the web image and optional public depth only. It checks the job lease, owner, current images and confirmed geometry again before commit. Both the legacy relink and v2 preserve manual and legacy navigation. The fake pose path anchored the plan to owner corrections. The fallback used the existing doorway graph with a mock provider. A test found a different north angle for old duplicate location rows. The plan now reads the same first row as the map. The task checks passed 420 cases, then 44 after the north correction. A seeded sweep passed 192 layouts from 2 to 200 cameras. OpenAPI has 326 paths. Ruff, cold imports, docs and fresh Python 3.12 mypy passed. No live model call ran.
 
 - T7, 22 December 2026. A CPU job now uses one decode and one media slot. Blur runs by default for uploads, phone stitches and unfinished copies. An unavailable face detector stops delivery under D6. A missing depth model gives `not_run`. Reprocessing clears stale depth and patch assets. Tests found a missed straight plate and tilt bias on scaled input. The fix checks text rows at two scales and smooths resampled edges. The lane checks passed 418 tests, then 27 focused tests including the new upscaling case. Ruff, docs, cold imports, OpenAPI (323 paths) and Python 3.12 mypy passed. In a local 16384 × 8192 synthetic check with CPU YuNet, inpaint and fake depth, the worker image functions took 18.1 seconds and peaked at 2554 MiB. Tilt was 3.89° and −3.08° for inputs of 4° and −3°. The face and synthetic plate replay passed on both sides of the seam. Six CC0 controls included false detections on wallpaper and wood. These are smoke checks. No field accuracy estimate or live depth result is available.
 

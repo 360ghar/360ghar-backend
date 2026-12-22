@@ -25,6 +25,7 @@ from .helpers import (
     _get_ai_provider_safe,
     ready_scenes,
     scene_is_ready,
+    vision_image_url,
 )
 from .jobs import enqueue_job, update_job_status
 
@@ -53,7 +54,7 @@ async def analyze_scene(db: AsyncSession, scene_id: str, user_id: int) -> AIJob:
         user_id=user_id,
         job_type=AIJobType.analyze_scene,
         scene_id=scene_id,
-        payload={"scene_id": scene_id, "image_url": scene.image_url},
+        payload={"scene_id": scene_id, "image_url": vision_image_url(scene)},
     )
 
 
@@ -168,7 +169,9 @@ async def _run_tour_analysis(job_id: str, tour_id: str):
 
                 try:
                     # Download and encode image
-                    image_base64, mime_type = await _download_image_as_base64(scene.image_url)
+                    image_base64, mime_type = await _download_image_as_base64(
+                        vision_image_url(scene)
+                    )
                     vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                     del image_base64
 
@@ -224,7 +227,11 @@ async def generate_scene_description(
         user_id=user_id,
         job_type=AIJobType.generate_description,
         scene_id=scene_id,
-        payload={"scene_id": scene_id, "image_url": scene.image_url, "options": options or {}},
+        payload={
+            "scene_id": scene_id,
+            "image_url": vision_image_url(scene),
+            "options": options or {},
+        },
     )
 
 
@@ -352,7 +359,9 @@ async def _run_tour_description_generation(job_id: str, tour_id: str, options: d
                     provider = await _get_ai_provider_safe()
 
                     # Download and encode image
-                    image_base64, mime_type = await _download_image_as_base64(scene.image_url)
+                    image_base64, mime_type = await _download_image_as_base64(
+                        vision_image_url(scene)
+                    )
                     vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                     del image_base64
 
@@ -403,3 +412,35 @@ Respond in JSON format:
             logger.error("Error during tour description generation: %s", e, exc_info=True)
             await update_job_status(db, job_id, "failed", error_message=str(e))
             await db.commit()
+
+
+async def analyze_room(
+    provider: Any, image_base64: str, mime_type: str, language: str | None = None
+) -> dict[str, Any]:
+    """Use the scene analysis prompt for both generation and the offline evaluation."""
+    from .helpers import ROOM_TYPES
+
+    task = "Analyze this 360° panorama image. Use English room type identifiers."
+    if language:
+        task += f" Write the title and description in {language}."
+    raw = await _complete_json_with_retry(
+        provider,
+        [
+            AIMessage(role=AIRole.SYSTEM, content=SCENE_ANALYSIS_PROMPT),
+            AIMessage(role=AIRole.USER, content=task),
+        ],
+        VisionInput(image_base64=image_base64, mime_type=mime_type),
+    )
+    category = str(raw.get("room_type") or "other").strip().lower().replace(" ", "_")
+    if category not in ROOM_TYPES:
+        category = "other"
+
+    def text(name: str, limit: int) -> str:
+        value = raw.get(name)
+        return value.strip()[:limit] if isinstance(value, str) else ""
+
+    return {
+        "room_type": category,
+        "suggested_title": text("suggested_title", 255) or category.replace("_", " ").title(),
+        "suggested_description": text("suggested_description", 2000),
+    }

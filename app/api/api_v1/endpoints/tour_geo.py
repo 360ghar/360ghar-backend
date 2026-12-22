@@ -7,9 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
 from app.core.database import get_db
-from app.schemas.tour_geo import TourLocationPatch, TourLocationResponse
+from app.schemas.tour_geo import (
+    ScenePositionsConfirm,
+    ScenePositionsPut,
+    ScenePositionsResponse,
+    TourLocationPatch,
+    TourLocationResponse,
+)
 from app.schemas.user import User as UserSchema
-from app.services.tour import locations
+from app.services.tour import locations, positions
 
 router = APIRouter()
 
@@ -44,3 +50,33 @@ async def patch_tour_location(
     return TourLocationResponse(
         location=await locations.patch_tour_location(db, tour_id, current_user.id, body)
     )
+
+
+@router.put(
+    "/{tour_id}/scene-positions",
+    response_model=ScenePositionsResponse,
+    summary="Correct and confirm scene positions",
+)
+async def put_scene_positions(
+    tour_id: str,
+    body: ScenePositionsPut,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> ScenePositionsResponse:
+    """Set positions in metres. A heading is clockwise from the plan's positive z axis."""
+    return await positions.put_scene_positions(db, tour_id, current_user.id, body)
+
+
+@router.post(
+    "/{tour_id}/scene-positions/confirm",
+    response_model=ScenePositionsResponse,
+    summary="Confirm estimated scene positions",
+)
+async def confirm_scene_positions(
+    tour_id: str,
+    body: ScenePositionsConfirm,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> ScenePositionsResponse:
+    """Omit scene_ids to confirm all estimates. Scenes without a position stay unchanged."""
+    return await positions.confirm_scene_positions(db, tour_id, current_user.id, body)

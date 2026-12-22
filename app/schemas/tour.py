@@ -1355,6 +1355,20 @@ class TourGenerationRequest(WriteModel):
     # graph), instead of naive consecutive-scene linking. See
     # app/services/tour_ai/spatial.py.
     spatial: bool | None = False
+    assembly: Literal["v1", "v2"] = "v1"
+
+
+class TourAssembleRequest(WriteModel):
+    """Analyze ready scenes in an existing tour. A person confirms all inferred positions."""
+
+    generate_titles: bool = True
+    generate_descriptions: bool = False
+    language: str | None = Field(default=None, max_length=20)
+    positions: bool = True
+    hotspots: bool = True
+    plan: bool = True
+    replace_ai_hotspots: bool = True
+    skip_processing_scenes: bool = False
 
 
 class TourGenerationResponse(BaseModel):

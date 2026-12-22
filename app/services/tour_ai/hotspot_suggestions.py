@@ -28,6 +28,7 @@ from .helpers import (
     _get_ai_provider_safe,
     ready_scenes,
     scene_is_ready,
+    vision_image_url,
 )
 from .jobs import enqueue_job, update_job_status
 
@@ -143,7 +144,7 @@ async def _run_hotspot_suggestions(job_id: str, scene_id: str, tour_id: str):
             provider = await _get_ai_provider_safe()
 
             # Download and encode image
-            image_base64, mime_type = await _download_image_as_base64(scene.image_url)
+            image_base64, mime_type = await _download_image_as_base64(vision_image_url(scene))
             vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
             del image_base64
 
@@ -219,7 +220,9 @@ async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
                     provider = await _get_ai_provider_safe()
 
                     # Download and encode image
-                    image_base64, mime_type = await _download_image_as_base64(scene.image_url)
+                    image_base64, mime_type = await _download_image_as_base64(
+                        vision_image_url(scene)
+                    )
                     vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                     del image_base64
 

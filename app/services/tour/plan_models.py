@@ -10,6 +10,7 @@ The plan JSON keeps the wire key ``schema`` (``PlanModelData`` dumps by alias).
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import uuid4
 
 from sqlalchemy import func, select
@@ -19,9 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import NotFoundException, ValidationException
 from app.core.logging import get_logger
 from app.core.utils import utc_now
+from app.models.enums import PlanSource
 from app.models.tour_v2 import PlanModel
 from app.models.tours import FloorPlan
 from app.schemas.tour import PlanModelPut
+from app.schemas.tour_assets import PlanModelData
 from app.services.tour.helpers import get_owned_live_tour
 
 logger = get_logger(__name__)
@@ -114,3 +117,37 @@ async def confirm_plan_model(
 
 
 __all__ = ["confirm_plan_model", "get_plan_model", "put_plan_model"]
+
+
+async def upsert_estimated_plan_model(
+    db: AsyncSession,
+    tour_id: str,
+    plan: PlanModelData,
+) -> Literal["written", "kept_verified", "kept_other_source"]:
+    """Write only a new estimate or replace another unconfirmed panorama estimate.
+
+    Test the conflict row in the upsert itself. A concurrent plan confirmation
+    or import that took the row lock before this worker takes precedence.
+    """
+    value = plan.model_dump(mode="json")
+    result = await db.scalar(
+        pg_insert(PlanModel)
+        .values(
+            id=str(uuid4()),
+            tour_id=tour_id,
+            floor_index=0,
+            source=PlanSource.panoramas,
+            plan=value,
+            verified=False,
+        )
+        .on_conflict_do_update(
+            constraint="uq_plan_models_tour_floor",
+            set_={"plan": value, "updated_at": func.now()},
+            where=PlanModel.verified.is_(False) & (PlanModel.source == PlanSource.panoramas),
+        )
+        .returning(PlanModel.id)
+    )
+    if result:
+        return "written"
+    existing = await _load(db, tour_id, 0, lock=True)
+    return "kept_verified" if existing.verified else "kept_other_source"

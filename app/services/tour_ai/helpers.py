@@ -49,14 +49,25 @@ def scene_is_ready(scene: Scene) -> bool:
     return bool(scene.image_url)
 
 
+def vision_image_url(scene: Scene) -> str:
+    """Use the derived web image. A legacy scene has only its delivery URL."""
+    assets = scene.assets if isinstance(scene.assets, dict) else {}
+    web = assets.get("web")
+    if isinstance(web, dict) and isinstance(web.get("url"), str) and web["url"]:
+        return str(web["url"])
+    return scene.image_url
+
+
 def ready_scenes(scenes: Iterable[Scene] | None) -> list[Scene]:
     """The scenes that have an image (``scene_is_ready``), in their given order."""
     return [scene for scene in scenes or () if scene_is_ready(scene)]
+
 
 # Retry configuration — keep short to avoid 429 cascade storms on free-tier quota.
 MAX_RETRIES = 3
 MIN_WAIT_SECONDS = 2
 MAX_WAIT_SECONDS = 20
+
 
 def _is_retryable_ai_provider_error(exc: BaseException) -> bool:
     """Retry only failures without an HTTP status (e.g. unparseable JSON).
@@ -332,6 +343,4 @@ async def _get_ai_provider_safe():
         return get_ai_provider(AIProviderType(DEFAULT_VISION_PROVIDER))
     except ValueError as e:
         logger.error("Failed to get AI provider: %s", e)
-        raise ServiceUnavailableException(
-            detail="AI service is not configured."
-        ) from e
+        raise ServiceUnavailableException(detail="AI service is not configured.") from e

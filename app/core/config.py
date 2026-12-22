@@ -353,6 +353,7 @@ class Settings(BaseSettings):
     TOUR_STITCH_V3_WIDTH: int = Field(default=8192, ge=512, le=16384, multiple_of=2)
     TOUR_STITCH_V3_MAX_FRAMES: int = Field(default=64, ge=2, le=64)
     TOUR_INPAINT_PROVIDER: Literal["opencv", "lama"] = "opencv"
+    TOUR_POSE_PROVIDER: Literal["disabled", "fake", "panovggt"] = "disabled"
     TOUR_DEPTH_PROVIDER: Literal["disabled", "fake", "da2"] = "disabled"
     TOUR_PRIVACY_DETECTOR: Literal["cpu", "egoblur", "fake", "disabled"] = "cpu"
     TOUR_FACE_DETECTOR_MODEL_PATH: str = ""

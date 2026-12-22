@@ -884,3 +884,18 @@ async def recover_expired_leases(db: AsyncSession, *, now: datetime | None = Non
 
     await db.commit()
     return len(expired) + len(legacy)
+
+
+async def lock_runner_output(db: AsyncSession, job_id: str, user_id: int, tour_id: str) -> None:
+    """Recheck cancellation and lease before a runner changes any user content."""
+    job = await db.scalar(
+        select(AIJob)
+        .where(AIJob.id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    owner = _running_job.get()
+    if job is None or job.user_id != user_id or job.tour_id != tour_id or job.status != _PROCESSING:
+        raise AIJobCancelledError(job_id)
+    if owner is not None and owner != (job_id, job.locked_by):
+        raise AIJobLeaseLostError(job_id)

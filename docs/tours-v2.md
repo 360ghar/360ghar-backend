@@ -28,6 +28,9 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 | POST | `/tours/{tour_id}/scenes/from-uploads` | Owner | 202 `SceneBatchDeriveResponse` (1–50 items) |
 | POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its media job) |
 | POST | `/scenes/{scene_id}/preprocess` | Owner | Repeat processing of the stored original |
+| POST | `/ai/tours/{tour_id}/assemble` | Owner | 202 `AIJobResponse`, `generate_tour` v2 |
+| PUT | `/tours/{tour_id}/scene-positions` | Owner | Correct positions and update geometry links |
+| POST | `/tours/{tour_id}/scene-positions/confirm` | Owner | Confirm selected positions or all estimates |
 | GET | `/tours/{tour_id}/worlds` | Owner | `CursorPage[TourWorld]` |
 | POST | `/tours/{tour_id}/worlds` | Owner | 201 `TourWorld` |
 | DELETE | `/tours/{tour_id}/worlds/{world_id}` | Owner | 204 |
@@ -697,6 +700,51 @@ A scene is ready when `image_url != ""`.
 - `analyze_scene`, `generate_description` and `suggest_hotspots` on a scene
   that is not ready give 409 `SCENE_NOT_READY` before the enqueue, so no
   credits are reserved.
+
+## Assemble a tour from ready scenes
+
+Send `POST /ai/tours/{tour_id}/assemble` with an empty JSON object for
+default options. The CPU job reserves 10 credits once. Reuse the same
+`Idempotency-Key` and options after response loss. A different request
+with the same key gives 409 `IDEMPOTENCY_KEY_CONFLICT`. The older form
+`POST /ai/tours/generate` still uses v1 unless `assembly=v2` is supplied.
+
+An empty scene with an open stitch, preprocess or derive job gives
+409 `SCENES_PROCESSING` with `details.scene_ids`. The owner can send
+`skip_processing_scenes=true`. With no ready scenes, the response is
+409 `SCENE_NOT_READY`. A cancelled job or failed scene does not block
+the remaining images. The result includes `assembly.skipped_scenes`
+with reasons `processing`, `failed` or `not_ready`.
+
+The worker sends the web variant to Agnes. It assigns room types and
+unique room keys. It fills missing titles by default. To fill missing
+descriptions, set `generate_descriptions=true`. Use `language` for the
+output language. The owner can turn off `generate_titles`, `positions`,
+`hotspots`, `plan` or `replace_ai_hotspots`.
+
+`TOUR_POSE_PROVIDER=disabled` uses the AI doorway graph. `panovggt` is
+a deployment slot and `fake` is for local tests. With poses, the worker
+uses metric floor depth or a 1.5 m camera height to scale the layout.
+Confirmed positions anchor the other cameras. The worker makes two-way
+links from a spanning tree and nearby pairs. New geometry has up to four
+neighbours per scene. A relink keeps manual and legacy hotspots. Moving
+or retargeting a link makes it manual. A title change leaves its source
+unchanged.
+
+Position coordinates are metres. The y axis points up. Plan heading 0°
+points along +z, and 90° points along +x. For a scene, `heading_deg` is
+the plan bearing of panorama yaw 0. Add the tour heading for the compass
+bearing. A plan uses [x, z] pairs. Its north bearing is the negative tour
+heading modulo 360.
+
+With depth, floor 0 can have a `plan_models` row with `source=panoramas`
+and `verified=false`. The worker keeps verified plans and plans from
+other sources. Show estimates for review. The owner can correct up to
+200 positions in `items` with `scene_id`, `x`, `y`, `z` and optional
+`heading_deg` and `floor_index`. A correction confirms that position.
+Set `recompute_hotspots=false` to leave geometry links in place. Send
+`scene_ids` to the confirmation route or omit the field to confirm all
+positions. Confirm the plan separately.
 
 ## Tiles layout and Photo Sphere Viewer mapping
 

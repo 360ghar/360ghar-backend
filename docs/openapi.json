@@ -22638,6 +22638,142 @@
         ]
       }
     },
+    "/api/v1/tours/{tour_id}/scene-positions": {
+      "put": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Correct and confirm scene positions",
+        "description": "Set positions in metres. A heading is clockwise from the plan's positive z axis.",
+        "operationId": "put_scene_positions_api_v1_tours__tour_id__scene_positions_put",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenePositionsPut"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenePositionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tours/{tour_id}/scene-positions/confirm": {
+      "post": {
+        "tags": [
+          "tours"
+        ],
+        "summary": "Confirm estimated scene positions",
+        "description": "Omit scene_ids to confirm all estimates. Scenes without a position stay unchanged.",
+        "operationId": "confirm_scene_positions_api_v1_tours__tour_id__scene_positions_confirm_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenePositionsConfirm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenePositionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/tours/{tour_id}/scenes/from-uploads": {
       "post": {
         "tags": [
@@ -26510,6 +26646,125 @@
           },
           "429": {
             "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error. Every non-2xx response has this body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/tours/{tour_id}/assemble": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "Assemble ready scenes into a tour",
+        "description": "Use existing ready scenes. Reserve 10 credits and return a generate_tour job.",
+        "operationId": "assemble_tour_api_v1_ai_tours__tour_id__assemble_post",
+        "parameters": [
+          {
+            "name": "tour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tour Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[!-~]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Reuse this key only to retry the same request as the same owner.",
+              "title": "Idempotency-Key"
+            },
+            "description": "Reuse this key only to retry the same request as the same owner."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TourAssembleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJobResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Not enough tour credits for the job (code QUOTA_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SCENES_PROCESSING, SCENE_NOT_READY or IDEMPOTENCY_KEY_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
@@ -37878,6 +38133,16 @@
             "title": "Suggest Hotspots",
             "description": "Suggest hotspot placements without spatial detection",
             "default": false
+          },
+          "assembly": {
+            "type": "string",
+            "enum": [
+              "v1",
+              "v2"
+            ],
+            "title": "Assembly",
+            "description": "Use v2 for estimated plan geometry",
+            "default": "v1"
           },
           "spatial": {
             "type": "boolean",
@@ -70104,6 +70369,134 @@
         "title": "ScenePosition",
         "description": "Scene position in metres. +y is up. The origin is the first scene.\n\nestimated is true for AI or sensor estimates. A person confirms a position by\nwriting it with estimated=false."
       },
+      "ScenePositionItem": {
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Scene Id"
+          },
+          "x": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Y"
+          },
+          "z": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Z"
+          },
+          "heading_deg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMaximum": 360.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Deg"
+          },
+          "floor_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scene_id",
+          "x",
+          "y",
+          "z"
+        ],
+        "title": "ScenePositionItem"
+      },
+      "ScenePositionsConfirm": {
+        "properties": {
+          "scene_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 200,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScenePositionsConfirm"
+      },
+      "ScenePositionsPut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScenePositionItem"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Items"
+          },
+          "recompute_hotspots": {
+            "type": "boolean",
+            "title": "Recompute Hotspots",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ScenePositionsPut"
+      },
+      "ScenePositionsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StoredScenePosition"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ScenePositionsResponse"
+      },
       "ScenePreprocessOptions": {
         "properties": {
           "level": {
@@ -71766,6 +72159,47 @@
         "title": "StorageFolderType",
         "description": "Client folder type for every upload endpoint. Unknown values are a 422.\n\nMaps to the internal StorageFolder in app/services/storage_paths.py."
       },
+      "StoredScenePosition": {
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "title": "Scene Id"
+          },
+          "position_m": {
+            "$ref": "#/components/schemas/ScenePosition"
+          },
+          "heading_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Deg"
+          },
+          "floor_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Index"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene_id",
+          "position_m",
+          "heading_deg",
+          "floor_index"
+        ],
+        "title": "StoredScenePosition"
+      },
       "SwipeAction": {
         "type": "string",
         "enum": [
@@ -72644,6 +73078,61 @@
         ],
         "title": "TourAnalytics",
         "description": "Analytics data for a tour."
+      },
+      "TourAssembleRequest": {
+        "properties": {
+          "generate_titles": {
+            "type": "boolean",
+            "title": "Generate Titles",
+            "default": true
+          },
+          "generate_descriptions": {
+            "type": "boolean",
+            "title": "Generate Descriptions",
+            "default": false
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "positions": {
+            "type": "boolean",
+            "title": "Positions",
+            "default": true
+          },
+          "hotspots": {
+            "type": "boolean",
+            "title": "Hotspots",
+            "default": true
+          },
+          "plan": {
+            "type": "boolean",
+            "title": "Plan",
+            "default": true
+          },
+          "replace_ai_hotspots": {
+            "type": "boolean",
+            "title": "Replace Ai Hotspots",
+            "default": true
+          },
+          "skip_processing_scenes": {
+            "type": "boolean",
+            "title": "Skip Processing Scenes",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TourAssembleRequest",
+        "description": "Analyze ready scenes in an existing tour. A person confirms all inferred positions."
       },
       "TourAssemblyReport": {
         "properties": {
