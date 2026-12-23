@@ -144,6 +144,14 @@ async def snapshot(db: AsyncSession, tour: Tour, *, partial: bool = False) -> di
                 }
 
     collect(data)
+    # A web panorama cannot attest to what a model contains. Include the role
+    # and world revision even if an object was also referenced in a scene.
+    for world in worlds:
+        if not world.url and not partial:
+            raise unavailable()
+        item = media.get(token_for(world.url or ""))
+        if item:
+            item.setdefault("worlds", {})[world.id] = str(world.updated_at)
     return media
 
 
@@ -234,7 +242,8 @@ async def review(db: AsyncSession, tour: Tour) -> tuple[Tour, dict[str, Any]]:
         raise unavailable()
     if tour.moderation_status == TourModerationStatus.approved and tour.reviewed_digest == digest:
         return tour, media
-    urls = [vision_image_url(s) for s in tour.scenes if s.image_url]
+    needs_human = any(source.get("worlds") for source in media.values())
+    urls = [] if needs_human else [vision_image_url(s) for s in tour.scenes if s.image_url]
     start = (tour.id, tour.user_id, tour.updated_at, tour.moderation_status)
     await db.commit()
     try:

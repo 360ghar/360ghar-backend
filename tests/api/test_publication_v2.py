@@ -257,3 +257,56 @@ async def test_moderation_approval_requires_current_preview(
     res = await admin_client.post(path + "/moderation", json=request)
     assert res.status_code == 200, res.text
     assert res.json()["moderation_status"] == "approved"
+
+
+async def test_ready_world_cannot_borrow_panorama_review(
+    admin_client, db_session, test_user, store, monkeypatch
+):
+    from app.core.exceptions import ConflictException, TourUnderModerationError
+    from app.models.enums import WorldStatus
+    from app.models.tour_v2 import TourWorld
+    from app.services.tour.tours import publish_tour, unpublish_tour
+    from tests.api.test_tour_worlds import _world
+
+    tour = await fixture_tour(db_session, test_user, store)
+    world_id = await _world(db_session, tour.id, WorldStatus.ready)
+    world = await db_session.get(TourWorld, world_id)
+    await db_session.commit()
+    tid, uid = tour.id, test_user.id
+    path = f"/api/v1/admin/tours/{tid}"
+    # External models are never fetched by the server or inserted into admin preview.
+    with pytest.raises(ConflictException):
+        await publish_tour(db_session, tid, uid)
+    assert (await admin_client.get(path + "/preview")).status_code == 409
+
+    key = keys.job_key(tour.storage_prefix, "render", "world.sog")
+    world.url = delivery.register_generated(tour, key)
+    await store.put_bytes(
+        store.private_bucket, key, b"private model", content_type="application/octet-stream"
+    )
+    await db_session.commit()
+
+    async def unexpected(*args):
+        raise AssertionError("No vision call should be charged for a world requiring human review")
+
+    monkeypatch.setattr(delivery, "inspect_images", unexpected)
+    with pytest.raises(TourUnderModerationError):
+        await publish_tour(db_session, tid, uid)
+    public = f"/api/v1/public/tours/{tid}"
+    assert (await admin_client.get(public)).status_code == 404
+    preview = (await admin_client.get(path + "/preview")).json()
+    url = preview["worlds"][0]["url"]
+    assert "/admin/" in url and (await admin_client.get(url)).content == b"private model"
+    approval = await admin_client.post(
+        path + "/moderation",
+        json={
+            "action": "approve",
+            "expected_review_revision": preview["review_revision"],
+        },
+    )
+    assert approval.status_code == 200, approval.text
+    await publish_tour(db_session, tid, uid)
+    released = (await admin_client.get(public)).json()["worlds"][0]["url"]
+    assert "/public/" in released and (await admin_client.get(released)).content == b"private model"
+    await unpublish_tour(db_session, tid, uid)
+    assert (await admin_client.get(released)).status_code == 404
