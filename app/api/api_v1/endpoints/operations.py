@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query
@@ -7,13 +9,14 @@ from app.api.api_v1.dependencies.auth import get_current_active_user
 from app.api.api_v1.endpoints.customer import private
 from app.core.database import get_db
 from app.models.users import User
+from app.schemas import customer_reads as reads
 from app.schemas.operations import Operation
 from app.services import operations
 
 router = APIRouter(dependencies=[Depends(private)])
 
 
-@router.get("/{section}")
+@router.get("/{section}", response_model=None, responses={200: {"model": reads.OperationsRead}})
 async def read_operations(
     section: str,
     user: User = Depends(get_current_active_user),
@@ -52,7 +55,7 @@ async def read_operations(
     )
 
 
-@router.post("")
+@router.post("", response_model=None, responses={200: {"model": reads.OperationsResult}})
 async def change_operations(
     body: Operation,
     user: User = Depends(get_current_active_user),

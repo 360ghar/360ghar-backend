@@ -12,6 +12,7 @@ from typing import NoReturn
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
+from app.config import settings
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.schemas.ai_tools import StageRequest, StageResponse
@@ -49,6 +50,8 @@ def raise_image_failure(result: ImageGenResponse) -> NoReturn:
 
 
 async def _record_outcome(tasks: BackgroundTasks, action: str, success: bool) -> None:
+    if not settings.DESIGN_EVENTS_ENABLED:
+        return
     from app.services.operations import design_event
 
     if success:

@@ -1,15 +1,19 @@
 """Staff operations. All user-selectable filters are values, never SQL fragments."""
 
+from __future__ import annotations
+
 from datetime import UTC, datetime
 from typing import get_args
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.core.logging import get_logger
 from app.models.enums import UserRole
+from app.models.users import User
 from app.schemas.operations import Capability, Operation
 from app.services.customer import access as crm_access
 from app.services.customer import promotion_slots, rows
@@ -40,7 +44,7 @@ def validate(ok, message):
         raise BadRequestException(detail=message)
 
 
-async def scope(db, user):
+async def scope(db: AsyncSession, user: User) -> dict:
     check(user.role in (UserRole.admin, UserRole.agent))
     if user.role == UserRole.agent:
         check(
@@ -108,7 +112,7 @@ PEOPLE = {
 }
 
 
-async def read(db, user, section, f) -> dict:
+async def read(db: AsyncSession, user: User, section: str, f: dict) -> dict:
     access = await scope(db, user)
     own = access["agent"]
     admin = own is None
@@ -332,7 +336,7 @@ async def read(db, user, section, f) -> dict:
     if section == "work":
         work = await rows(
             db,
-            """select w.* from ops_work w left join users u on u.id=w.customer_id
+            """select w.* from ops_assigned_work w left join users u on u.id=w.customer_id
            where w.id=:id and (:own=0 or (w.agent_id=:own and (w.customer_id is null or u.agent_id=:own)))""",
             own=own or 0,
             id=target,
@@ -484,11 +488,11 @@ async def finance(db, f, result, page) -> dict:
             + bookings,
             "created_at desc,id desc",
         ),
-        "totals": totals[0],
+        "totals": {key: value or 0 for key, value in totals[0].items()},
     }
 
 
-async def change(db, user, b: Operation) -> dict:
+async def change(db: AsyncSession, user: User, b: Operation) -> dict:
     access = await scope(db, user)
     own = access["agent"]
     action = b.action
@@ -549,6 +553,16 @@ async def change(db, user, b: Operation) -> dict:
                 ),
                 "Assign the customer to this agent first",
             )
+        if pid and aid:
+            validate(
+                await rows(
+                    db,
+                    "select id from ops_inventory where id=:pid and agent_id=:aid",
+                    pid=pid,
+                    aid=aid,
+                ),
+                "Assign the listing owner to this agent first",
+            )
         validate(b.title.strip(), "Title required")
         work = (
             await run(
@@ -567,13 +581,22 @@ async def change(db, user, b: Operation) -> dict:
     elif action == "Update":
         w = await rows(
             db,
-            "select * from ops_work where id=:id and (:own=0 or agent_id=:own) for update",
+            "select w.* from ops_work w join ops_assigned_work a using(id) where w.id=:id and (:own=0 or a.agent_id=:own) for update of w",
             id=target,
             own=own or 0,
         )
         check(w)
         item = w[0]
         uid, pid, work = item["customer_id"], item["property_id"], target
+        if pid and aid:
+            check(
+                await rows(
+                    db,
+                    "select p.id from properties p join users u on u.id=p.owner_id where p.id=:pid and u.agent_id=:aid for update",
+                    pid=pid,
+                    aid=aid,
+                )
+            )
         if uid and own:
             check(
                 await rows(
@@ -611,6 +634,15 @@ async def change(db, user, b: Operation) -> dict:
         detail = f"{b.status} · {detail}"
     elif action == "Contact":
         validate(uid and aid, "Choose customer and agent")
+        if target:
+            check(
+                await rows(
+                    db,
+                    "select id from leads where id=:target and user_id=:uid for update",
+                    target=target,
+                    uid=uid,
+                )
+            )
         await run(
             "insert into agent_interactions(agent_id,user_id,interaction_type,message) values(:aid,:uid,:channel,:message)",
             aid=aid,
@@ -729,7 +761,8 @@ async def change(db, user, b: Operation) -> dict:
     elif action != "Export":
         validate(False, "Unknown operation")
     await run(
-        "insert into ops_log(actor,action,detail,work_id,property_id,customer_id) values(:actor,:action,:detail,:work,:pid,:uid)",
+        "insert into ops_log(actor,action,detail,work_id,property_id,customer_id,lead_id) values(:actor,:action,:detail,:work,:pid,:uid,:lead)",
+        lead=target if action == "Contact" else None,
         actor=actor,
         action=action,
         detail=detail,
@@ -741,18 +774,24 @@ async def change(db, user, b: Operation) -> dict:
     return {**response, "id": work or target}
 
 
-async def claim_campaign(db):
+async def claim_campaign(db: AsyncSession) -> list[dict]:
     return await rows(
         db,
         "select * from ops_campaign where status='Scheduled' and due<=now() order by due,id limit 1 for update skip locked",
     )
 
 
-async def send_campaign():
+async def send_campaign() -> None:
     """Claim one due run at a time. Never replay a partially delivered batch."""
     if not settings.OPS_CAMPAIGNS_ENABLED or settings.SERVERLESS_ENABLED:
         return
     async with get_bg_session_factory()() as db:
+        await db.execute(
+            text(
+                "update ops_campaign set status='Needs review' where status='Dispatching' and claimed_at<now()-interval '1 hour'"
+            )
+        )
+        await db.commit()
         due = await claim_campaign(db)
         if not due:
             return
@@ -793,7 +832,9 @@ async def send_campaign():
                 },
             )
         await db.execute(
-            text("update ops_campaign set status=:status,requested=:n where id=:id"),
+            text(
+                "update ops_campaign set claimed_at=now(),status=:status,requested=:n where id=:id"
+            ),
             {
                 "status": "Dispatching" if ids else "Skipped",
                 "n": len(ids),
@@ -824,7 +865,9 @@ async def send_campaign():
         await db.commit()
 
 
-async def design_event(action, success):
+async def design_event(action: str, success: bool) -> None:
+    if not settings.DESIGN_EVENTS_ENABLED:
+        return
     try:
         async with get_bg_session_factory()() as db:
             await db.execute(

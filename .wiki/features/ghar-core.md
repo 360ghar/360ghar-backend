@@ -110,8 +110,8 @@ Add a new filter by extending `UnifiedPropertyFilter` in `app/schemas/property.p
 
 ## Customer journeys
 
-The staff portal's Customer CRM connects signed-in activity, callback requests, property interest, assignments and follow-ups. Unlinked guest requests stay in the Leads inbox. See [customer operations](../../docs/customer-operations.md) for event semantics, access and rollout.
+The staff portal's Customer CRM connects signed-in activity, callback requests, property interest, assignments and follow-ups. Unlinked guest requests stay in the Leads inbox. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md) for event semantics, access and rollout.
 
 ## Staff Operations
 
-The portal reads recent listings, customer accounts and queue counts from the Operations API. Agents see assigned records. A listing follows its owner's agent. The service combines records from marketplace, stays, property management, Flatmates, Tours, Data Hub, support, publishing, Design Studio and AI. See [rollout and scope](../../docs/customer-operations.md#staff-operations).
+The portal reads recent listings, customer accounts and queue counts from the Operations API. Agents see assigned records. A listing follows its owner's agent. The service combines records from marketplace, stays, property management, Flatmates, Tours, Data Hub, support, publishing, Design Studio and AI. See [rollout and scope](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md#staff-operations).

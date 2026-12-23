@@ -1,15 +1,19 @@
 """Exercise the deployed SQL views, authorization and atomic CRM mutations together."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic import TypeAdapter
 from sqlalchemy import text
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
-from app.core.config import settings
+from app.config import settings
 from app.models.enums import UserRole
+from app.schemas import customer_reads as reads
 from app.services.customer import callback_workflow
 
 BASE = "/api/v1/customers"
@@ -60,14 +64,20 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     principal.id = admin
     activity = await client.get(BASE + "/activity", params={"kind": "Session"})
     assert len(activity.json()) == 1
+    TypeAdapter(list[reads.CustomerActivity]).validate_python(activity.json(), strict=True)
     assert activity.headers["cache-control"] == "private, no-store"
     action = {"ids": [uid], "kind": "Stage", "value": "Qualified", "reason": "Requested visit"}
-    assert (await client.post(BASE + "/actions", json={**action, "ids": [uid, admin]})).status_code == 404
+    assert (
+        await client.post(BASE + "/actions", json={**action, "ids": [uid, admin]})
+    ).status_code == 404
     assert (await client.get(BASE + "/audit")).json() == []
     monkeypatch.setattr(settings, "CRM_ROLES", {admin: "reader"})
     assert (await client.post(BASE + "/actions", json=action)).status_code == 403
     monkeypatch.setattr(settings, "CRM_ROLES", {admin: "sales"})
     assert (await client.post(BASE + "/actions", json=action)).status_code == 200
+    assert (
+        await client.post(BASE + "/actions", json={**action, "kind": "Assign", "value": "0"})
+    ).status_code == 422
     monkeypatch.setattr(settings, "CRM_CALLBACK_HOURS", 3)
     await callback_workflow(db_session, uid, 10)
     people = (
@@ -78,6 +88,8 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     assert people[0]["source"] == "Campaign"
     profile = (await client.get(BASE + f"/profile/{uid}")).json()
     assert len(profile["touches"]) == 1
+    TypeAdapter(list[reads.DirectoryCustomer]).validate_python(people, strict=True)
+    TypeAdapter(reads.CustomerProfile).validate_python(profile, strict=True)
     assert (await client.get(BASE + "/audit", params={"uid": 2**63})).status_code == 422
     send = AsyncMock(return_value={"succeeded": 1})
     monkeypatch.setattr("app.services.customer.dispatch_notification_to_users", send)

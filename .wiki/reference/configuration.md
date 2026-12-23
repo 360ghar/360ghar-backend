@@ -134,9 +134,11 @@ The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` template
 
 ## Customer CRM
 
-`CRM_ROLES` maps internal admin IDs to CRM action roles as a JSON object. The empty map keeps existing admins fully enabled. When configured, unmapped admins have read-only CRM access. `CRM_CALLBACK_HOURS` sets a follow-up deadline from 1 to 720 hours, with 0 disabling automatic tasks. `CRM_BALANCE_CALLBACKS` enables least-loaded assignment for unassigned customers on signed-in callback requests. Defaults are 0 and false. See [customer operations](../../docs/customer-operations.md).
+`CRM_ROLES` maps internal admin IDs to CRM action roles as a JSON object. The empty map keeps existing admins fully enabled. When configured, unmapped admins have read-only CRM access. `CRM_CALLBACK_HOURS` sets a follow-up deadline from 1 to 720 hours, with 0 disabling automatic tasks. `CRM_BALANCE_CALLBACKS` enables least-loaded assignment for unassigned customers on signed-in callback requests. Defaults are 0 and false. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md).
 
 ### Operations workspace
 
-`OPS_SUPER_ADMIN_IDS` defaults to an empty JSON array. Include only internal user IDs for trusted active admins. `OPS_CAMPAIGNS_ENABLED` defaults to false. Scheduled delivery requires this setting and an active scheduler with `SERVERLESS_ENABLED=false`. [Rollout and role details](../../docs/customer-operations.md#staff-operations).
+`OPS_SUPER_ADMIN_IDS` defaults to an empty JSON array. Include only internal user IDs for trusted active admins. `OPS_CAMPAIGNS_ENABLED` defaults to false. Scheduled delivery requires this setting and an active scheduler with `SERVERLESS_ENABLED=false`. [Rollout and role details](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md#staff-operations).
 Set `CRM_EVENTS_ENABLED=false` to discard incoming client telemetry without affecting authentication or historical reporting. The default is true.
+
+`DESIGN_EVENTS_ENABLED` defaults to true. Disable it to stop Design Studio outcome logging.

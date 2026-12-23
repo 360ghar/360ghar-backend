@@ -1,12 +1,16 @@
+from __future__ import annotations
+
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pydantic import TypeAdapter
 from sqlalchemy import text
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
-from app.core.config import settings
+from app.config import settings
 from app.models.enums import UserRole
+from app.schemas import customer_reads as reads
 
 BASE = "/api/v1/operations"
 
@@ -53,6 +57,8 @@ async def test_ops(db_session, client, test_app, monkeypatch):
     async def post(action, code=200, **kwargs):
         res = await client.post(BASE, json={"action": action, "reason": "Test change", **kwargs})
         assert res.status_code == code, res.text
+        if code == 200:
+            TypeAdapter(reads.OperationsResult).validate_python(res.json(), strict=True)
         return res.json()
 
     assert (await client.get(BASE + "/people")).status_code == 403
@@ -63,6 +69,7 @@ async def test_ops(db_session, client, test_app, monkeypatch):
             BASE + "/" + view, params={"target": pid if view == "property" else uid}
         )
         assert res.status_code == 200, (view, res.text)
+        TypeAdapter(reads.OperationsRead).validate_python(res.json(), strict=True)
     await post("Grant", target=admin, modules=["review"])
     await post("Target", agent=aid, capacity=3)
     await post("Rules", sla_hours=48)
@@ -80,7 +87,30 @@ async def test_ops(db_session, client, test_app, monkeypatch):
     ]
     assert (await client.get(BASE + "/summary")).json()["totals"]["accounts"] == 1
     await post("Contact", 403, customer=other)
+    leads = (
+        (
+            await db_session.execute(
+                text(
+                    "insert into leads(user_id,phone,source) values(:uid,'9999999999','web'),(:uid,'9999999999','web') returning id"
+                ),
+                {"uid": uid},
+            )
+        )
+        .scalars()
+        .all()
+    )
     await post("Contact", customer=uid)
+    await post("Contact", customer=uid, target=leads[0])
+    pending = (await client.get(BASE + "/inbox", params={"state": "Callback"})).json()["items"]
+    assert [int(row["ref"]) for row in pending] == [leads[1]]
+    listing_task = (await post("Create", property_id=pid, title="Inspect"))["id"]
+    await db_session.execute(text("update users set agent_id=null where id=:uid"), {"uid": uid})
+    assert (await client.get(BASE + "/work", params={"target": listing_task})).status_code == 403
+    await post("Update", 403, target=listing_task, status="Resolved")
+    await db_session.execute(
+        text("update users set agent_id=:aid where id=:uid"), {"uid": uid, "aid": aid}
+    )
+    await post("Update", target=listing_task, status="Resolved")
     await post("Shortlist", customer=uid, property_id=pid)
     wid = (await post("Create", category="Approval", title="Review", customer=uid))["id"]
     await post("Update", 403, target=wid, status="Approved")
@@ -109,6 +139,7 @@ async def test_ops(db_session, client, test_app, monkeypatch):
             params={"start": "2020-01-01", "end": "2040-12-01", "q": "Test", "agent": aid},
         )
         assert res.status_code == 200, (view, res.text)
+        TypeAdapter(reads.OperationsRead).validate_python(res.json(), strict=True)
     await post("Availability", agent=aid, available=False)
     await post("Export")
     task = (
@@ -155,6 +186,18 @@ async def test_ops(db_session, client, test_app, monkeypatch):
     )
     await operations.send_campaign()
     await operations.send_campaign()
+    await db_session.execute(
+        text(
+            "update ops_campaign set status='Dispatching',claimed_at=now()-interval '2 hours' where id=:id"
+        ),
+        {"id": second},
+    )
+    await operations.send_campaign()
+    assert (
+        await db_session.scalar(
+            text("select status from ops_campaign where id=:id"), {"id": second}
+        )
+    ) == "Needs review"
     sender.assert_awaited_once()
     assert set(sender.await_args.kwargs["user_db_ids"]) == {uid, other}
     await db_session.execute(text("update properties set base_price=200 where id=:id"), {"id": pid})

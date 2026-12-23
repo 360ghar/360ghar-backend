@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Annotated, Literal, get_args
 
 from pydantic import AwareDatetime, Field, PositiveInt, StringConstraints, model_validator
@@ -84,7 +86,7 @@ class CustomerAction(WriteModel):
         ):
             raise ValueError("Invalid stage")
         if self.kind in ("Complete", "Assign") and (
-            not self.value.isdecimal() or len(self.value) > 18
+            not self.value.isdecimal() or len(self.value) > 18 or int(self.value) == 0
         ):
             raise ValueError("Expected an ID")
         if self.kind in ("Complete", "Revoke") and len(self.ids) != 1:

@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.config import settings
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
 from app.schemas.customer import CustomerAction, Touch
 from app.services.auth import revoke_all_user_sessions
@@ -277,6 +279,7 @@ async def act(db, actor, action: CustomerAction) -> dict:
     kind = action.kind
     if kind == "Notify" and len(await promotion_slots(db, action.ids)) != len(action.ids):
         raise BadRequestException(detail="Recipient inactive or promotion limit reached")
+    audit_entries = []
     for target in targets:
         uid = target["id"]
         value = action.value
@@ -326,9 +329,7 @@ async def act(db, actor, action: CustomerAction) -> dict:
             value = "Global refresh token revocation requested"
         if kind == "Notify" and not target["is_active"]:
             raise BadRequestException(detail="Inactive recipient")
-        await db.execute(
-            text("""insert into customer_actions(user_id,actor,kind,value,reason,due,task_id)
-        values(:uid,:actor,:kind,:value,:reason,:due,:task)"""),
+        audit_entries.append(
             {
                 "uid": uid,
                 "actor": actor,
@@ -339,6 +340,11 @@ async def act(db, actor, action: CustomerAction) -> dict:
                 "task": task,
             },
         )
+    await db.execute(
+        text("""insert into customer_actions(user_id,actor,kind,value,reason,due,task_id)
+        values(:uid,:actor,:kind,:value,:reason,:due,:task)"""),
+        audit_entries,
+    )
     await db.commit()
     if kind in ("Assign", "Balance", "Suspend", "Reactivate"):
         for target in targets:
