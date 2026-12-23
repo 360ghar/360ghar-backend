@@ -17,6 +17,7 @@ from uuid import uuid4
 import cv2
 import httpx
 import numpy as np
+import zstandard as zstd
 from PIL import Image, ImageOps
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -192,7 +193,11 @@ async def task(
 ) -> dict[str, Any]:
     enabled()
     headers = {"WLT-Api-Key": settings.ATLAS_API_KEY, "Idempotency-Key": f"{job}-{name}"}
-    response = await client.post(f"{BASE}/tasks:{name}", headers=headers, json=body)
+    response = await client.post(
+        f"{BASE}/tasks:{name}",
+        headers=headers,
+        json={**body, "purgeContentOnOperationCompletion": True},
+    )
     for _ in range(180):
         response.raise_for_status()
         op = response.json()
@@ -207,24 +212,84 @@ async def task(
     raise ValueError("Task timeout")
 
 
+_MAX_SPLATS = 500_000
+_MAX_BYTES = 64 * 1024**2
+_SH_CHANNELS = (0, 3, 8, 15, 24)
+
+
+def _attributes(header: bytes, *, legacy: bool) -> tuple[int, int, list[int]]:
+    """Check the core SPZ profile and derive byte counts independently of the TOC."""
+    if len(header) != 16:
+        raise ValueError("Incomplete SPZ header")
+    magic, version, count, degree, bits, flags, streams = struct.unpack("<4sIIBBBB", header)
+    if (
+        magic != b"NGSP"
+        or (version not in (1, 2, 3) if legacy else version != 4)
+        or not 1 <= count <= _MAX_SPLATS
+        or degree >= len(_SH_CHANNELS)
+        or bits > 23
+        or flags not in (0, 1)  # Antialiasing only. Never forward opaque vendor extensions.
+    ):
+        raise ValueError("Unsupported SPZ profile")
+    widths = [6 if version == 1 else 9, 1, 3, 3, 3 if version <= 2 else 4]
+    if degree:
+        widths.append(3 * _SH_CHANNELS[degree])
+    if streams != (0 if legacy else len(widths)):
+        raise ValueError("Unexpected SPZ stream count")
+    return version, count, [count * width for width in widths]
+
+
+def _legacy_splats(data: bytes) -> int:
+    # Exactly one gzip member, including its CRC. The extra byte exposes excess
+    # decoded data without allocating according to the untrusted gzip trailer.
+    decoder = zlib.decompressobj(31)
+    header = decoder.decompress(data, 16)
+    version, count, sizes = _attributes(header, legacy=True)
+    expected = sum(sizes)
+    payload = decoder.decompress(decoder.unconsumed_tail, expected + 1)
+    if len(payload) != expected or not decoder.eof or decoder.unused_data:
+        raise ValueError("Incomplete or oversized SPZ payload")
+    if version == 1 and not np.isfinite(np.frombuffer(payload, dtype="<f2", count=count * 3)).all():
+        raise ValueError("Invalid half-precision SPZ coordinates")
+    return count
+
+
+def _v4_splats(data: bytes) -> int:
+    _, count, sizes = _attributes(data[:16], legacy=False)
+    start = 32 + 16 * len(sizes)
+    if len(data) < start or data[16:32] != struct.pack("<I12x", 32):
+        raise ValueError("Unexpected SPZ table or extension")
+    decoder = zstd.ZstdDecompressor()
+    for index, expected in enumerate(sizes):
+        compressed, decoded = struct.unpack_from("<QQ", data, 32 + index * 16)
+        end = start + compressed
+        if decoded != expected or not compressed or end > len(data):
+            raise ValueError("Invalid SPZ stream sizes")
+        frame = data[start:end]
+        # zstandard's one-shot API can ignore max_output_size for frames
+        # declaring a content size. Check both that and the window first.
+        info = zstd.get_frame_parameters(frame)
+        if info.content_size != expected or info.window_size > _MAX_BYTES or info.dict_id:
+            raise ValueError("Invalid SPZ compression parameters")
+        if (
+            len(decoder.decompress(frame, max_output_size=expected, allow_extra_data=False))
+            != expected
+        ):
+            raise ValueError("Truncated SPZ stream")
+        start = end
+    if start != len(data):
+        raise ValueError("Trailing SPZ data")
+    return count
+
+
 def splat_count(data: bytes) -> int:
-    """Read only the fixed-size SPZ header, including for gzip-wrapped v1 to v3 files."""
-    if len(data) > 256 * 1024**2:
+    """Decode every stream before storing a ready draft. At most 46 MB decoded."""
+    if len(data) > _MAX_BYTES:
         raise ValueError("SPZ too large")
     try:
-        header = (
-            zlib.decompressobj(31).decompress(data, 16)
-            if data.startswith(b"\x1f\x8b")
-            else data[:16]
-        )
-    except zlib.error as exc:
+        return _legacy_splats(data) if data.startswith(b"\x1f\x8b") else _v4_splats(data)
+    except (zlib.error, zstd.ZstdError) as exc:
         raise ValueError("Invalid compressed SPZ") from exc
-    if len(header) != 16 or not header.startswith(b"NGSP"):
-        raise ValueError("Invalid SPZ")
-    version, count = struct.unpack_from("<II", header, 4)
-    if version not in (1, 2, 3, 4) or not 1 <= count <= 10_000_000:
-        raise ValueError("Unsupported SPZ")
-    return int(count)
 
 
 async def generate(
@@ -242,7 +307,11 @@ async def generate(
         client,
         job,
         "images2PosedRGBD",
-        {"frames": [{"imageAsset": {"base64": s}} for s in images], "refinePoses": True},
+        {
+            "frames": [{"imageAsset": {"base64": s}} for s in images],
+            "refinePoses": True,
+            **({"targetResolution": [1280, 720]} if body.mode == "restyle" else {}),
+        },
     )
     frames = [{k: f[k] for k in ("imageAsset", "camera", "depth")} for f in result["frames"]]
     if len(frames) < 2:
@@ -255,17 +324,26 @@ async def generate(
         raise ValueError("Move the camera between photographs")
     if body.mode == "restyle":
         await guard()
+        # Chisel requires a 1280x720 camera and rejects depth confidence maps.
+        targets = [
+            {**frame, "depth": {"depthAsset": frame["depth"]["depthAsset"]}} for frame in frames
+        ]
         edit = await task(
             client,
             job,
             "atlasChisel",
-            {"targetFrames": frames, "prompt": body.prompt, "returnDepth": True},
+            {"targetFrames": targets, "prompt": body.prompt, "returnDepth": True},
         )
         frames = edit["frames"]
         if not frames or any(not f.get("depth") for f in frames):
             raise ValueError("Missing restyle depth")
     await guard()
-    splats = await task(client, job, "posedImages2Splats", {"posedFrames": frames, "refine": False})
+    splats = await task(
+        client,
+        job,
+        "posedImages2Splats",
+        {"posedFrames": frames, "refine": False, "targetSplatCounts": [_MAX_SPLATS]},
+    )
     asset = splats["draftSplat"]
     if asset.get("base64"):
         encoded = asset["base64"].split(",")[-1]
@@ -290,10 +368,12 @@ async def generate(
     ):
         raise ValueError("Unapproved asset host")
     data = bytearray()
-    async with client.stream("GET", url) as download:
+    async with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as download:
         download.raise_for_status()
-        async for chunk in download.aiter_bytes():
-            if len(data) + len(chunk) > 256 * 1024**2:
+        if download.headers.get("content-encoding", "identity").lower() != "identity":
+            raise ValueError("Unexpected transport encoding")
+        async for chunk in download.aiter_bytes(256 * 1024):
+            if len(data) + len(chunk) > _MAX_BYTES:
                 raise ValueError("SPZ too large")
             data.extend(chunk)
     return bytes(data)
@@ -341,7 +421,7 @@ async def run_atlas(ctx: JobContext) -> None:
                 httpx.AsyncClient(timeout=45.0, follow_redirects=False) as client,
             ):
                 spz = await generate(client, ctx.job_id, body, photos, guard=guard)
-            count = splat_count(spz)
+            count = await asyncio.to_thread(splat_count, spz)
         except (ValueError, KeyError, TypeError, OSError, httpx.HTTPError, IndexError) as exc:
             raise NonRetryableJobError(
                 f"Atlas did not produce a usable draft ({type(exc).__name__})"

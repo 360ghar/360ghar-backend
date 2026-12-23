@@ -1239,6 +1239,7 @@ dependencies = [
     { name = "tenacity" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
+    { name = "zstandard" },
 ]
 
 [package.optional-dependencies]
@@ -1316,6 +1317,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.46.0" },
     { name = "watchfiles", marker = "extra == 'dev'" },
     { name = "websockets", specifier = ">=15.0,<16" },
+    { name = "zstandard", specifier = ">=0.25.0" },
 ]
 provides-extras = ["dev"]
 

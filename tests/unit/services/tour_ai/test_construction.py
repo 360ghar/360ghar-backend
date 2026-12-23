@@ -172,18 +172,29 @@ async def test_atlas_explicit_account_gate_and_fake(monkeypatch, mode):
     def reply(request: httpx.Request):
         assert request.headers["WLT-Api-Key"] == "fake"
         calls.append(request.headers["Idempotency-Key"])
+        body = json.loads(request.content)
+        assert body["purgeContentOnOperationCompletion"] is True
+        if request.url.path.endswith("images2PosedRGBD"):
+            assert body.get("targetResolution") == ([1280, 720] if mode == "restyle" else None)
+        if request.url.path.endswith("atlasChisel"):
+            assert all(set(frame["depth"]) == {"depthAsset"} for frame in body["targetFrames"])
+
         response = {
             "frames": [
                 {
                     "imageAsset": {"assetId": id_},
                     "camera": {"extrinsics": {"position": [float(id_), 0, 0]}},
-                    "depth": {"units": "m"},
+                    "depth": {
+                        "depthAsset": {"assetId": "depth"},
+                        "confidenceAsset": {"assetId": "confidence"},
+                    },
                 }
                 for id_ in ["1", "2"]
             ]
         }
         if request.url.path.endswith("posedImages2Splats"):
-            assert json.loads(request.content)["refine"] is False
+            assert body["refine"] is False
+            assert body["targetSplatCounts"] == [500000]
             response = {"draftSplat": {"base64": base64.b64encode(b"NGSP-fixture").decode()}}
         return httpx.Response(200, json={"done": True, "response": response})
 
@@ -197,8 +208,9 @@ async def test_atlas_explicit_account_gate_and_fake(monkeypatch, mode):
 
 def test_spz_header():
     raw = struct.pack("<4sIII", b"NGSP", 4, 123, 0)
-    assert splat_count(raw) == splat_count(gzip.compress(raw)) == 123
     for bad in (
+        raw,
+        gzip.compress(raw),
         b"bad",
         gzip.compress(b"not a splat" * 5000),
         struct.pack("<4sIII", b"NGSP", 2, 0, 0),
