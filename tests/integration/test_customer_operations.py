@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import TypeAdapter
@@ -113,6 +113,18 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     monkeypatch.setattr(settings, "CRM_ROLES", {admin: "super"})
     assert (await client.post(BASE + "/actions", json=request)).status_code == 200
     revoke.assert_awaited_once()
+    ai = Mock()
+    completion = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=None))]
+        )
+    )
+    ai.return_value.with_options.return_value.chat.completions.create = completion
+    monkeypatch.setattr(settings, "AGNES_AI_API_KEY", "test")
+    monkeypatch.setattr("app.services.ai_agent.agent_service._agnes_client", ai)
+    assert (await client.post(BASE + f"/brief/{uid}")).status_code == 502
+    completion.return_value = SimpleNamespace(choices=[])
+    assert (await client.post(BASE + f"/brief/{uid}")).status_code == 502
     await db_session.execute(
         text("update users set preferences=jsonb_build_object('purpose','buy') where id=:uid"),
         {"uid": uid},

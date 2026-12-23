@@ -4,7 +4,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
+from app.core.exceptions import (
+    BadRequestException,
+    ExternalServiceError,
+    ForbiddenException,
+    NotFoundException,
+)
 from app.schemas.customer import CustomerAction, Touch
 from app.services.auth import revoke_all_user_sessions
 from app.services.auth_user_cache import invalidate_auth_user
@@ -534,4 +539,7 @@ async def brief(db, uid) -> dict:
             ],
         )
     )
-    return {"summary": result.choices[0].message.content}
+    content = result.choices[0].message.content if result.choices else None
+    if not isinstance(content, str) or not content.strip():
+        raise ExternalServiceError(detail="AI provider returned no summary")
+    return {"summary": content.strip()}

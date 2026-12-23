@@ -755,7 +755,9 @@ async def change(db: AsyncSession, user: User, b: Operation) -> dict:
                         max_tokens=150,
                     )
                 )
-                response["summary"] = reply.choices[0].message.content
+                content = reply.choices[0].message.content if reply.choices else None
+                if isinstance(content, str) and content.strip():
+                    response["summary"] = content.strip()
             except Exception:
                 logger.warning("Operations summary unavailable")
     elif action != "Export":
