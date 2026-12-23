@@ -585,6 +585,34 @@ class Property(PropertyInDB):
         return data
 
 
+class PropertyCard(BaseModel):
+    """Public search result fields consumed by the SSR card, map and gallery."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    property_type: PropertyType
+    purpose: PropertyPurpose
+    base_price: float
+    monthly_rent: float | None = None
+    daily_rate: float | None = None
+    price_per_sqft: float | None = None
+    bedrooms: int | None = None
+    bathrooms: int | None = None
+    area_sqft: float | None = None
+    furnishing_level: FurnishingLevel | None = None
+    locality: str | None = None
+    sub_locality: str | None = None
+    city: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    distance_km: float | None = None
+    main_image_url: str | None = None
+    virtual_tour_url: str | None = None
+    images: list[PropertyImage] | None = None
+
+
 class PropertyDetail(Property):
     """GET /properties/{id} response. The viewer's own visit fields exist only here.
 
