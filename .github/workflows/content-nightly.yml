@@ -46,7 +46,7 @@ jobs:
             echo "BACKEND_BASE_URL=https://web-production-ebe56.up.railway.app" >> "$GITHUB_ENV"
           fi
 
-      # The server checks the budget between calls and returns a resume cursor.
+      # Keep the full 240s content budget so both locales can finish before advancing the cursor.
       - name: Generate content in batches
         if: steps.gate.outputs.skip != 'true'
         run: |
@@ -56,7 +56,7 @@ jobs:
             finished=false
             for round in $(seq 1 120); do
               payload=$(jq -nc --arg e "$entity" --arg a "$after" --argjson f "$FORCE" \
-                '{entity_type: $e, max_entities: 10, max_seconds: 45, force: $f} + (if $a == "" then {} else {after: $a} end)')
+                '{entity_type: $e, max_entities: 10, force: $f} + (if $a == "" then {} else {after: $a} end)')
               status=$(curl -sS -o resp.json -w '%{http_code}' --max-time 420 -X POST \
                 -H "X-Cron-Secret: $CRON_SECRET" -H 'Content-Type: application/json' \
                 -d "$payload" "$BACKEND_BASE_URL/api/v1/admin/content/run")
