@@ -29,8 +29,8 @@ from app.models.properties import Amenity, Property, PropertyAmenity, PropertyIm
 from app.models.users import User
 from app.repositories.property_query_builder import PropertyQueryBuilder
 from app.schemas.pagination import keyset_payload
+from app.schemas.property import LandingCount, SortBy, UnifiedPropertyFilter
 from app.schemas.property import Property as PropertySchema
-from app.schemas.property import SortBy, UnifiedPropertyFilter
 from app.services.flatmates.compatibility import (
     score_viewer_owner_compatibility,
     snapshot_user_for_compat,
@@ -334,16 +334,6 @@ async def get_unified_properties_optimized(
         order_terms.append(Property.id.desc() if id_desc else Property.id.asc())
         query = query.order_by(*order_terms)
 
-        # Count only when requested (avoids extra query on every page)
-        count_total: int | None = None
-        if with_total:
-            count_result = await execute_with_transient_retry(
-                db,
-                lambda: db.execute(count_query),
-                operation_name="property_search_count",
-            )
-            count_total = count_result.scalar()
-
         # Fetch limit+1 to detect has_more
         query = query.limit(limit + 1)
 
@@ -380,6 +370,21 @@ async def get_unified_properties_optimized(
                 )
             property_list.append(schema)
             key_values.append([json_key(mapping.get(f"sk{i}")) for i in range(len(sort_keys))])
+
+        # A complete first page gives the exact total, including zero. A later
+        # cursor needs the unpaginated count. Convert ORM rows before a count
+        # retry can detach them.
+        count_total: int | None = None
+        if with_total:
+            if not cursor_payload and len(property_list) <= limit:
+                count_total = len(property_list)
+            else:
+                count_result = await execute_with_transient_retry(
+                    db,
+                    lambda: db.execute(count_query),
+                    operation_name="property_search_count",
+                )
+                count_total = count_result.scalar()
 
         # Detect has_more and build the next keyset cursor from the last row kept
         has_more = len(property_list) > limit
@@ -430,3 +435,28 @@ async def get_unified_properties_optimized(
     except Exception as e:
         logger.error("Failed to search properties: %s", e, exc_info=True)
         raise
+
+
+async def landing_counts(db: AsyncSession, city: str) -> list[LandingCount]:
+    """One grouped read for the city and all-city links on an empty landing page."""
+    public, _, _ = await PropertyQueryBuilder(UnifiedPropertyFilter()).build(db)
+    local, _, _ = await PropertyQueryBuilder(UnifiedPropertyFilter(city=city)).build(db)
+    stmt = (
+        select(
+            Property.purpose,
+            Property.property_type,
+            func.count(Property.id).label("total"),
+            func.count(Property.id).filter(*local).label("city_total"),
+        )
+        .where(*public)
+        .group_by(Property.purpose, Property.property_type)
+        .order_by(Property.purpose, Property.property_type)
+    )
+
+    async def read_counts() -> list[LandingCount]:
+        # A transient connection failure rolls back transaction-local settings.
+        await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
+        result = await db.execute(stmt)
+        return [LandingCount.model_validate(row) for row in result.mappings()]
+
+    return await execute_with_transient_retry(db, read_counts, operation_name="landing_counts")

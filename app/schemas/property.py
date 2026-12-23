@@ -613,6 +613,22 @@ class PropertyCard(BaseModel):
     images: list[PropertyImage] | None = None
 
 
+class LocalityHome(PropertyCard):
+    """Anonymous cards with the public matching and sort fields used by place pages."""
+
+    full_address: str | None = None
+    created_at: UtcDateTime
+
+
+class LandingCount(BaseModel):
+    """One public inventory bucket, before and after filtering to the requested city."""
+
+    purpose: PropertyPurpose
+    property_type: PropertyType
+    total: int
+    city_total: int
+
+
 class PropertyDetail(Property):
     """GET /properties/{id} response. The viewer's own visit fields exist only here.
 
