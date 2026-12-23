@@ -121,3 +121,11 @@ def test_wrapped_crop_paints_both_edges_only():
         assert w == h * 2
         assert vr.getpixel((w // 2, h // 2))[0] < 5
         assert min(vr.getpixel((x, h // 2))[0] for x in (0, w - 1)) > 245
+
+
+def test_gpano_horizontal_crop_must_fit_its_declared_canvas():
+    edge = {**CROP, "CroppedAreaLeftPixels": 400}
+    assert i.classify_panorama(400, 100, i.parse_gpano(xmp(**edge))).coverage.yaw_max_deg == 180
+    edge["CroppedAreaLeftPixels"] += 1
+    with pytest.raises(i.IntakeError):
+        i.classify_panorama(400, 100, i.parse_gpano(xmp(**edge)))

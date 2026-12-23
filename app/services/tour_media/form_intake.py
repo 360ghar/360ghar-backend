@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import UploadFile
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,8 +21,12 @@ from app.schemas.tour import (
     TourGenerationRequest,
     TourGenerationResponse,
 )
+from app.services import tour_credits
 from app.services.r2 import ObjectInfo, ObjectStore, get_object_store, keys
-from app.services.tour_ai.jobs import enqueue_job
+from app.services.storage.service import MAX_BATCH_UPLOAD_TOTAL_BYTES
+from app.services.tour.helpers import get_owned_live_tour
+from app.services.tour.request_keys import identify_request
+from app.services.tour_ai.jobs import enqueue_job, get_ai_job
 from app.services.tour_media.intake import PROBE_BYTES, HeaderProbe, IntakeError, probe_header
 from app.services.tour_media.intake_service import attach_panorama
 from app.services.tour_media.uploads import UPLOAD_RULES, check_upload
@@ -49,15 +55,87 @@ async def _stage(
     key = keys.upload_key(prefix, _KIND, uuid4().hex, ext)
     item = SceneFromUpload(original_key=key, filename=name)
     await store.put_bytes(store.private_bucket, key, data, content_type=mime)
-    return item, probe, ObjectInfo(key=key, size_bytes=len(data), content_type=mime, etag=None)
+    info = await store.head(store.private_bucket, key)
+    if not info or not info.etag or info.size_bytes != len(data):
+        raise ConflictException("Could not confirm the uploaded panorama. Try again.")
+    return item, probe, info
+
+
+class _FormIdentity(BaseModel):
+    options: TourGenerationRequest
+    images: list[tuple[str | None, str | None, str]]
+
+
+async def _form_identity(
+    images: list[UploadFile], request: TourGenerationRequest, keyed: bool
+) -> _FormIdentity:
+    # Count actual bytes even for a stream with no size. Do not conflate two
+    # panoramas with the same filename and size on an idempotent retry.
+    remaining = MAX_BATCH_UPLOAD_TOTAL_BYTES
+    signature = _FormIdentity(options=request, images=[])
+    for image in images:
+        if not keyed and image.size is not None:
+            remaining -= image.size
+        else:
+            digest = sha256()
+            while block := await image.read(1024 * 1024):
+                remaining -= len(block)
+                if remaining < 0:
+                    break
+                digest.update(block)
+            await image.seek(0)
+            signature.images.append((image.filename, image.content_type, digest.hexdigest()))
+        if remaining < 0:
+            raise ValidationException(
+                "Use presigned uploads above 200 MiB.", error_code="UPLOAD_LIMIT_EXCEEDED"
+            )
+    return signature
+
+
+async def _replay(db: AsyncSession, user_id: int, job_id: str) -> TourGenerationResponse:
+    job = await get_ai_job(db, job_id, user_id)
+    if not job.tour_id or job.job_type != AIJobType.generate_tour:
+        raise ConflictException("The generated tour is no longer available.")
+    await get_owned_live_tour(db, job.tour_id, user_id)
+    children = ((job.payload or {}).get("options") or {}).get("preprocess_ids", [])
+    rows = await db.execute(
+        select(AIJob.id, Scene.id)
+        .join(Scene, Scene.id == AIJob.scene_id)
+        .where(
+            AIJob.id.in_(children),
+            AIJob.user_id == user_id,
+            AIJob.tour_id == job.tour_id,
+            Scene.tour_id == job.tour_id,
+        )
+    )
+    scenes = dict(rows.tuples().all())
+    if not children or len(scenes) != len(children):
+        raise ConflictException("The generated scenes have changed. Refresh the tour.")
+    return TourGenerationResponse(
+        tour_id=job.tour_id,
+        scene_ids=[scenes[c] for c in children],
+        job=AIJobBase.model_validate(job),
+    )
 
 
 async def generate_from_private_images(
-    db: AsyncSession, user_id: int, images: list[UploadFile], request: TourGenerationRequest
+    db: AsyncSession,
+    user_id: int,
+    images: list[UploadFile],
+    request: TourGenerationRequest,
+    *,
+    idempotency_key: str | None = None,
 ) -> TourGenerationResponse:
     """Save only private inputs. Commit the scenes, preprocessing jobs and reserve together."""
     if not 1 <= len(images) <= 50:
         raise ValidationException("Send 1 to 50 panoramas.", error_code="INVALID_IMAGE_COUNT")
+    body = await _form_identity(images, request, idempotency_key is not None)
+    scope = "tour-form-v2"
+    receipt = await identify_request(db, user_id, scope, idempotency_key, body)
+    if receipt.resource_id:
+        return await _replay(db, user_id, receipt.resource_id)
+    await tour_credits.assert_can_afford(db, user_id, AIJobType.generate_tour)
+    # schedule_cleanup commits the preflight transaction before storage I/O.
     store = get_object_store()
     tid, prefix = str(uuid4()), keys.new_storage_prefix()
     # A lost connection or process must not strand a private original. No tour row
@@ -65,6 +143,16 @@ async def generate_from_private_images(
     cleanup_id = await schedule_cleanup(db, user_id, tid, prefix)
     try:
         inputs = [await _stage(image, store, prefix) for image in images]
+        # Serialize again after I/O. A concurrent attempt can have won. Keep
+        # its tour intact and leave our unused prefix to the scheduled purge.
+        receipt = await identify_request(db, user_id, scope, idempotency_key, body)
+        if receipt.resource_id:
+            result = await _replay(db, user_id, receipt.resource_id)
+            await db.rollback()
+            await store.delete_prefix(store.private_bucket, keys.tour_root(prefix))
+            await retire_cleanup(db, cleanup_id)
+            await db.commit()
+            return result
         await retire_cleanup(db, cleanup_id)
         db.add(
             Tour(
@@ -108,6 +196,7 @@ async def generate_from_private_images(
             commit=False,
             payload={"tour_id": tid, "user_id": user_id, "options": options},
         )
+        receipt.bind(db, job.id)
         response = TourGenerationResponse(
             tour_id=tid, scene_ids=scene_ids, job=AIJobBase.model_validate(job)
         )

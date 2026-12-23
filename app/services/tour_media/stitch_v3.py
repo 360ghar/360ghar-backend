@@ -33,6 +33,7 @@ from app.services.tour_media.copies import stitch_original_key
 from app.services.tour_media.derive import derive_revision, record_scene_failure
 from app.services.tour_media.media_target import (
     SceneImageReplacedError,
+    can_discard_revision,
     check_image,
     lock_media_job,
 )
@@ -51,6 +52,8 @@ async def request_scene_stitch_v3(
     db: AsyncSession, *, user_id: int, scene: Scene, body: SceneStitchRequest
 ) -> AIJob:
     """Check private uploads before charging or locking a tour."""
+    if not body.capture_mode:
+        raise ValidationException(detail="Calibrated frames require capture_mode.")
     store = get_object_store()
     frames = [f.as_stitch_frame() for f in body.frames or []]
     tour = await uploads.get_owned_tour(db, scene.tour_id, user_id)
@@ -184,7 +187,7 @@ def _stitch(frames: list[StitchV3Frame], width: int) -> tuple[StitchV3Quality, b
     if fallback:
         quality.flags.append("inpaint_fallback")
         quality.inpaint = "opencv"
-    coverage = float(np.mean(result.coverage_mask | (result.fill_mask > 0)))
+    coverage = float(np.mean(result.coverage_mask > 0))
     quality.problems.extend(validate_equirect(result.pano, 100 * coverage))
     quality.passed = quality.passed and not quality.problems
     if not quality.passed:
@@ -332,8 +335,29 @@ async def _run(ctx: JobContext, body: StitchV3Payload) -> None:
         await _finish(ctx, body, quality, None)
         return
     async with writing_media(get_bg_session_factory(), ctx.user_id, body.tour_id, prefix):
-        stored = await _save(store, prefix, body.scene_id, ctx.job_id, jpeg, mask)
-        await _finish(ctx, body, quality, stored)
+        try:
+            stored = await _save(store, prefix, body.scene_id, ctx.job_id, jpeg, mask)
+            await _finish(ctx, body, quality, stored)
+        except (Exception, asyncio.CancelledError):
+            # Only this lease owns the stable stitch keys. A committed child
+            # or a replacement worker must retain the same original.
+            try:
+                async with get_bg_session_factory()() as db:
+                    if await can_discard_revision(db, ctx):
+                        key = stitch_original_key(prefix, ctx.job_id)
+                        base = keys.scene_public_base(
+                            prefix, body.scene_id, derive_revision(ctx.job_id)
+                        )
+                        outcomes = await asyncio.gather(
+                            store.delete_object(store.private_bucket, key),
+                            store.delete_object(store.public_bucket, f"{base}/fill_mask.png"),
+                            return_exceptions=True,
+                        )
+                        if any(isinstance(outcome, BaseException) for outcome in outcomes):
+                            logger.warning("Incomplete stitch cleanup for %s", ctx.job_id)
+            except Exception:
+                logger.warning("Stitch cleanup unavailable for %s", ctx.job_id, exc_info=True)
+            raise
 
 
 async def run_pano_stitch_v3(ctx: JobContext) -> None:

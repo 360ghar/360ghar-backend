@@ -42,12 +42,18 @@ class NotImplementedJob(JobFailure):
 
 def _not_implemented(job_type: str) -> Handler:
     def handle(request: GpuJobRequest, report: ProgressReporter) -> GpuResult:
-        if request.params.get("build_version") == 1 and job_type in {
-            "floorplan_build",
-            "floorplan_render",
-            "video_to_tour",
-            "video_to_world",
-        }:
+        version = request.params.get("build_version")
+        if (
+            type(version) is int
+            and version == 1
+            and job_type
+            in {
+                "floorplan_build",
+                "floorplan_render",
+                "video_to_tour",
+                "video_to_world",
+            }
+        ):
             from tours360_gpu.pipeline import execute
 
             return execute(request, report)

@@ -144,3 +144,13 @@ def test_cached_cards_refresh_and_resolve_tours(monkeypatch):
         assert all({"tour_id", "tour_cover_pano_url", "owner_id"}.isdisjoint(c) for c in cards)
         links.assert_awaited_once()
         assert items[0]["virtual_tour_url"] == EMBED + "old"
+
+        # A temporarily unavailable live projection cannot block the cached
+        # page or leak the old, potentially revoked first-party link.
+        links.side_effect = TimeoutError()
+        response = client.get("/api/v1/properties/cards", params={"limit": 12})
+        assert response.status_code == 200
+        cards = response.json()["items"]
+        assert len(cards) == len(cases)
+        assert all(c["virtual_tour_url"] is None for c in cards)
+        assert items[0]["virtual_tour_url"] == EMBED + "old"

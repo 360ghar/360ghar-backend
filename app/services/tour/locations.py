@@ -97,6 +97,13 @@ async def copy_owner_location(db: AsyncSession, source_id: str, target_id: str) 
         LocationRow(
             tour_id=target_id,
             source=TourLocationSource.owner,
+            name=row.name,
+            address=row.address,
+            city=row.city,
+            state=row.state,
+            country=row.country,
+            postal_code=row.postal_code,
+            timezone=row.timezone,
             latitude=row.latitude,
             longitude=row.longitude,
             elevation=row.elevation,
@@ -129,10 +136,17 @@ async def public_location(db: AsyncSession, tour_id: str) -> PublicTourLocation 
     if row is None or row.latitude is None or row.longitude is None:
         return None
     try:
-        return PublicTourLocation.model_validate(row)
+        location = PublicTourLocation(latitude=row.latitude, longitude=row.longitude)
     except ValidationError:
-        # An invalid legacy fix must not block the viewer.
+        # Validate before rounding so a broken legacy fix cannot become valid.
         return None
+    # Public maps show a neighbourhood marker (~1 km), never the full GPS fix.
+    location.latitude = round(location.latitude, 2)
+    location.longitude = round(location.longitude, 2)
+    heading = row.heading_deg
+    if heading is not None and 0 <= heading < 360:
+        location.heading_deg = heading
+    return location
 
 
 async def plan_north_deg(db: AsyncSession, tour_id: str) -> float | None:

@@ -157,3 +157,11 @@ async def test_final_transport_failure_preserves_terminal_event_for_polling(
     }
     assert (await send(2)).json() == {"external_id": "fc-1"}
     assert len(scheduler.calls) == 1
+
+
+async def test_missing_first_dispatch_cannot_open_a_retry_slot(gateway):
+    scheduler, send = gateway
+    assert (await send(2)).status_code == 409
+    assert scheduler.records == {}
+    assert scheduler.calls == []
+    assert (await send(1)).json() == {"external_id": "fc-1"}

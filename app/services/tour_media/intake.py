@@ -161,7 +161,7 @@ def _gpano_coverage(width: int, height: int, gp: GPanoInfo) -> PanoCoverage | No
         or abs(fw - 2 * fh) > 0.02 * fh
         or cw > fw
         or ch > fh
-        or not 0 <= left < fw
+        or not 0 <= left <= fw - cw
         or not 0 <= top <= fh - ch
         or abs(width * ch - height * cw) > 0.01 * max(width * ch, height * cw)
     ):

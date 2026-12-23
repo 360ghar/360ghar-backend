@@ -4,6 +4,7 @@ import base64
 import gzip
 import io
 import json
+import math
 import struct
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
@@ -15,11 +16,11 @@ from pydantic import ValidationError
 
 from app.config import settings
 from app.models.tours import TourAnalyticsEvent
-from app.schemas.tour_assets import PlanModelData
+from app.schemas.tour_assets import PlanFurniture, PlanModelData
 from app.schemas.tour_builds import AtlasDraft, Massing, Video
 from app.services.tour.analytics import room_seconds
 from app.services.tour_ai import massing
-from app.services.tour_ai.metric_plan import layout, simple, validate_plan
+from app.services.tour_ai.metric_plan import layout, simple, validate_layout, validate_plan
 from app.services.tour_ai.parse_plan import clean_image, roomplan
 from app.services.tour_ai.world_providers.atlas import enabled, generate, private_still, splat_count
 from app.services.tour_ai.world_providers.base import WorldProviderNotConfigured
@@ -44,6 +45,24 @@ def test_room_and_floor_area():
     plan.rooms.append(plan.rooms[0].model_copy(update={"id": "other"}))
     with pytest.raises(ValueError):
         validate_plan(plan)
+
+
+def test_maximum_room_polygon_remains_valid_on_round_trip():
+    ring = [
+        (4 * math.cos(math.tau * i / 500), 4 * math.sin(math.tau * i / 500)) for i in range(500)
+    ]
+    data = PlanModelData.model_validate(
+        {
+            "schema": "tours360.plan-model/1",
+            "units": "m",
+            "walls": [{"id": "w", "a": [-4, -4], "b": [-4, 4], "thickness_m": 0.2}],
+            "rooms": [{"id": "r", "polygon": ring}],
+        }
+    )
+    normalized = validate_plan(data, 16 * math.pi)
+    saved = PlanModelData.model_validate_json(normalized.model_dump_json(by_alias=True))
+    assert validate_plan(saved).rooms[0].polygon == ring
+    assert layout(saved)[0][0]["x"] == pytest.approx(0, abs=0.01)
 
 
 def test_apple_floor_and_elevation():
@@ -433,3 +452,32 @@ def test_panorama_clears_door_trim_beyond_the_wall_face():
     )
     camera = layout(validate_plan(plan))[0][0]
     assert abs(camera["z"] - 2.165) - 0.075 > 0.1
+
+
+def test_editable_layout_rejects_overlapping_room_edges_without_furniture():
+    plan = PlanModelData.model_validate(
+        {
+            "schema": "tours360.plan-model/1",
+            "units": "m",
+            "rooms": [{"id": "r", "polygon": [[0, 0], [5, 3], [0, 4], [4, 0]]}],
+        }
+    )
+    with pytest.raises(ValueError, match="intersects"):
+        validate_layout(plan)
+
+
+@pytest.mark.parametrize("field", ["width_m", "depth_m", "height_m", "yaw_deg"])
+def test_furniture_rejects_non_finite_measurements(field):
+    values = {
+        "id": "f",
+        "room_id": "r",
+        "kind": "bed",
+        "x": 0,
+        "z": 0,
+        "width_m": 1,
+        "height_m": 1,
+        "depth_m": 1,
+    }
+    values[field] = float("nan")
+    with pytest.raises(ValidationError):
+        PlanFurniture.model_validate(values)

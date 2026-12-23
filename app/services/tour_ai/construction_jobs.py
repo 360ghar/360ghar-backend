@@ -40,6 +40,7 @@ async def building_massing(ctx: JobContext) -> None:
                 else "Owner outline"
             },
         }
+        await builds.validate_output_objects(job.payload or {}, result)
         await builds.materialize(db, job, result)
         await complete_job(db, ctx.job_id, ctx.worker_id, result)
         return None

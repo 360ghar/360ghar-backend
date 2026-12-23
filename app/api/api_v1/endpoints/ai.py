@@ -190,12 +190,14 @@ async def generate_tour(
     language: str | None = Form(
         None, max_length=20, description="Language for generated text, for example en"
     ),
+    idempotency_key: TourRequestHeader = None,
     current_user: UserSchema = Depends(get_current_active_user_short_session),
 ):
     """
     Generate a new tour from uploaded 360 images using AI.
 
-    Accepts multipart/form-data with image files and tour options.
+    Accepts multipart/form-data with up to 200 MiB of images. Use presigned
+    uploads for larger sets. Reuse Idempotency-Key on retries of v2 requests.
     Images are uploaded to storage and then processed by AI to:
     - Detect room types
     - Generate scene titles and descriptions
@@ -211,6 +213,8 @@ async def generate_tour(
 
     # Validate image files
     allowed_types = {"image/jpeg", "image/png", "image/webp"}
+    if assembly == "v2":
+        allowed_types.update({"image/heic", "image/heif"})
     for img in images:
         if img.content_type not in allowed_types:
             raise HTTPException(
@@ -221,8 +225,11 @@ async def generate_tour(
     # Check the credits before the uploads, in a short session (this route holds
     # no request session). The enqueue checks again under the entitlement lock.
     session_factory = get_bg_session_factory()
-    async with session_factory() as credit_db:
-        await tour_credits.assert_can_afford(credit_db, current_user.id, AIJobType.generate_tour)
+    if assembly == "v1":
+        async with session_factory() as credit_db:
+            await tour_credits.assert_can_afford(
+                credit_db, current_user.id, AIJobType.generate_tour
+            )
 
     tour_title = title if title else f"AI Generated Tour ({len(images)} scenes)"
     options = TourGenerationRequest(
@@ -238,7 +245,9 @@ async def generate_tour(
     )
     if assembly == "v2":
         async with session_factory() as db:
-            return await generate_from_private_images(db, current_user.id, images, options)
+            return await generate_from_private_images(
+                db, current_user.id, images, options, idempotency_key=idempotency_key
+            )
 
     # Keep the original v1 upload contract.
     upload_results = await storage_service.upload_batch(

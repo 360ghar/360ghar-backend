@@ -7,6 +7,7 @@ import io
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants.limits import MAX_STAGING_SOURCE_BYTES
 from app.core.database import get_bg_session_factory
 from app.core.exceptions import ConflictException
 from app.models.enums import AIJobType, SceneProvenance, TourStatus
@@ -59,7 +60,12 @@ async def submit(db: AsyncSession, tid: str, uid: int, body: StageRoom, request_
     await keys.ensure_tour_storage_prefix(db, tour)
     store = get_object_store()
     info = await store.head(store.private_bucket if private else store.public_bucket, key)
-    if not info or not info.etag or info.etag.startswith("W/") or info.size_bytes > 32 * 1024**2:
+    if (
+        not info
+        or not info.etag
+        or info.etag.startswith("W/")
+        or info.size_bytes > MAX_STAGING_SOURCE_BYTES
+    ):
         raise changed()
     job = await enqueue_job(
         db,
@@ -109,7 +115,7 @@ async def process(ctx: JobContext) -> None:
         _, _, bucket, key = await current()
         await db.rollback()
         data = await store.get_bytes(
-            bucket, key, max_bytes=32 * 1024**2, if_match=ctx.payload["etag"]
+            bucket, key, max_bytes=MAX_STAGING_SOURCE_BYTES, if_match=ctx.payload["etag"]
         )
 
         async def guard() -> None:

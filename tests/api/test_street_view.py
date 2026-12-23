@@ -209,3 +209,31 @@ async def test_operator_review_binds_badge_to_exact_release(
     )
     tour.release_generation = str(uuid4())
     assert not delivery.for_public(tour, public).verified_capture
+
+
+async def test_street_view_can_retry_denied_locked_recheck(
+    user_client, test_user, db_session, store, monkeypatch
+):
+    _, _, headers, body, path = await fixture(db_session, test_user, store, monkeypatch)
+    eligible = sv.eligible
+    checks = 0
+    sends = 0
+
+    async def check(*args, **kwargs):
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise sv.denied()
+        return await eligible(*args, **kwargs)
+
+    async def send(*args):
+        nonlocal sends
+        sends += 1
+        return sv.StreetViewReceipt(photo_id="approved")
+
+    monkeypatch.setattr(sv, "eligible", check)
+    monkeypatch.setattr(sv, "send", send)
+    assert (await user_client.post(path, json=body, headers=headers)).status_code == 409
+    assert sends == 0
+    assert (await user_client.post(path, json=body, headers=headers)).status_code == 201
+    assert sends == 1

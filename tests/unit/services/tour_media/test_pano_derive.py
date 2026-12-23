@@ -430,6 +430,8 @@ async def test_image_replaced_during_derive_is_kept(db_session, test_user, store
         await derive.run_pano_derive(ctx)
 
     stored = await _scene(db_session, scene.id)
+    assert not store.keys(store.public_bucket)
+    assert cloudinary.delete_file.call_count == 2
     assert stored.image_url == new_image
     assert stored.vr_url is None and stored.assets is None
     assert stored.processing_error is None  # the scene has a good image; no derive error
@@ -567,3 +569,33 @@ async def test_full_decode_recovers_gps_missing_in_header(db_session, test_user,
     assert (await _scene(db_session, scene.id)).scene_metadata["gps"]["longitude"] == pytest.approx(
         -77.2
     )
+
+
+async def test_overwritten_original_never_reaches_decoder(db_session, test_user, store, cloudinary):
+    _, _, key, ctx = await _setup(db_session, test_user, store)
+    ctx.payload["original_etag"] = (await store.head(store.private_bucket, key)).etag
+    await store.put_bytes(store.private_bucket, key, b"replacement", content_type="image/jpeg")
+    with pytest.raises(NonRetryableJobError, match="approved original changed"):
+        await derive.run_pano_derive(ctx)
+    assert not store.keys(store.public_bucket)
+
+
+async def test_partial_upload_discards_only_its_own_revision(
+    db_session, test_user, store, cloudinary
+):
+    _, _, _, ctx = await _setup(db_session, test_user, store)
+    await store.put_bytes(store.public_bucket, "other/vr.jpg", b"other", content_type="image/jpeg")
+
+    async def fail(ctx, store, image, base, coverage):
+        await store.put_bytes(
+            store.public_bucket, f"{base}/vr.jpg", b"vr", content_type="image/jpeg"
+        )
+        raise OSError("tile upload failed")
+
+    with (
+        patch.object(derive, "_upload_public_files", fail),
+        pytest.raises(OSError, match="tile upload"),
+    ):
+        await derive.run_pano_derive(ctx)
+    assert store.keys(store.public_bucket) == ["other/vr.jpg"]
+    assert cloudinary.delete_file.call_count == 2

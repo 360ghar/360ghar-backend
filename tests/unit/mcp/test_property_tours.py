@@ -36,6 +36,12 @@ async def test_partner_gallery_revocation_and_visibility(db_session, test_user, 
         return (await public_tour_gallery(db, property_id=p.id))["tours"]
 
     assert [item["tour_id"] for item in await gallery()] == [b.id, a.id]
+    for selected in (None, "https://external.example/tour"):
+        p.virtual_tour_url = selected
+        await db.flush()
+        assert [item["featured"] for item in await gallery()] == [False, False]
+    p.virtual_tour_url = None
+    await db.flush()
     await select_featured(db, p.id, a.id, test_user.id, False)
 
     async def database():

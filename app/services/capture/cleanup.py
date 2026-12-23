@@ -16,7 +16,9 @@ from app.services.tour_ai.jobs import TERMINAL_JOB_STATUSES, cancel_ai_job
 
 async def stop_items(
     db: AsyncSession, items: list[dict[str, Any]], user_id: int, tour_id: str | None
-) -> None:
+) -> bool:
+    """Return whether this cancellation actually stopped a parent or child."""
+    stopped = False
     # A stitch commits its result and the child together. Read it again after
     # cancelling the parent so that a concurrent completion cannot hide a child.
     for item in items:
@@ -36,6 +38,7 @@ async def stop_items(
                 break
             if row.status not in TERMINAL_JOB_STATUSES:
                 if await cancel_ai_job(db, job_id, user_id):
+                    stopped = True
                     break
                 result = await db.scalar(
                     select(AIJob.result).where(AIJob.id == job_id, AIJob.user_id == user_id)
@@ -46,6 +49,7 @@ async def stop_items(
             if not child:
                 break
             job_id = child
+    return stopped
 
 
 async def empty_created_tour(db: AsyncSession, session: CaptureSession, tour: Tour) -> bool:

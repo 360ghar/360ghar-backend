@@ -199,30 +199,33 @@ async def _queue_cascade(db: AsyncSession, tour_ids: set[str], owner_id: int | N
     if owner_id is None:
         await db.commit()
         return queued
-    for other_id in sorted(tour_ids):
-        row = (
-            await db.execute(
-                select(Tour.user_id, Tour.storage_prefix)
-                .where(
-                    Tour.id == other_id,
-                    Tour.user_id == owner_id,
-                    Tour.deleted_at.is_not(None),
-                )
-                .with_for_update()
-            )
-        ).one_or_none()
-        if row is None or not await _needs_new_purge(db, other_id):
+    # Never enter the cascade with a lock on the originating tour. Acquire
+    # all eligible source locks in a single global order and commit once.
+    rows = await db.execute(
+        select(Tour.id, Tour.storage_prefix)
+        .where(
+            Tour.id.in_(tour_ids),
+            Tour.user_id == owner_id,
+            Tour.deleted_at.is_not(None),
+        )
+        .order_by(Tour.id)
+        .with_for_update()
+    )
+    for other_id, storage_prefix in rows:
+        if not await _needs_new_purge(db, other_id):
             continue
-        await enqueue_media_purge(db, tour_id=other_id, user_id=row[0], storage_prefix=row[1])
+        await enqueue_media_purge(
+            db, tour_id=other_id, user_id=owner_id, storage_prefix=storage_prefix, commit=False
+        )
         queued.append(other_id)
     await db.commit()
     return queued
 
 
 async def enqueue_media_purge(
-    db: AsyncSession, *, tour_id: str, user_id: int, storage_prefix: str | None
+    db: AsyncSession, *, tour_id: str, user_id: int, storage_prefix: str | None, commit: bool = True
 ) -> AIJob:
-    """Queue a ``tour_media_purge`` job for a tour. No credits. Commits (``enqueue_job``)."""
+    """Queue a purge without charging. Cascades commit their whole batch."""
     return await enqueue_job(
         db,
         user_id=user_id,
@@ -230,6 +233,7 @@ async def enqueue_media_purge(
         tour_id=tour_id,
         payload={"tour_id": tour_id, "storage_prefix": storage_prefix},
         charge=False,
+        commit=commit,
     )
 
 
@@ -262,7 +266,10 @@ async def _purge(
     started = utc_now()
     row = (
         await db.execute(
-            select(Tour.deleted_at, Tour.storage_prefix, Tour.user_id).where(Tour.id == tour_id)
+            # queue_copy holds this same row while attaching a shared key.
+            select(Tour.deleted_at, Tour.storage_prefix, Tour.user_id)
+            .where(Tour.id == tour_id)
+            .with_for_update()
         )
     ).one_or_none()
     if row is not None and row[0] is None:
@@ -313,6 +320,8 @@ async def _purge(
         deadline = row[0] + _LATE_WRITE_WINDOW if row and row[0] and prefix else None
         recheck = deadline if deadline and started < deadline else None
         await db.execute(update(Tour).where(Tour.id == tour_id).values(purge_recheck_at=recheck))
+    # An A→B and B→A purge must not hold A or B before the ordered batch.
+    await db.commit()
     queued = await _queue_cascade(db, others, owner_id)
     logger.info(
         "Media purge of tour %s: r2 %d+%d (%s), cloudinary %d (%s), cascade %s",

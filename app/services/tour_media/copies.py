@@ -21,7 +21,7 @@ from app.services.tour_ai.jobs import enqueue_job
 
 _STITCH = AIJobType.pano_stitch_v3.value
 _MEDIA = (_STITCH, AIJobType.pano_derive.value, AIJobType.pano_preprocess.value)
-_SHARED_FIELDS = ("intake", "scene_updates", "options", "awaiting_stitch_job_id")
+_SHARED_FIELDS = ("original_etag", "intake", "scene_updates", "options", "awaiting_stitch_job_id")
 
 
 def stitch_original_key(prefix: str, job_id: str) -> str:
@@ -60,12 +60,23 @@ async def queue_copy(
         payload.update({k: previous[k] for k in _SHARED_FIELDS if k in previous})
         payload["copy_source_tour_id"] = previous.get("copy_source_tour_id", original.id)
     parsed = keys.parse_upload_key(key) if isinstance(key, str) else None
-    owner_prefix = await db.scalar(
-        select(Tour.storage_prefix).where(
-            Tour.user_id == copy.user_id, Tour.id == payload["copy_source_tour_id"]
+    # Serialize with both the deferred scheduler and the purge's last
+    # reference check. A deleted ancestor may only be inherited through a
+    # reference that the still-live source actually holds, never a stale job.
+    owner = (
+        await db.execute(
+            select(Tour.storage_prefix, Tour.deleted_at)
+            .where(Tour.user_id == copy.user_id, Tour.id == payload["copy_source_tour_id"])
+            .with_for_update()
         )
-    )
-    if owner_prefix and parsed == (owner_prefix, TourUploadKind.pano_original):
+    ).one_or_none()
+    attached = ((source.assets or {}).get("original") or {}).get("key")
+    if (
+        owner
+        and owner.storage_prefix
+        and parsed == (owner.storage_prefix, TourUploadKind.pano_original)
+        and (owner.deleted_at is None or key == attached)
+    ):
         payload["original_key"] = key
         target.assets = {"original": {"key": key}}
     else:

@@ -224,6 +224,11 @@ def _metadata(
         reserved.add(candidate)
 
 
+def _media_snapshot(scene: Scene) -> tuple[Any, ...]:
+    assets = scene.assets or {}
+    return (scene.image_url, vision_image_url(scene), assets.get("depth_url"), coverage_of(assets))
+
+
 async def run_assembly_v2(
     db: AsyncSession,
     tour: Tour,
@@ -239,10 +244,12 @@ async def run_assembly_v2(
 
     tour_id, owner = tour.id, tour.user_id
     scenes, skipped = await _inputs(db, tour_id, options.get("skip_processing_scenes", False))
-    snapshot = {scene.id: (scene.image_url, vision_image_url(scene)) for scene in scenes}
+    snapshot = {scene.id: _media_snapshot(scene) for scene in scenes}
     checked = options.get("checked_images")
     if checked is not None and (
-        skipped or snapshot != {sid: (url, url) for sid, url in checked.items()}
+        skipped
+        or {sid: fields[:2] for sid, fields in snapshot.items()}
+        != {sid: (url, url) for sid, url in checked.items()}
     ):
         raise ConflictException("The uploaded scenes changed. Start assembly again.")
     apply = options.get("apply_to_scenes", True)
@@ -305,7 +312,7 @@ async def run_assembly_v2(
         )
     )
     current = [s for s in rows if s.id in snapshot]
-    if {s.id: (s.image_url, vision_image_url(s)) for s in current} != snapshot:
+    if {s.id: _media_snapshot(s) for s in current} != snapshot:
         raise ConflictException(
             "A scene changed during assembly.", error_code="SCENE_IMAGE_REPLACED"
         )

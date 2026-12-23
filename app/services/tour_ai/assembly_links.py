@@ -59,7 +59,7 @@ async def replace_links(
     else:
         candidates = list(_doors(graph) if graph is not None else _geometry(scenes))
     report = AssemblyHotspots(source="llm" if graph is not None else "geometry")
-    if not candidates:
+    if not candidates and not replace:
         return report
     links = await db.scalars(
         select(Hotspot)

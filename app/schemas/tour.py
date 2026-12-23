@@ -61,7 +61,12 @@ from app.models.enums import (
     WorldStatus,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
-from app.schemas.stitch_v3 import STITCH_V3_MAX_FRAMES, SceneFrameMetadata, allowed_frame_url
+from app.schemas.stitch_v3 import (
+    STITCH_V3_MAX_FRAMES,
+    CaptureModeName,
+    SceneFrameMetadata,
+    allowed_frame_url,
+)
 from app.schemas.tour_assets import (
     ALLOWED_FRAME_HOSTS as ALLOWED_FRAME_HOSTS,
 )
@@ -1340,7 +1345,9 @@ class SceneStitchRequest(WriteModel):
         default=None, min_length=2, max_length=STITCH_V3_MAX_FRAMES
     )
     camera_profile: CameraProfileIn | None = None
-    capture_mode: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
+    capture_mode: CaptureModeName | None = Field(
+        default=None, description="Required for a calibrated stitch. Legacy URL frames may omit it."
+    )
     pose_source: CaptureTrackingBackend | None = None
 
     @field_validator("frame_urls")
@@ -1358,6 +1365,8 @@ class SceneStitchRequest(WriteModel):
     @model_validator(mode="after")
     def _sources(self) -> SceneStitchRequest:
         if self.uses_v3:
+            if not self.capture_mode:
+                raise ValueError("Calibrated frames require capture_mode")
             return self
         if self.frame_urls is None:
             raise ValueError("legacy requests require frame_urls")

@@ -78,6 +78,7 @@ async def start(
     params = body.model_dump(mode="json", exclude={"input_key"})
     params.update(build_version=1, world_id=world_id)
     inputs = []
+    input_ref = None
     geo = None
     fmt = WorldFormat.glb
     sizes: list[int | None] = []
@@ -124,7 +125,8 @@ async def start(
         provenance = WorldProvenance.video_capture
         fmt = WorldFormat.sog
         params["video_duration_s"] = body.duration_s
-        inputs = [{"name": "video", "key": body.input_key}]
+        input_ref = body.input_key
+        inputs = [{"name": "video", "key": input_ref}]
         if body.lat is not None and body.lng is not None:
             geo = {"lat": body.lat, "lng": body.lng}
         outputs = {
@@ -145,7 +147,13 @@ async def start(
         "outputs": [{"name": name, "content_type": ct} for name, ct in outputs.items()],
     }
     job = await enqueue_job(
-        db, user_id=user_id, job_type=typ, tour_id=tour_id, payload=payload, commit=False
+        db,
+        user_id=user_id,
+        job_type=typ,
+        tour_id=tour_id,
+        payload=payload,
+        input_ref=input_ref,
+        commit=False,
     )
     db.add(
         TourWorld(
@@ -165,19 +173,14 @@ async def start(
     return receipt
 
 
-async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> None:
-    from app.services.tour.delivery import register_generated
-
-    params = (job.payload or {})["params"]
-    prefix = await db.scalar(select(Tour.storage_prefix).where(Tour.id == job.tour_id))
-    if not prefix:
-        raise ValueError("Missing tour storage")
-    types = {entry["name"]: entry["content_type"] for entry in (job.payload or {})["outputs"]}
+async def validate_output_objects(payload: dict[str, Any], result: dict[str, Any]) -> None:
+    """Probe already-authorized output keys with no dependency on database state."""
+    types = {entry["name"]: entry["content_type"] for entry in payload["outputs"]}
     store = get_object_store()
     pool = asyncio.Semaphore(6)
 
     async def check(name: str, key: str) -> None:
-        if not prefix or name not in types or key != keys.job_key(prefix, job.id, name):
+        if name not in types:
             raise ValueError("Output key mismatch")
         async with pool:
             info = await store.head(store.private_bucket, key)
@@ -188,13 +191,23 @@ async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> N
     async with asyncio.timeout(15):
         await asyncio.gather(*(check(n, k) for n, k in result["outputs"].items()))
 
+
+async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> None:
+    """Commit checked outputs under fresh job and tour locks. No storage calls here."""
+    from app.services.tour.delivery import register_generated
+
+    params = (job.payload or {})["params"]
     tour = await db.scalar(
         select(Tour)
         .where(Tour.id == job.tour_id, Tour.user_id == job.user_id, Tour.deleted_at.is_(None))
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if not tour or tour.status != TourStatus.draft:
+    if not tour or tour.status != TourStatus.draft or not tour.storage_prefix:
         raise ValueError("Tour is no longer a draft")
+    for name, key in result["outputs"].items():
+        if key != keys.job_key(tour.storage_prefix, job.id, name):
+            raise ValueError("Output key mismatch")
     world = await db.scalar(
         select(TourWorld)
         .where(

@@ -101,8 +101,10 @@ def api() -> Any:
         if type(attempt) is not int or attempt not in (1, 2):
             raise HTTPException(status_code=422, detail="invalid dispatch attempt")
         slot = job.job_id
-        if not await submissions.put.aio(slot, "submitting", skip_if_exists=True):
+        if attempt == 2 or not await submissions.put.aio(slot, "submitting", skip_if_exists=True):
             saved = await submissions.get.aio(slot)
+            if not saved and attempt == 2:
+                raise HTTPException(status_code=409, detail="No first dispatch reservation")
             if not saved or saved == "submitting":
                 raise HTTPException(status_code=503, detail="Submission in progress")
             # Older reservations held only the call ID.

@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from app.core.constants.limits import MAX_STAGING_SOURCE_BYTES
 from app.services.ai.image_gen.schemas import ImageGenMode, ImageGenRequest
 from app.services.ai.image_gen.service import generate_image
 
@@ -43,7 +44,7 @@ def _prompt(mode: str, style: str) -> str:
 
 
 def _source(data: bytes) -> np.ndarray:
-    if not data or len(data) > 24 * 1024 * 1024:
+    if not data or len(data) > MAX_STAGING_SOURCE_BYTES:
         raise ValueError("Invalid staging image")
     try:
         with Image.open(BytesIO(data), formats=["JPEG"]) as image:

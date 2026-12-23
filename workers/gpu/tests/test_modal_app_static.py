@@ -89,3 +89,10 @@ def test_submit_checks_the_signature(tree):
     assert "raise HTTPException(status_code=401" in source.split(guard, 1)[1].split("\n", 2)[1]
     # The job is spawned only after the check.
     assert source.index(guard) < source.index("spawn.aio(")
+
+
+def test_driverless_build_compiles_and_imports_the_l4_rasterizer():
+    dockerfile = MODAL_APP.with_name("Dockerfile").read_text()
+    assert "ARG TORCH_CUDA_ARCH_LIST=8.9" in dockerfile
+    assert dockerfile.index("ENV TORCH_CUDA_ARCH_LIST=") < dockerfile.index("--no-binary gsplat")
+    assert "from gsplat import rasterization, csrc" in dockerfile

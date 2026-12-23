@@ -87,6 +87,7 @@ async def test_owner_save_stale_edit_revoke_republish_and_other_account(
     assert (await client.post(path + "/publish")).status_code == 200
     estimate = (await client.get(public)).json()["plan_models"][0]
     assert not estimate["verified"] and not estimate.get("furniture") and not estimate["openings"]
+    assert "private-" not in str(estimate)
     params = {"expected_updated_at": initial.json()["updated_at"]}
     headers = {"Idempotency-Key": "layout-review-1"}
     confirmed = await client.post(plan + "/confirm", params=params, headers=headers)
@@ -95,6 +96,46 @@ async def test_owner_save_stale_edit_revoke_republish_and_other_account(
     assert (await client.post(path + "/publish")).status_code == 200
     live = (await client.get(public)).json()
     projected = live["plan_models"][0]
+    # A new schema field must be reviewed before it can leave the owner view.
+    assert (
+        set(projected)
+        == set(estimate)
+        == {
+            "floor_index",
+            "verified",
+            "units",
+            "north_deg",
+            "ceiling_height_m",
+            "rooms",
+            "walls",
+            "openings",
+            "furniture",
+        }
+    )
+    for floor in (estimate, projected):
+        assert set(floor["rooms"][0]) == {"id", "room_type", "polygon"}
+        assert set(floor["walls"][0]) == {"id", "a", "b", "thickness_m"}
+        assert floor["rooms"][0]["room_type"] is None
+    assert set(projected["openings"][0]) == {
+        "id",
+        "kind",
+        "wall_id",
+        "offset_m",
+        "width_m",
+        "height_m",
+        "sill_m",
+    }
+    assert set(projected["furniture"][0]) == {
+        "id",
+        "kind",
+        "room_id",
+        "x",
+        "z",
+        "yaw_deg",
+        "width_m",
+        "depth_m",
+        "height_m",
+    }
     assert "private-" not in str(projected)
     opaque = projected["rooms"][0]["id"]
     assert live["scenes"][0]["id"] == scene_id

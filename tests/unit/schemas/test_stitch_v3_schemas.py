@@ -41,7 +41,7 @@ def test_v3_frame_rejects_invalid_input(overrides):
     with pytest.raises(ValidationError):
         StitchV3FrameInput.model_validate({**FRAME, **overrides})
     with pytest.raises(ValidationError):
-        SceneStitchRequest(frames=[FRAME, {**FRAME, **overrides}])
+        SceneStitchRequest(frames=[FRAME, {**FRAME, **overrides}], capture_mode="arkit_main")
 
 
 @pytest.mark.parametrize(
@@ -75,10 +75,50 @@ def test_legacy_and_new_frame_limits(data):
 
 
 def test_v3_request_accepts_64_frames_legacy_caps_32():
-    assert SceneStitchRequest(frames=[FRAME] * 64, pose_source="game_rotation_vector").uses_v3
-    with pytest.raises(ValidationError):
-        StitchV3Payload(scene_id="scene", tour_id="tour", frames=[FRAME] * 2, width=521)
+    assert SceneStitchRequest(
+        frames=[FRAME] * 64, capture_mode="arkit_main", pose_source="game_rotation_vector"
+    ).uses_v3
     with pytest.raises(ValidationError):
         StitchV3Payload(
-            scene_id="scene", tour_id="tour", frames=[FRAME] * 2, capture_meta={"huge": "अ" * 3000}
+            scene_id="scene",
+            tour_id="tour",
+            frames=[FRAME] * 2,
+            width=521,
+            capture_meta={"capture_mode": "quick"},
         )
+    with pytest.raises(ValidationError):
+        StitchV3Payload(
+            scene_id="scene",
+            tour_id="tour",
+            frames=[FRAME] * 2,
+            capture_meta={"capture_mode": "quick", "huge": "अ" * 3000},
+        )
+
+
+@pytest.mark.parametrize(
+    "meta", [{}, {"capture_mode": ""}, {"capture_mode": "  "}, {"capture_mode": True}]
+)
+def test_v3_rejects_missing_or_invalid_capture_mode(meta):
+    from app.schemas.capture import CaptureSessionCreate
+
+    assert CaptureSessionCreate(title="Legacy").capture_meta is None
+    with pytest.raises(ValidationError):
+        CaptureSessionCreate(title="New", capture_meta=meta)
+    with pytest.raises(ValidationError):
+        SceneStitchRequest(frames=[FRAME] * 2, **meta)
+    with pytest.raises(ValidationError):
+        StitchV3Payload(scene_id="scene", tour_id="tour", frames=[FRAME] * 2, capture_meta=meta)
+
+
+def test_invalid_guided_mode_never_clears_previous_metadata():
+    from app.models.tours import Scene
+    from app.services.tour_ai.job_registry import NonRetryableJobError
+    from app.services.tour_media.media_target import apply_scene_updates
+
+    scene = Scene(capture_meta={"capture_mode": "original"}, scene_metadata={"gps": "private"})
+    with pytest.raises(NonRetryableJobError):
+        apply_scene_updates(
+            scene, {"provenance": "phone_stitch", "capture_meta": {"method": "phone_stitch_v3"}}
+        )
+    assert scene.capture_meta == {"capture_mode": "original"}
+    assert scene.scene_metadata == {"gps": "private"}

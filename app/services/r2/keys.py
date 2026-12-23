@@ -143,6 +143,11 @@ def public_key_from_url(url: str, base_url: str) -> str | None:
     parsed = parse_tour_key(key)
     if not parsed or parsed[1] not in {"scenes", "worlds"}:
         return None
-    if not all(_NAME_RE.fullmatch(part) for part in key.split("/")):
+    parts = key.split("/")
+    # A world needs an ID and a file. A scene needs an ID, a revision and
+    # a file (or the tiles base used by a level manifest).
+    if len(parts) < (5 if parsed[1] == "worlds" else 6):
+        return None
+    if not all(_NAME_RE.fullmatch(part) for part in parts):
         return None
     return key

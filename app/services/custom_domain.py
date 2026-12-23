@@ -159,8 +159,14 @@ async def verify_domain(
 
     if not valid:
         domain.verification_token = generate_verification_token()
-    domain.verification_status = "verified" if verified else "pending"
-    domain.ssl_status = "active" if active else "pending"
+        domain.verification_status = "pending"
+        domain.ssl_status = "pending"
+    # This is the last successful proof, not a health check. The hosted router
+    # rechecks DNS and TLS on every request and denies any failed lookup.
+    if verified:
+        domain.verification_status = "verified"
+    if active:
+        domain.ssl_status = "active"
     name = f"_360ghar-verify.{hostname}"
     value = domain.verification_token or ""
     response = CustomDomainVerification(

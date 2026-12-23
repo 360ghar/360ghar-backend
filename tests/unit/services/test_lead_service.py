@@ -43,3 +43,14 @@ async def test_unknown_property_is_rejected():
     with pytest.raises(PropertyNotFoundException):
         await create_lead(db, LeadCreate(phone="9876543210", property_id=999), None)
     db.add.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("property_id", [-1, 0, 2**63, 10**40])
+async def test_invalid_property_is_not_found_before_tour_conversion(property_id):
+    db = _db()
+    data = LeadCreate(phone="9876543210", tour_id="tour", property_id=property_id)
+    with pytest.raises(PropertyNotFoundException):
+        await create_lead(db, data, None)
+    db.add.assert_not_called()
+    db.get.assert_not_awaited()

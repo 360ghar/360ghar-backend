@@ -1,9 +1,10 @@
-# nvcc compiles the gsplat extension for the attached GPU. Blender stays a subprocess.
+# Build on a host without a GPU for the configured L4. Blender stays a subprocess.
 FROM node:22-bookworm-slim AS tools
 RUN npm install --global @gltf-transform/cli@4.2.1 @playcanvas/splat-transform@3.13.1
 
 FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
-ENV DEBIAN_FRONTEND=noninteractive \
+ARG TORCH_CUDA_ARCH_LIST=8.9
+ENV TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST} DEBIAN_FRONTEND=noninteractive \
     UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:/usr/local/cuda/bin:${PATH}" CUDA_HOME=/usr/local/cuda
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -19,11 +20,12 @@ COPY contract ./contract
 RUN uv sync --frozen --no-dev \
     && uv pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 \
     && uv pip install 'opencv-python-headless>=4.10,<5' 'numpy>=2,<3' \
-         'gsplat==1.5.3' 'setuptools<81' ninja packaging pip
+         'setuptools<81' ninja packaging pip wheel \
+    && uv pip install --no-build-isolation --no-binary gsplat 'gsplat==1.5.3'
 # Modal installs its ASGI dependencies into this interpreter. uv does not
 # seed pip by default. Keep the build probes independent of the NVIDIA driver.
 RUN python -m pip --version \
-    && python -c 'import cv2, torch, tours360_gpu; from importlib.util import find_spec; assert find_spec("gsplat") and torch.version.cuda == "12.8"' \
+    && python -c 'import cv2, torch, tours360_gpu; from gsplat import rasterization, csrc; assert callable(rasterization) and torch.version.cuda == "12.8"' \
     && nvcc --version && ninja --version \
     && ffmpeg -version && ffprobe -version \
     && gltf-transform --version && splat-transform --version \

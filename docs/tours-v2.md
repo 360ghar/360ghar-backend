@@ -76,8 +76,12 @@ table gives another role.
 
 Get consent before capture and upload. Request the GPS fix and compass
 heading once at the start, outside the AR session. A missing fix does not
-block capture. Send the actual mode and tracking source. There is no
-default capture mode. Reuse the same `Idempotency-Key` and body after
+block capture. Send the actual mode and tracking source. A calibrated
+stitch requires `capture_mode`. Set it in session `capture_meta` or, for
+a session created without metadata, in the completion body. Individual
+frame metadata keeps its legacy `multi_yaw` default. The server never
+infers the session mode from that value. Legacy `frame_urls` requests
+may omit the mode. Reuse the same `Idempotency-Key` and body after
 a lost tour, session or assembly response. A key with a different body
 returns 409 `IDEMPOTENCY_KEY_CONFLICT`. The receipt stores digests and a
 resource ID. It contains no frames or coordinates. The API allows the
@@ -124,7 +128,9 @@ The service locks the tour before it writes `tour_locations`. It uses
 the first row by `created_at` then `id`. Capture or EXIF data can fill
 missing values. An owner correction protects the whole row from later
 automatic changes. Send both coordinates as null to clear the public
-marker. The public response needs a valid pair and omits the address.
+marker. Non-owners see only a valid pair rounded to 0.01 degrees
+(roughly one kilometre), plus the heading when valid. The owner's
+precise fix, accuracy and street address stay private.
 The scene list applies the same public field rules to every viewer other
 than the owner. It withholds the original GPS, EXIF, device data,
 processing errors and inactive hotspots.
@@ -351,8 +357,10 @@ the GPU sweep. It never builds the FastAPI app or its lifespan. Code:
   env or that env file. When neither sets them, it uses `1` and `12`.
 - The worker refuses to start when the background pool is smaller than
   `WORKER_CONCURRENCY`, or when `WORKER_QUEUES` names an unknown queue.
-- At start the worker waits for the queue columns (`ai_jobs.queue`,
-  `payload`, `lease_until`). While a column is missing, it logs a warning and
+- Before recovery or job claims, the worker waits for the queue columns
+  (`ai_jobs.queue`, `payload`, `lease_until`) and the publication columns on
+  `tours` (`generated_media`, `release_generation`, `release_manifest`,
+  `reviewed_digest`, `purge_recheck_at`). If a column is missing, it logs a warning and
   waits 5 s, doubling up to `WORKER_SCHEMA_WAIT_MAX_S` (60 s). It does not
   exit, so it does not restart-loop before the API migration has run.
 - On SIGTERM or SIGINT the worker stops claiming, waits
@@ -511,11 +519,11 @@ the worker service exists.
 
 1. Deploy the API release that has the queue. Its pre-deploy command
    (`scripts/run_supabase_migrations.py`, a `web` service setting) adds the
-   queue columns before the new API starts. A failed migration fails the
+   queue and publication columns before the new API starts. A failed migration fails the
    deploy, and the old deployment stays live.
 2. Create the worker service (steps above) and deploy the same commit with
    that API release. A worker that starts before the migration waits for the
-   queue columns.
+   queue and publication columns.
 3. Jobs that the new API enqueues before the worker runs stay `pending` and
    run when the worker starts. Rows that an old API process wrote during the
    rolling deploy have no payload; recovery fails them after
@@ -1414,6 +1422,12 @@ A phone track must match the source video timestamps. Missing or repeated measur
 A privileged operator can check an evidence document with `uv run python -m scripts.review_tour_capture < evidence.json`. Use the `CaptureProof` fields from `app/services/tour_ai/street_view.py`. Review the original source, GPS, time, heading, edits, redaction and the SHA-256 digest of the released web rendition independently. Do not check this document into Git. The default run rolls back. Only the authorized operator can use `--apply` to store the decision. The public scene receives a boolean. The owner separately authorizes Street View. A change of release invalidates the previous proof.
 
 Use WebSocket upgrades on `/api/v1/public/tours/{tour_id}/co-view` and shared Redis. The first message supplies the host credential or a guest invitation. Never log frames or invitations. The host can share only a scene in the current release. Disconnect, unpublish and expiry end access. A worker crash can leave a session key for up to 60 seconds. Ordinary viewing must work without co-view.
+
+The `ready.expires_in` value is the hard invite lifetime (30 minutes).
+Hosts and guests send `{"type":"ping"}` every 20 seconds while connected,
+including when no scene changes. The server responds with `{"type":"pong"}`
+and closes connections with no client input for 60 seconds. Redis polling
+checks the release independently and cannot keep a disconnected host alive.
 
 ## Reproducible evaluation
 

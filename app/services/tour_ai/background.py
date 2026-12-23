@@ -1105,23 +1105,48 @@ async def analyze_floor_plan_ai(
     tour_id: str,
     floor_plan_id: str,
     user_id: int,
+    *,
+    idempotency_key: str | None = None,
 ) -> AIJob:
-    """Analyze a floor plan image using AI to auto-detect rooms and place markers."""
-    from app.services.tour import get_floor_plan, get_tour
+    """Queue a single analysis for this owner and this version of the image."""
+    from pydantic import BaseModel
+    from sqlalchemy import select
 
-    # Verify access
-    tour = await get_tour(db, tour_id, user_id, include_scenes=True)
-    if tour.user_id != user_id:
-        raise ForbiddenException(detail="Access denied")
+    from app.core.exceptions import NotFoundException
+    from app.models.tours import FloorPlan
+    from app.services.tour.helpers import get_owned_live_tour
+    from app.services.tour.request_keys import identify_request
 
-    floor_plan = await get_floor_plan(db, floor_plan_id, user_id, tour_id=tour_id)
+    class AnalysisInput(BaseModel):
+        floor_plan_id: str
+        image_url: str
+
+    await get_owned_live_tour(db, tour_id, user_id, lock=True)
+    floor_plan = await db.scalar(
+        select(FloorPlan)
+        .where(FloorPlan.tour_id == tour_id, FloorPlan.id == floor_plan_id)
+        .execution_options(populate_existing=True)
+        .with_for_update()
+    )
+    if floor_plan is None:
+        raise NotFoundException(detail="Floor plan not found")
     if not floor_plan.image_url:
         raise BadRequestException(detail="Floor plan has no image")
+    receipt = await identify_request(
+        db,
+        user_id,
+        f"plan-analysis:{tour_id}",
+        idempotency_key,
+        AnalysisInput(floor_plan_id=floor_plan_id, image_url=floor_plan.image_url),
+    )
+    if receipt.resource_id:
+        return await get_ai_job(db, receipt.resource_id, user_id)
 
     # The worker runs _run_floor_plan_analysis(job.id, **payload).
-    return await enqueue_job(
+    job = await enqueue_job(
         db,
         user_id=user_id,
+        commit=False,
         job_type=AIJobType.analyze_floor_plan,
         tour_id=tour_id,
         payload={
@@ -1131,6 +1156,28 @@ async def analyze_floor_plan_ai(
             "user_id": user_id,
         },
     )
+    receipt.bind(db, job.id)
+    await db.commit()
+    await db.refresh(job)
+    return job
+
+
+async def _plan_input(
+    db: AsyncSession, tid: str, pid: str, uid: int, url: str, *, lock: bool = False
+) -> str | None:
+    from sqlalchemy import select
+
+    from app.core.exceptions import ConflictException
+    from app.models.tours import FloorPlan
+    from app.services.tour.helpers import get_owned_live_tour
+
+    tour = await get_owned_live_tour(db, tid, uid, lock=lock)
+    current = await db.scalar(
+        select(FloorPlan.image_url).where(FloorPlan.id == pid, FloorPlan.tour_id == tid)
+    )
+    if not current or current != url:
+        raise ConflictException("The floor plan changed. Start another analysis.")
+    return (tour.generated_media or {}).get(current)
 
 
 async def _run_floor_plan_analysis(
@@ -1151,7 +1198,18 @@ async def _run_floor_plan_analysis(
             await update_job_status(db, job_id, "processing", 10)
 
             provider = await _get_ai_provider_safe()
-            image_base64, mime_type = await _download_image_as_base64(image_url)
+            key = await _plan_input(db, tour_id, floor_plan_id, user_id, image_url)
+            await db.rollback()
+            if key:
+                import base64
+
+                from app.services.r2 import get_object_store
+
+                store = get_object_store()
+                data = await store.get_bytes(store.private_bucket, key, max_bytes=32 * 1024**2)
+                image_base64, mime_type = base64.b64encode(data).decode(), "image/jpeg"
+            else:
+                image_base64, mime_type = await _download_image_as_base64(image_url)
 
             await update_job_status(db, job_id, "processing", 30)
 
@@ -1164,6 +1222,7 @@ async def _run_floor_plan_analysis(
             # Markers point at ready scenes only: the viewer cannot open the others yet.
             markers = match_rooms_to_scenes(floor_plan_rooms, ready_scenes(tour.scenes))
 
+            await _plan_input(db, tour_id, floor_plan_id, user_id, image_url, lock=True)
             # Update floor plan markers
             if markers:
                 await update_floor_plan_markers(

@@ -256,7 +256,7 @@ async def test_worker_stores_valid_result_and_preserves_names(db_session, test_u
     assert sum(s["hotspot_count"] for s in job.result["scenes"]) == 4
 
 
-@pytest.mark.parametrize("change", ["replace", "cancel", "lease"])
+@pytest.mark.parametrize("change", ["replace", "depth", "coverage", "cancel", "lease"])
 async def test_late_assembly_never_commits_over_a_new_image_or_cancelled_job(
     db_session, test_user, media, change
 ):
@@ -275,6 +275,22 @@ async def test_late_assembly_never_commits_over_a_new_image_or_cancelled_job(
         if change == "replace":
             rooms[0].image_url = "https://res.cloudinary.com/demo/image/upload/new.jpg"
             rooms[0].assets = None
+        elif change == "depth":
+            rooms[0].assets = {
+                **(rooms[0].assets or {}),
+                "depth_url": "https://media.invalid/new.png",
+            }
+        elif change == "coverage":
+            rooms[0].assets = {
+                **(rooms[0].assets or {}),
+                "coverage": {
+                    "yaw_min_deg": -60,
+                    "yaw_max_deg": 60,
+                    "pitch_min_deg": -30,
+                    "pitch_max_deg": 30,
+                    "estimated": True,
+                },
+            }
         elif change == "cancel":
             assert await cancel_ai_job(db_session, job.id, test_user.id)
         else:
@@ -283,7 +299,9 @@ async def test_late_assembly_never_commits_over_a_new_image_or_cancelled_job(
 
     with (
         run_as_worker(job.id, "first"),
-        pytest.raises(ConflictException if change == "replace" else AIJobCancelledError),
+        pytest.raises(
+            ConflictException if change in {"replace", "depth", "coverage"} else AIJobCancelledError
+        ),
     ):
         await assembly.run_assembly_v2(db_session, tour, Provider(), {}, intervene, job_id=job.id)
     for room in rooms:
@@ -564,3 +582,30 @@ async def test_partial_doorway_fallback_is_inside_an_offset_crop(db_session, tes
     for link in await links(db_session, rooms):
         assert 60 <= link.position["yaw"] <= 100
         assert -5 <= link.position["pitch"] <= 10
+
+
+async def test_empty_replacement_removes_only_generated_links(db_session, test_user, media):
+    from app.services.tour_ai.assembly_links import replace_links
+
+    _, rooms = await layout(db_session, test_user, media)
+    for i, source in enumerate(
+        [HotspotAutoSource.manual, HotspotAutoSource.geometry, HotspotAutoSource.llm]
+    ):
+        db_session.add(
+            Hotspot(
+                id=str(uuid4()),
+                scene_id=rooms[i].id,
+                target_scene_id=rooms[(i + 1) % 3].id,
+                type=HotspotType.navigation,
+                position={"yaw": 1, "pitch": -2},
+                order_index=0,
+                auto_source=source,
+            )
+        )
+    await db_session.commit()
+    report = await replace_links(db_session, rooms, [], replace=True, created_ids=[])
+    await db_session.flush()
+    assert report.removed == 2 and report.created == 0
+    assert [link.auto_source for link in await links(db_session, rooms)] == [
+        HotspotAutoSource.manual
+    ]

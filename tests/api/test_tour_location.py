@@ -30,6 +30,8 @@ async def test_owner_get_and_patch(act_as, db_session, test_user, test_user_2):
     anchor = {"latitude": 28.46, "longitude": 77.02, "heading_deg": 268.5}
     fields = {
         **anchor,
+        "latitude": 28.46123,
+        "longitude": 77.02123,
         "altitude_m": 215.3,
         "accuracy_m": 8,
         "heading_accuracy_deg": 10.4,

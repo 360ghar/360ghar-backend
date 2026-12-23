@@ -333,12 +333,21 @@ async def abort_upload(
             | select(CaptureFrame.id).where(CaptureFrame.r2_key == data.key).exists()
             | select(AIJob.id)
             .where(
-                AIJob.status.in_(["pending", "processing"]),
+                AIJob.status.in_(["pending", "processing"])
+                | (
+                    (AIJob.status == "failed")
+                    & AIJob.job_type.in_(["pano_derive", "pano_preprocess"])
+                ),
                 (AIJob.input_ref == data.key)
                 | (
                     (AIJob.tour_id == tour_id)
                     & (AIJob.job_type == "pano_stitch_v3")
                     & AIJob.payload.contains({"frames": [{"key": data.key}]})
+                )
+                | (
+                    (AIJob.tour_id == tour_id)
+                    & (AIJob.job_type == "atlas_draft")
+                    & AIJob.payload.contains({"body": {"input_keys": [data.key]}})
                 ),
             )
             .exists()

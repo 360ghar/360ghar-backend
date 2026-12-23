@@ -123,6 +123,12 @@ async def test_recipient_replay_open_and_revoke(user_client, db_session, test_us
         res = await user_client.post(public + "/events", json=event)
         assert res.status_code == 204, res.text
     assert (await user_client.get(links)).json()["items"][0]["opens"] == 1
+    without_session = {key: value for key, value in event.items() if key != "session_id"}
+    for headers in ({"x-session-id": "tablet"}, {"cookie": "session_id=phone"}):
+        for _ in range(2):
+            res = await user_client.post(public + "/events", json=without_session, headers=headers)
+            assert res.status_code == 204, res.text
+    assert (await user_client.get(links)).json()["items"][0]["opens"] == 3
     assert (await user_client.delete(links + "/" + data["id"])).status_code == 204
     assert (await user_client.get(data["url"])).status_code == 404
     assert (await user_client.post(public + "/events", json=event)).status_code == 404
@@ -361,3 +367,24 @@ async def test_owner_lists_project_managed_thumbnail_and_floor_plan(
     assert "/preview/media/" in thumbnail and "/preview/media/" in drawing
     assert (await user_client.get(thumbnail)).content == b"thumbnail"
     assert (await user_client.get(drawing)).content == b"floor"
+
+
+async def test_empty_placeholder_keeps_live_release_until_its_image_arrives(
+    user_client, db_session, test_user, store
+):
+    from app.schemas.tour import SceneCreate, SceneUpdate
+    from app.services.tour.scenes import create_scene, update_scene
+
+    tour = await fixture_tour(db_session, test_user, store)
+    path = f"/api/v1/tours/{tour.id}"
+    assert (await user_client.post(path + "/publish")).status_code == 200
+    await db_session.refresh(tour)
+    generation = tour.release_generation
+    assert generation
+    scene = await create_scene(db_session, tour.id, test_user.id, SceneCreate(image_url=""))
+    await db_session.refresh(tour)
+    assert tour.release_generation == generation
+    image = "https://res.cloudinary.com/demo/image/upload/photo.jpg"
+    await update_scene(db_session, scene.id, test_user.id, SceneUpdate(image_url=image))
+    await db_session.refresh(tour)
+    assert tour.release_generation != generation

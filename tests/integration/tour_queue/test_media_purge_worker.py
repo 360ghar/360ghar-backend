@@ -241,3 +241,30 @@ async def test_two_workers_enqueue_only_one_post_expiry_purge(
             assert await db.scalar(select(Tour.purge_recheck_at).where(Tour.id == tour_id)) is None
     finally:
         set_object_store(None)
+
+
+async def test_overlapping_cascades_lock_once_in_order(committed_session_factory, committed_user):
+    uid = committed_user.id
+    ids = {str(uuid.uuid4()) for _ in range(3)}
+    async with committed_session_factory() as db:
+        for tid in ids:
+            db.add(
+                Tour(
+                    id=tid,
+                    user_id=uid,
+                    title="Retired",
+                    deleted_at=func.now(),
+                    status=TourStatus.draft,
+                )
+            )
+        await db.commit()
+
+    barrier = asyncio.Barrier(2)
+
+    async def cascade():
+        async with committed_session_factory() as db:
+            await barrier.wait()
+            return await purge._queue_cascade(db, ids, uid)
+
+    left, right = await asyncio.wait_for(asyncio.gather(cascade(), cascade()), timeout=10)
+    assert sorted((left, right)) == [[], sorted(ids)]

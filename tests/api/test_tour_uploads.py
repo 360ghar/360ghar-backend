@@ -490,3 +490,74 @@ async def test_delete_tour_enqueues_purge(user_client, db_session, test_user):
         await db_session.execute(select(Tour.deleted_at).where(Tour.id == tour_id))
     ).scalar_one()
     assert deleted_at is not None
+
+
+@pytest.mark.parametrize("atlas", [True, False])
+async def test_abort_preserves_atlas_frames_and_failed_panorama_inputs(
+    user_client, db_session, test_user, store, atlas
+):
+    tour = await _tour(db_session, test_user)
+    ticket = await _ticket(user_client, tour.id, kind="capture_frame" if atlas else "pano_original")
+    key = ticket["key"]
+    await store.put_bytes(store.private_bucket, key, b"image", content_type="image/jpeg")
+    job = AIJob(
+        id=str(uuid.uuid4()),
+        user_id=test_user.id,
+        tour_id=tour.id,
+        job_type="atlas_draft" if atlas else "pano_preprocess",
+        queue=AIJobQueue.cpu,
+        status="processing" if atlas else "failed",
+        progress=0,
+        input_ref=None if atlas else key,
+        payload={"body": {"input_keys": [key]}} if atlas else {},
+    )
+    db_session.add(job)
+    await db_session.commit()
+    response = await user_client.post(f"/api/v1/tours/{tour.id}/uploads/abort", json={"key": key})
+    assert response.status_code == 409, response.text
+    assert await store.head(store.private_bucket, key)
+
+
+async def test_private_plan_uses_a_clean_owner_copy_and_analysis_receipt(
+    user_client, db_session, test_user, store
+):
+    import io
+
+    from PIL import Image
+
+    tour = await _tour(db_session, test_user)
+    tid = tour.id
+    drawing = io.BytesIO()
+    Image.new("RGB", (400, 320), "navy").save(drawing, "PNG")
+    raw = drawing.getvalue() + b"file-metadata"
+    ticket = await _ticket(
+        user_client, tid, kind="floor_plan", content_type="image/png", size=len(raw)
+    )
+    key = ticket["key"]
+    await store.put_bytes(store.private_bucket, key, raw, content_type="image/png")
+    base = f"/api/v1/tours/{tid}/floor-plans"
+    payload = {"name": "First floor", "image_url": "r2://" + key}
+    response = await user_client.post(base, json=payload)
+    assert response.status_code == 201, response.text
+    plan = response.json()
+    url = plan["image_url"]
+    assert "/preview/media/" in url and key not in url
+    assert not store.keys(store.public_bucket)
+    await store.put_bytes(store.private_bucket, key, b"new", content_type="image/png")
+    preview = await user_client.get(url)
+    assert preview.status_code == 200, preview.text[:120]
+    assert preview.content.startswith(b"\xff\xd8") and b"file-metadata" not in preview.content
+    path = f"{base}/{plan['id']}"
+    assert (await user_client.get(path)).json()["image_url"] == url
+    assert (await user_client.put(path, json={"image_url": url})).json()["image_url"] == url
+    key_header = {"Idempotency-Key": "check-plan"}
+    first = await user_client.post(path + "/analyze", headers=key_header)
+    assert first.status_code == 202, first.text
+    second = await user_client.post(path + "/analyze", headers=key_header)
+    assert second.status_code == 202 and second.json() == first.json()
+    other = await _tour(db_session, test_user)
+    response = await user_client.post(f"/api/v1/tours/{other.id}/floor-plans", json=payload)
+    assert response.status_code == 404, response.text
+    response = await user_client.put(path, json=payload)
+    assert response.status_code == 422, response.text
+    assert (await user_client.get(path)).json()["image_url"] == url

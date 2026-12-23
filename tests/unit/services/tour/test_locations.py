@@ -9,6 +9,7 @@ from app.models.enums import TourLocationSource as Source
 from app.models.tours import TourLocation
 from app.schemas.tour_geo import TourLocationPatch
 from app.services.tour.locations import (
+    copy_owner_location,
     get_tour_location,
     patch_tour_location,
     public_location,
@@ -91,3 +92,36 @@ async def test_no_fix_and_no_heading_does_not_make_an_empty_record(db_session, t
     tour = await _tour(db_session, test_user)
     assert await record_location(db_session, tour.id, source=Source.capture) is None
     assert await get_tour_location(db_session, tour.id, test_user.id) is None
+
+
+async def test_public_location_omits_invalid_heading_and_rejects_invalid_coordinate(
+    db_session, test_user
+):
+    tour = await _tour(db_session, test_user)
+    row = TourLocation(tour_id=tour.id, latitude=28.46123, longitude=77.02765, heading_deg=360)
+    db_session.add(row)
+    await db_session.flush()
+    marker = await public_location(db_session, tour.id)
+    assert marker.model_dump() == {"latitude": 28.46, "longitude": 77.03, "heading_deg": None}
+    row.latitude = 90.00001
+    await db_session.flush()
+    assert await public_location(db_session, tour.id) is None
+
+
+async def test_duplicate_preserves_private_address_and_metadata(db_session, test_user):
+    tour = await _tour(db_session, test_user)
+    other = await _tour(db_session, test_user)
+    fields = {
+        "address": "Owner address",
+        "name": "Unit",
+        "city": "Gurugram",
+        "state": "Haryana",
+        "country": "IN",
+        "postal_code": "122001",
+        "timezone": "Asia/Kolkata",
+    }
+    db_session.add(TourLocation(tour_id=tour.id, source=Source.owner, **fields))
+    await db_session.flush()
+    await copy_owner_location(db_session, tour.id, other.id)
+    result = await db_session.scalar(select(TourLocation).where(TourLocation.tour_id == other.id))
+    assert {k: getattr(result, k) for k in fields} == fields

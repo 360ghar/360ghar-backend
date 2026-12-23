@@ -224,12 +224,21 @@ async def complete_session(
             error_code="CAPTURE_NOT_STITCHABLE",
             details={"skipped": skipped},
         )
+    body = body or CaptureSessionComplete()
+    replacements = {(r.room_id, r.waypoint_id): r.scene_id for r in body.replace}
+    if replacements.keys() - valid.keys():
+        raise BadRequestException(detail="A replacement must identify a stitchable waypoint.")
+    selected = (session.capture_meta or {}).get("capture_mode")
+    if selected and body.capture_mode and selected != body.capture_mode:
+        raise BadRequestException(detail="The capture mode differs from the session.")
+    if not selected:
+        if not body.capture_mode:
+            raise BadRequestException(
+                detail="Supply the actual capture_mode to complete this session.",
+                error_code="CAPTURE_MODE_REQUIRED",
+            )
+        session.capture_meta = {**(session.capture_meta or {}), "capture_mode": body.capture_mode}
     get_object_store()
-    replacements = {
-        (r.room_id, r.waypoint_id): r.scene_id for r in (body or CaptureSessionComplete()).replace
-    }
-    if replacements.keys() - groups.keys():
-        raise BadRequestException(detail="A replacement must identify an existing waypoint.")
     tour = await _tour(db, session)
     if replacements:
         owned = set(

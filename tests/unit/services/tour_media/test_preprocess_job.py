@@ -150,3 +150,21 @@ async def test_rerun_drops_stale_processing_assets_and_privacy_claims(
     assert current.capture_meta["preprocess"]["privacy"]["faces"]["status"] == (
         "blurred" if blur else "not_run"
     )
+
+
+async def test_mask_failure_also_removes_uploaded_depth(
+    db_session, test_user, store, cloudinary, monkeypatch
+):
+    _, ctx = await _job(db_session, test_user, store, nadir="inpaint")
+    put = store.put_bytes
+
+    async def fail_mask(bucket, key, *args, **kwargs):
+        if key.endswith("/fill_mask.png"):
+            assert any(k.endswith("/depth.png") for k in store.keys(bucket))
+            raise OSError("mask write failed")
+        return await put(bucket, key, *args, **kwargs)
+
+    monkeypatch.setattr(store, "put_bytes", fail_mask)
+    with pytest.raises(OSError, match="mask write failed"):
+        await preprocess.run_pano_preprocess(ctx)
+    assert not store.keys(store.public_bucket)

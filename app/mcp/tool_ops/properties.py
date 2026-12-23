@@ -409,8 +409,8 @@ async def public_tour_gallery(db: AsyncSession, *, property_id: int) -> dict[str
     if not settings.TOUR_MEDIA_ORIGIN_LOCKED:
         return result
     featured = Property.virtual_tour_url == EMBED + Tour.id
-    rows = await db.scalars(
-        select(Tour.id)
+    rows = await db.execute(
+        select(Tour.id, featured)
         .join(Property, Property.id == Tour.property_id)
         .where(
             Property.id == property_id,
@@ -430,11 +430,11 @@ async def public_tour_gallery(db: AsyncSession, *, property_id: int) -> dict[str
         .order_by(featured.desc().nulls_last(), Tour.published_at.desc().nulls_last(), Tour.id)
         .limit(50)
     )
-    for tour_id in rows:
+    for tour_id, selected in rows:
         gallery.append(
             {
                 "tour_id": tour_id,
-                "featured": not gallery,
+                "featured": bool(selected),
                 "embed_url": EMBED + tour_id,
                 "viewer_url": "https://tours.360ghar.com/view/" + tour_id,
             }

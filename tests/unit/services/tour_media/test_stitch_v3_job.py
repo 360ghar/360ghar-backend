@@ -63,3 +63,30 @@ def test_stitch_v3_spec_is_cpu():
     assert spec.queue == AIJobQueue.cpu
     assert spec.handler is handlers.handle_pano_stitch_v3
     assert spec.timeout_s == 1800 and spec.max_attempts == 2
+
+
+def test_inpainted_pixels_do_not_count_toward_minimum_coverage(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services.tour_media import stitch_v3
+
+    mask = np.zeros((100, 200), dtype=bool)
+    mask[:59] = True
+    result = SimpleNamespace(
+        pano=np.zeros((100, 200, 3), dtype=np.uint8),
+        coverage_mask=mask,
+        fill_mask=~mask,
+        quality={
+            "width": 200,
+            "height": 100,
+            "frames": 10,
+            "frames_used": 10,
+            "main_component_fraction": 1,
+            "coverage": 0.59,
+            "passed": True,
+        },
+    )
+    monkeypatch.setattr(stitch_v3, "stitch_v3", lambda *a, **kw: result)
+    quality, data, fill = stitch_v3._stitch([], 200)
+    assert not quality.passed and not data and not fill
+    assert any("59.0%" in message for message in quality.problems)

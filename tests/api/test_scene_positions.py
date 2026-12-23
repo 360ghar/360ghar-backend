@@ -15,12 +15,23 @@ def at(x, z, estimated=True):
     return {"x": x, "y": 0, "z": z, "estimated": estimated}
 
 
+@pytest.mark.parametrize("partial", [True, False])
 async def test_put_positions_confirms_and_recomputes_geometry_only(
-    user_client, db_session, test_user
+    user_client, db_session, test_user, partial
 ):
     tour = await _tour(db_session, test_user)
     a = await _scene(db_session, tour, position_m=at(0, 0), heading_deg=0)
     b = await _scene(db_session, tour, position_m=at(0, 2))
+    if partial:
+        a.assets = {
+            "coverage": {
+                "yaw_min_deg": -30,
+                "yaw_max_deg": 30,
+                "pitch_min_deg": -10,
+                "pitch_max_deg": 10,
+                "estimated": True,
+            }
+        }
     links = []
     for source in [
         HotspotAutoSource.geometry,
@@ -55,8 +66,8 @@ async def test_put_positions_confirms_and_recomputes_geometry_only(
     assert item["heading_deg"] == 180 and item["floor_index"] == 2
     for link in links:
         await db_session.refresh(link)
-    assert links[0].position["yaw"] == pytest.approx(90)
-    assert links[0].position["pitch"] == pytest.approx(-36.87, abs=0.01)
+    assert links[0].position["yaw"] == pytest.approx(30 if partial else 90)
+    assert links[0].position["pitch"] == pytest.approx(-10 if partial else -36.87, abs=0.01)
     assert all(h.position == {"yaw": 10, "pitch": -5} for h in links[1:])
 
 

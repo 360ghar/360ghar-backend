@@ -21,7 +21,13 @@ from app.models.enums import (
     DevicePlatform,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
-from app.schemas.stitch_v3 import FrameDistortion, FrameExposure, FrameTarget, FrameWhiteBalance
+from app.schemas.stitch_v3 import (
+    CaptureModeName,
+    FrameDistortion,
+    FrameExposure,
+    FrameTarget,
+    FrameWhiteBalance,
+)
 from app.schemas.tour_assets import CaptureMeta, Finite
 from app.schemas.tour_geo import CaptureLocation, Heading, LinkedPropertyId
 
@@ -112,10 +118,7 @@ class CaptureFrameMetadata(WriteModel):
 # ---------------------------------------------------------------------------
 
 
-class CaptureSessionMeta(WriteModel):
-    """The client names the actual lens, tracking backend and mode."""
-
-    capture_mode: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
+class _CaptureSessionFields(WriteModel):
     lens: str | None = Field(default=None, min_length=1, max_length=64)
     pose_source: CaptureTrackingBackend | None = None
     extra: CaptureMeta | None = None
@@ -127,6 +130,18 @@ class CaptureSessionMeta(WriteModel):
         return self
 
 
+class CaptureSessionMeta(_CaptureSessionFields):
+    """New metadata must name the actual capture mode."""
+
+    capture_mode: CaptureModeName
+
+
+class CaptureSessionMetaResponse(_CaptureSessionFields):
+    """Historical sessions can predate explicit mode selection."""
+
+    capture_mode: CaptureModeName | None = None
+
+
 class CaptureReplace(WriteModel):
     room_id: str = Field(min_length=1, max_length=64)
     waypoint_id: str = Field(min_length=1, max_length=64)
@@ -134,6 +149,9 @@ class CaptureReplace(WriteModel):
 
 
 class CaptureSessionComplete(WriteModel):
+    capture_mode: CaptureModeName | None = Field(
+        default=None, description="Supply the actual mode if the session was created without one."
+    )
     replace: list[CaptureReplace] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
@@ -262,7 +280,7 @@ class CaptureFrameResponse(BaseModel):
 
 
 class CaptureSessionResponse(BaseModel):
-    capture_meta: CaptureSessionMeta | None = None
+    capture_meta: CaptureSessionMetaResponse | None = None
     processing: CaptureProcessing | None = None
     created_tour: bool = False
     id: str

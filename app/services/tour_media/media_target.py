@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tours import AIJob, Scene
-from app.schemas.stitch_v3 import SceneUpdates
+from app.schemas.stitch_v3 import CAPTURE_MODE, SceneUpdates
 from app.schemas.tour_assets import CaptureMeta
 from app.services.tour_ai.job_registry import JobContext, NonRetryableJobError
 from app.services.tour_ai.jobs import AIJobLeaseLostError
@@ -39,6 +39,23 @@ async def lock_media_job(db: AsyncSession, ctx: JobContext) -> AIJob:
     ):
         raise AIJobLeaseLostError(ctx.job_id)
     return job
+
+
+async def can_discard_revision(db: AsyncSession, ctx: JobContext) -> bool:
+    """Exclude a new attempt while removing the failed attempt's stable object keys."""
+    row = (
+        await db.execute(
+            select(AIJob.status, AIJob.attempts, AIJob.locked_by)
+            .where(AIJob.id == ctx.job_id)
+            .with_for_update()
+        )
+    ).one_or_none()
+    # Cancellation or removal can interrupt a write without another worker.
+    return row is None or (
+        row.status != "completed"
+        and row.attempts <= ctx.attempt
+        and row.locked_by in (None, ctx.worker_id)
+    )
 
 
 def check_image(scene: Scene, expected: str | None, *, retry_url: str | None = None) -> None:
@@ -83,6 +100,7 @@ def apply_scene_updates(scene: Scene, raw: Any) -> dict[str, Any]:
             and (changes.capture_meta or {}).get("method") == "phone_stitch_v3"
         )
         if phone:
+            CAPTURE_MODE.validate_python((changes.capture_meta or {}).get("capture_mode"))
             previous = {key: value for key, value in previous.items() if key not in _IMAGE_FIELDS}
         meta = _META.validate_python({**previous, **(changes.capture_meta or {})})
     except (TypeError, ValidationError) as exc:

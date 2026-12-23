@@ -13,7 +13,7 @@ from app.models.enums import AIJobType, TourUploadKind
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour_assets import AssetOriginal
 from app.schemas.tour_pipeline import PanoPreprocessResult, ScenePreprocessOptions
-from app.services.r2 import PUBLIC_CACHE_CONTROL, ObjectStore, get_object_store, keys
+from app.services.r2 import ObjectStore, get_object_store, keys
 from app.services.tour_ai.job_registry import JobContext, NonRetryableJobError
 from app.services.tour_ai.jobs import enqueue_job
 from app.services.tour_media import derive
@@ -32,6 +32,7 @@ async def enqueue_preprocess(
     scene_updates: dict[str, Any] | None = None,
     commit: bool = True,
     copy_source_tour_id: str | None = None,
+    original_etag: str | None = None,
 ) -> AIJob:
     """The caller holds the tour lock. The requested image must still be current at commit."""
     payload: dict[str, Any] = {
@@ -40,6 +41,8 @@ async def enqueue_preprocess(
         "options": options.model_dump(mode="json"),
         "expected_image_url": scene.image_url,
     }
+    if original_etag:
+        payload["original_etag"] = original_etag
     if scene_updates is not None:
         payload["scene_updates"] = scene_updates
     else:
@@ -185,13 +188,31 @@ async def request_preprocess(
     )
     if active is not None:
         return await _reuse_active_job(db, active, options)
-    await require_stored_upload(get_object_store(), source, key, TourUploadKind.pano_original)
+    info = await require_stored_upload(
+        get_object_store(), source, key, TourUploadKind.pano_original
+    )
+    # A new processing request must not bless an overwrite of the approved
+    # source. Keep the version private in the durable job, including copies.
+    approved = await db.scalar(
+        select(AIJob.payload["original_etag"].as_string())
+        .where(
+            AIJob.user_id == user_id,
+            AIJob.input_ref == key,
+            AIJob.job_type.in_(("pano_preprocess", "pano_derive")),
+            AIJob.payload["original_etag"].as_string().is_not(None),
+        )
+        .order_by(AIJob.created_at, AIJob.id)
+        .limit(1)
+    )
+    if not info.etag or info.etag.startswith("W/") or (approved and approved != info.etag):
+        raise ConflictException("The panorama original changed.", error_code="SCENE_IMAGE_REPLACED")
     return await enqueue_preprocess(
         db,
         user_id=user_id,
         scene=scene,
         original_key=key,
         options=options,
+        original_etag=info.etag,
         copy_source_tour_id=source.id if source.id != tour.id else None,
     )
 
@@ -226,21 +247,14 @@ async def process_source(
         await derive._load_target(ctx, ctx.scene_id, original.key)
         updates = dict(ctx.payload.get("scene_updates") or {})
         assets = dict(updates.get("assets") or {})
+        attachments: dict[str, bytes] = {}
         for field, name, data in (
             ("depth_url", "depth.png", result.depth_png),
             ("fill_mask_url", "fill_mask.png", result.fill_mask_png),
         ):
-            if data is None:
-                continue
-            key = f"{base}/{name}"
-            await store.put_bytes(
-                store.public_bucket,
-                key,
-                data,
-                content_type="image/png",
-                cache_control=PUBLIC_CACHE_CONTROL,
-            )
-            assets[field] = store.public_url(key)
+            if data is not None:
+                attachments[name] = data
+                assets[field] = store.public_url(f"{base}/{name}")
         updates["assets"] = assets
         steps = {
             name: value.model_dump(mode="json") if value is not None else None
@@ -259,6 +273,7 @@ async def process_source(
             image=result.image,
             intake=source.info,
             scene_updates=updates,
+            attachments=attachments,
         )
         return PanoPreprocessResult(
             scene_id=ctx.scene_id,

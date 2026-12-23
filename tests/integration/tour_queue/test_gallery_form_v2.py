@@ -55,14 +55,12 @@ async def gallery(test_app, committed_session_factory, committed_user, monkeypat
     monkeypatch.setattr(storage_service, "upload_batch", AsyncMock(return_value=[]))
     async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
 
-        async def post(*images, **options):
+        async def post(*images, headers=None, mime="image/jpeg", **options):
             return await client.post(
                 GENERATE,
+                headers=headers,
                 data={"assembly": "v2", **options},
-                files=[
-                    ("images", (f"room{i}.jpg", image, "image/jpeg"))
-                    for i, image in enumerate(images)
-                ],
+                files=[("images", (f"room{i}.jpg", image, mime)) for i, image in enumerate(images)],
             )
 
         yield post, reader, provider
@@ -210,3 +208,37 @@ async def test_form_requires_r2_without_a_fallback_to_generic_uploads(
     async with committed_session_factory() as db:
         for model in (AIJob, Tour):
             assert not await db.scalar(select(model.id).where(model.user_id == committed_user.id))
+
+
+async def test_v2_form_retry_binds_the_ordered_file_bytes_and_replays_once(gallery, store):
+    post, _, _ = gallery
+    key = {"Idempotency-Key": "form-attempt-1"}
+    first, second = panorama(), panorama((1024, 512))
+    response = await post(first, second, headers=key)
+    assert response.status_code == 200, response.text
+    replay = await post(first, second, headers=key)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == response.json()
+    assert len(store.keys(store.private_bucket)) == 2
+    changed = await post(second, first, headers=key)
+    assert changed.status_code == 409, changed.text
+
+
+async def test_form_enforces_ingress_and_aggregate_caps(gallery, store, monkeypatch):
+    from app.services.tour_media import form_intake
+
+    post, _, _ = gallery
+    response = await post(panorama(), headers={"Content-Length": str(202 * 1024**2)})
+    assert response.status_code == 413, response.text
+    monkeypatch.setattr(form_intake, "MAX_BATCH_UPLOAD_TOTAL_BYTES", len(panorama()) + 10)
+    response = await post(panorama(), panorama())
+    assert response.status_code == 422, response.text
+    assert not store.objects
+
+
+@pytest.mark.parametrize("mime", ["image/heic", "image/heif"])
+async def test_heif_reaches_the_private_header_probe(gallery, store, mime):
+    post, _, _ = gallery
+    response = await post(b"invalid", mime=mime)
+    assert response.status_code == 422, response.text
+    assert not store.objects

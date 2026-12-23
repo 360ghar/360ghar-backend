@@ -189,7 +189,10 @@ async def test_from_upload_creates_pending_scene_and_job(user_client, db_session
     assert job["scene_id"] == scene["id"] and job["tour_id"] == tour.id
 
     row = (await db_session.execute(select(AIJob).where(AIJob.id == job["id"]))).scalar_one()
+    info = await store.head(store.private_bucket, key)
+    assert info.etag and "original_etag" not in response.text
     assert row.payload == {
+        "original_etag": info.etag,
         "scene_id": scene["id"],
         "original_key": key,
         "expected_image_url": "",

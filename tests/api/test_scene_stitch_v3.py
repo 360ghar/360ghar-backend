@@ -65,7 +65,8 @@ async def test_v3_without_r2_is_503(user_client, db_session, test_user):
         "app.services.tour_media.stitch_v3.get_object_store", side_effect=R2NotConfiguredError()
     ):
         response = await user_client.post(
-            f"/api/v1/scenes/{scene.id}/stitch", json={"frames": [FRAME] * 2}
+            f"/api/v1/scenes/{scene.id}/stitch",
+            json={"capture_mode": "arkit_main", "frames": [FRAME] * 2},
         )
     assert response.status_code == 503
     assert not await _queued_jobs(db_session, scene)
@@ -74,7 +75,8 @@ async def test_v3_without_r2_is_503(user_client, db_session, test_user):
 async def test_foreign_scene_404(user_client, db_session, test_user_2, storage):
     scene = await _make_scene(db_session, test_user_2)
     response = await user_client.post(
-        f"/api/v1/scenes/{scene.id}/stitch", json={"frames": [FRAME] * 2}
+        f"/api/v1/scenes/{scene.id}/stitch",
+        json={"capture_mode": "arkit_main", "frames": [FRAME] * 2},
     )
     assert response.status_code == 404
     assert not await _queued_jobs(db_session, scene)
@@ -85,7 +87,7 @@ async def test_foreign_key_rejected_before_charge(user_client, db_session, test_
     key = "t/" + ("a" * 24) + "/frames/" + ("b" * 32) + ".jpg"
     response = await user_client.post(
         f"/api/v1/scenes/{scene.id}/stitch",
-        json={"frames": [{**FRAME, "key": key, "url": None}] * 2},
+        json={"capture_mode": "arkit_main", "frames": [{**FRAME, "key": key, "url": None}] * 2},
     )
     assert response.status_code == 404
     assert not await _queued_jobs(db_session, scene)
@@ -120,7 +122,7 @@ async def test_direct_stitch_rechecks_after_abort_before_lock(
     monkeypatch.setattr(storage, "head", abort_after_head)
     response = await user_client.post(
         f"/api/v1/scenes/{scene.id}/stitch",
-        json={"frames": [{**FRAME, "key": key, "url": None}, FRAME]},
+        json={"capture_mode": "arkit_main", "frames": [{**FRAME, "key": key, "url": None}, FRAME]},
     )
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "UPLOAD_NOT_IN_STORAGE"
@@ -130,3 +132,12 @@ async def test_direct_stitch_rechecks_after_abort_before_lock(
             AICreditLedger.user_id == test_user.id, AICreditLedger.delta < 0
         )
     )
+
+
+async def test_calibrated_request_requires_mode_before_charge(user_client, db_session, test_user):
+    scene = await _make_scene(db_session, test_user)
+    response = await user_client.post(
+        f"/api/v1/scenes/{scene.id}/stitch", json={"frames": [FRAME] * 2}
+    )
+    assert response.status_code == 422
+    assert not await _queued_jobs(db_session, scene)

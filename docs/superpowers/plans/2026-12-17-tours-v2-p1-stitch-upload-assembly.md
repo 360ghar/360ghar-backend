@@ -593,7 +593,7 @@ pixel convention in the inverse map from a filled cube face.
 
 - [x] **Step 1: Docs.** Write the sections. Each new route, enum, setting and error code of this plan appears in `docs/tours-v2.md`. Update the `.wiki/` pages above; keep each change short and point to `docs/tours-v2.md` for detail.
 - [x] **Step 2: Full gates.**
-  - `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 GATES_DB=test_db_lane DRIFT_DB=drift_db_lane MYPY_CACHE_DIR=<new dir> "$G" all -rs` (lint, types, drift, full suite). Cloud baseline on Python 3.13 had 6032 passes, 6 failures and 2 skips. It included the 8 moto tests. Five ignored seed files were absent and one Cloudinary test depended on the first settings read. Use generated inputs for those five schema tests only. Require zero type errors with mypy 1.20.2 on Python 3.12.
+  - `TOURS_S3_TEST_ENDPOINT=http://127.0.0.1:59000 GATES_DB=test_db_lane DRIFT_DB=drift_db_lane MYPY_CACHE_DIR=<new dir> "$G" all -rs` (lint, types, drift, full suite). The initial Cloud baseline on Python 3.13 had 6032 passes, 6 failures and 2 skips. The final Phase 1 repeat passed 6,331 tests with two drift checks run separately. See T10 below. It included the 8 moto tests. Five ignored seed files were absent and one Cloudinary test depended on the first settings read. Use generated inputs for those five schema tests only. Require zero type errors with mypy 1.20.2 on Python 3.12.
   - `cd workers/gpu && uv run --python 3.13 python -m pytest -q` (78 passed or more).
   - `uv run python scripts/generate_openapi.py && git diff --exit-code docs/openapi.json`.
   - `uv run python scripts/validate_docs_contracts.py`.
@@ -667,8 +667,10 @@ It had 6314 passes, two separate drift skips and four failed preview card tests.
 The SDK had already read the empty application settings. Run the signing test
 before the imagery module to reproduce `Must supply cloud_name`. Apply the
 dummy settings to both the lazy SDK and the application in the test fixture.
-Both orders then passed all 29 tests. The full repeat started with that fix.
-Record the final results in the phase verification log. The T3 replay at 8192
+Both orders then passed all 29 tests. The [Phase 1 handoff](../../TOURS_V2_HANDOFF.md)
+records 6,331 passes on Python 3.13 and two skips covered by the separate
+446-test schema run. No failures were accepted. These results cover the
+Phase 1 checkpoint only. Repeat the checks against the current PR before release. The T3 replay at 8192
 used 68 seconds of local wall time. The synthetic 16K level and privacy run
 used 2554 MiB peak resident memory. The detector can blur unrelated detail
 in a room. Inspect faces and plates on real cameras before release.

@@ -189,7 +189,7 @@ Always use this script when running migrations on the hosted Supabase database. 
 - Cross-cutting infrastructure belongs in `app/infrastructure/`, `app/core/`, `app/middleware/`, and `app/vector/`.
 - `app/infrastructure/` owns lifespan wiring (startup/shutdown orchestration), middleware registration, exception handlers, MCP HTTP app construction, and route mounting. `app/factory.py` is a thin composition root that delegates to `app/infrastructure/`.
 - `app/infrastructure/scheduler.py` provides a shared `AsyncIOScheduler` singleton. All background cron jobs (blog, notifications, vector sync, data hub) register on this single instance via `get_scheduler()`. Do not create per-module `AsyncIOScheduler` instances.
-- `app/core/http.py` provides shared `httpx.AsyncClient` singletons (`get_scraper_client()`, `get_blog_client()`, `get_general_client()`, `get_supabase_auth_http_client()`) for connection reuse. Do not create ephemeral `async with httpx.AsyncClient()` per request — use the shared clients with per-request `timeout=` overrides instead.
+- `app/core/http.py` provides shared `httpx.AsyncClient` singletons (`get_scraper_client()`, `get_blog_client()`, `get_general_client()`, `get_tour_host_client()`, `get_supabase_auth_http_client()`) for connection reuse. Do not create ephemeral `async with httpx.AsyncClient()` per request — use the shared clients with per-request `timeout=` overrides instead.
 - `app/shared/` is reserved for future physical shared packages. Current shared contracts and helpers remain in `app/core`, `app/schemas`, `app/utils`, and endpoint dependencies.
 - `app/config/` is a re-export package; `from app.config import settings` is the canonical import location (delegates to `app/core/config.py`).
 - AI provider abstraction lives in `app/services/ai/` with a factory (`get_ai_provider`) backed by Agnes AI only. Vastu and tour AI go through this layer with automatic exponential-backoff retries, except the Daytona sandbox tour planner (`USE_DAYTONA_SANDBOX`, off by default), which calls Gemini directly inside the sandbox (`app/services/tour_ai/daytona_service.py`) until the Agnes-only decision covers it. There is no provider fallback. Image generation (`app/services/ai/image_gen/`) and the AI agent call Agnes AI directly.
@@ -232,7 +232,7 @@ app/
 │   └── chatgpt/            # ChatGPT-specific tools (discovery, visits, PM split modules) + response formatter
 ├── core/                   # Config, auth, database, exceptions, logging, websocket, SSE
 │   ├── cache/              # Cache subsystem (memory + Redis backends, decorators, PropertyCacheManager)
-│   ├── http.py             # Shared httpx.AsyncClient singletons (scraper, blog, general)
+│   ├── http.py             # Shared httpx.AsyncClient singletons (scraper, blog, general, tour host, Supabase auth)
 │   ├── constants.py        # Vision provider defaults, valid providers
 │   ├── db_resilience.py    # Transient DB error detection + retry-with-rollback
 │   ├── sse.py              # Legacy SSE event bus for non-flatmates streaming surfaces
@@ -375,13 +375,15 @@ async def get_properties(
 
 > The worker (`python -m app.worker`) runs queued `ai_jobs`. The API still uses `asyncio.create_task` for existing thumbnail and metadata work. Register a `JobSpec` for new tour jobs. Do not add background tasks to tour services.
 
-**Shared HTTP clients** (`app/core/http.py`): Three domain-specific `httpx.AsyncClient` singletons for connection reuse. Do not create ephemeral `async with httpx.AsyncClient()` per request — use the shared clients with per-request `timeout=` overrides:
+**Shared HTTP clients** (`app/core/http.py`): Five domain-specific `httpx.AsyncClient` singletons for connection reuse. Do not create ephemeral `async with httpx.AsyncClient()` per request — use the shared clients with per-request `timeout=` overrides:
 
 | Client | Default timeout | Used by |
 |--------|----------------|---------|
-| `get_scraper_client()` | 30s | Data hub scrapers, jamabandi, gazette, neighbourhood |
+| `get_scraper_client()` | 60s | Data hub scrapers, jamabandi, gazette, neighbourhood |
 | `get_blog_client()` | 120s | Perplexity blog generation, SerpAPI image search |
-| `get_general_client()` | 30s | Image downloads, geocoding, OAuth metadata, image gen |
+| `get_general_client()` | 60s | Image downloads, geocoding, OAuth metadata, image gen |
+| `get_tour_host_client()` | 4s | Branded tour certificate checks. Direct connections only. Ignore environment proxies and reject redirects. |
+| `get_supabase_auth_http_client()` | 10s | Token verification and admin user operations |
 
 > Per-request `timeout=` overrides the client default (e.g., `client.get(url, timeout=180.0)` for image gen's 180s timeout).
 
@@ -391,7 +393,7 @@ async def get_properties(
 - New MCP tools, widget bindings, or AI-agent tool bridges must update the architecture and terminology docs when they add a new public surface or execution pattern.
 - New background jobs or schedulers must be wired through `app/infrastructure/lifespan.py` startup, register their jobs on the shared scheduler from `app/infrastructure/scheduler.py`, and be documented in the architecture contract. Do not create new `AsyncIOScheduler` instances — use `get_scheduler()` to add jobs.
 - Do not add new dependencies without checking current upstream documentation and compatibility with Python 3.12+, FastAPI, SQLAlchemy 2.x, and Pydantic v2.
-- New outbound HTTP call sites must use the shared httpx clients from `app/core/http.py` (`get_scraper_client()`, `get_blog_client()`, `get_general_client()`, `get_supabase_auth_http_client()`) instead of creating ephemeral `async with httpx.AsyncClient()` per request. Use per-request `timeout=` overrides when the call needs a different timeout than the client default.
+- New outbound HTTP call sites must use the shared httpx clients from `app/core/http.py` (`get_scraper_client()`, `get_blog_client()`, `get_general_client()`, `get_tour_host_client()`, `get_supabase_auth_http_client()`) instead of creating ephemeral `async with httpx.AsyncClient()` per request. Use per-request `timeout=` overrides when the call needs a different timeout than the client default.
 
 ## Use Latest Versions & References
 - **Always use the latest stable versions** of packages, SDKs, AI models, API versions, protocol versions, and any external references. Never rely on cached or training-knowledge version numbers, model names, API signatures, or SDK methods — these change frequently and are often outdated.

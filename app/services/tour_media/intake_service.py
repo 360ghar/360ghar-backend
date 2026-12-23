@@ -99,6 +99,9 @@ async def create_scene_from_upload(
         raise UploadNotInStorageError()
     existing = await _previous(db, tour_id, user_id, key)
     if existing and existing.scene_id:
+        approved = (existing.payload or {}).get("original_etag")
+        if approved and approved != current.etag:
+            raise UploadNotInStorageError()
         scene = await get_scene(db, existing.scene_id, user_id)
         await db.commit()
         return scene, existing
@@ -123,6 +126,11 @@ async def attach_panorama(
     """Add one private image. The caller owns the tour lock and commits the jobs together."""
     from app.services.tour.locations import record_location
 
+    if not info.etag or info.etag.startswith("W/"):
+        raise ValidationException(
+            "Upload the panorama again to confirm its version.",
+            error_code="PANORAMA_VERSION_MISSING",
+        )
     meta = _capture_meta(data, probe)
     key = data.original_key
     gps = probe.gps
@@ -166,6 +174,7 @@ async def attach_panorama(
         user_id=user_id,
         scene=pending,
         original_key=key,
+        original_etag=info.etag,
         options=data.preprocess or ScenePreprocessOptions(),
         intake=probe.info.payload() if probe.info else None,
         commit=False,

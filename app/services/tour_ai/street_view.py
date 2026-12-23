@@ -18,11 +18,16 @@ from uuid import UUID
 import httpx
 from PIL import Image
 from pydantic import AwareDatetime, BaseModel, Field, SecretStr, StrictBool, ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.exceptions import ConflictException, ForbiddenException, ServiceUnavailableException
+from app.core.exceptions import (
+    ConflictException,
+    ForbiddenException,
+    ServiceUnavailableException,
+    TourNotFoundException,
+)
 from app.core.http import get_general_client
 from app.core.utils import utc_now
 from app.models.enums import SceneProvenance, TourModerationStatus, TourVisibility
@@ -277,9 +282,23 @@ async def publish(
     reserved.bind(db, PENDING)
     await db.commit()
     db.expire(tour)
-    tour = await get_owned_live_tour(db, tour_id, user_id, lock=True)
-    if await eligible(db, tour, body) != (key, proof):
-        raise denied()
+    try:
+        tour = await get_owned_live_tour(db, tour_id, user_id, lock=True)
+        if await eligible(db, tour, body) != (key, proof):
+            raise denied()
+    except (TourNotFoundException, ConflictException):
+        # The locked recheck failed before any provider request. Release only our
+        # reservation. Once send() starts its outcome may be unknowable.
+        await db.execute(
+            delete(TourRequestKey).where(
+                TourRequestKey.user_id == user_id,
+                TourRequestKey.scope == scope,
+                TourRequestKey.key_hash == receipt_key[2],
+                TourRequestKey.resource_id == PENDING,
+            )
+        )
+        await db.commit()
+        raise
     try:
         async with asyncio.timeout(30):
             result = await send(token, proof, jpeg)

@@ -37,7 +37,9 @@ def store():
 
 
 async def create(client, **fields):
-    response = await client.post(URL, json={"title": "Gurugram", **fields})
+    response = await client.post(
+        URL, json={"title": "Gurugram", "capture_meta": {"capture_mode": "quick"}, **fields}
+    )
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -258,7 +260,7 @@ async def test_old_defaults_do_not_leak_and_replace_keeps_current_image(
     job = await db_session.get(AIJob, item["job_id"])
     assert job.payload["expected_image_url"] == PHOTO
     assert (
-        "capture_mode" not in job.payload["capture_meta"]
+        job.payload["capture_meta"]["capture_mode"] == "quick"
         and "pose_source" not in job.payload["capture_meta"]
     )
     assert (await user_client.post(f"{URL}/{sid}/cancel")).status_code == 200
@@ -421,3 +423,72 @@ async def test_capture_accepts_the_property_bigint_range(user_client, db_session
 async def test_capture_rejects_invalid_property_ids(user_client, invalid):
     response = await user_client.post(URL, json={"title": "Study", "property_id": invalid})
     assert response.status_code == 422, response.text
+
+
+async def test_legacy_session_must_choose_mode_at_completion(user_client, db_session, store):
+    created = await create(user_client, capture_meta=None)
+    sid = created["id"]
+    await add(user_client, sid)
+    route = f"{URL}/{sid}/complete"
+    missing = await user_client.post(route)
+    assert missing.status_code == 400 and missing.json()["error"]["code"] == "CAPTURE_MODE_REQUIRED"
+    assert not await db_session.scalar(select(AIJob.id).where(AIJob.tour_id == created["tour_id"]))
+    response = await user_client.post(route, json={"capture_mode": "arkit_main"})
+    assert response.status_code == 200, response.text
+    job = await db_session.get(AIJob, response.json()["processing"]["items"][0]["job_id"])
+    assert job.payload["capture_meta"]["capture_mode"] == "arkit_main"
+
+
+async def test_skipped_replacement_aborts_the_whole_batch(
+    user_client, db_session, store, test_user
+):
+    tour_id = await _tour(db_session, test_user, scene_urls=(PHOTO,))
+    scene = await db_session.scalar(select(Scene).where(Scene.tour_id == tour_id))
+    sid = (await create(user_client, tour_id=tour_id))["id"]
+    await add(user_client, sid, "good")
+    await add(user_client, sid, "skipped", metadata={"camera": CAMERA})
+    response = await user_client.post(
+        f"{URL}/{sid}/complete",
+        json={"replace": [{"room_id": "r", "waypoint_id": "skipped", "scene_id": scene.id}]},
+    )
+    assert response.status_code == 400, response.text
+    assert not await db_session.scalar(select(AIJob.id).where(AIJob.tour_id == tour_id))
+
+
+@pytest.mark.parametrize("terminal", ["ready", "failed"])
+async def test_cancel_preserves_terminal_status_while_stopping_jobs(
+    user_client, db_session, store, monkeypatch, terminal
+):
+    from app.services.capture import sessions
+
+    created = await create(user_client)
+    sid = created["id"]
+    await add(user_client, sid)
+    assert (await user_client.post(f"{URL}/{sid}/complete")).status_code == 200
+
+    async def finish(db, *args):
+        await db.execute(
+            update(CaptureSession).where(CaptureSession.id == sid).values(status=terminal)
+        )
+        await db.commit()
+
+    monkeypatch.setattr(sessions, "stop_items", finish)
+    assert (await user_client.post(f"{URL}/{sid}/cancel")).status_code == 400
+    status = (await user_client.get(f"{URL}/{sid}")).json()
+    assert status["status"] == terminal
+    assert (await db_session.get(Tour, created["tour_id"])).deleted_at is None
+
+
+async def test_cancel_after_unpolled_failed_job_keeps_scene(user_client, db_session, store):
+    created = await create(user_client)
+    sid = created["id"]
+    await add(user_client, sid)
+    result = (await user_client.post(f"{URL}/{sid}/complete")).json()
+    [item] = result["processing"]["items"]
+    await db_session.execute(
+        update(AIJob).where(AIJob.id == item["job_id"]).values(status="failed")
+    )
+    await db_session.commit()
+    assert (await user_client.post(f"{URL}/{sid}/cancel")).status_code == 400
+    assert (await user_client.get(f"{URL}/{sid}")).json()["status"] == "failed"
+    assert await db_session.get(Scene, item["scene_id"])

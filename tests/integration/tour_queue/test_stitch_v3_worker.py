@@ -284,3 +284,41 @@ async def test_phone_replacement_removes_old_gpano_and_gps_but_keeps_owner_field
     }.intersection(saved.capture_meta)
     assert "gps" not in saved.scene_metadata and "exif" not in saved.scene_metadata
     assert saved.scene_metadata["initial_view"]["yaw"] == 72
+
+
+async def test_failed_stitch_commit_removes_both_outputs(
+    committed_session_factory, committed_user, store, tmp_path, monkeypatch
+):
+    from app.schemas.tour_pipeline import StitchV3Quality
+    from app.services.tour_ai.job_registry import NonRetryableJobError
+
+    frames = await put_frames(store, tmp_path / "failed-commit", PREFIX)
+    scene, job_id = await _queued(committed_session_factory, committed_user, frames)
+    original_keys = store.keys(store.private_bucket)
+
+    async def compute(*args):
+        return (
+            StitchV3Quality(
+                width=1024,
+                height=512,
+                frames=12,
+                frames_used=12,
+                main_component_fraction=1,
+                coverage=1,
+                passed=True,
+            ),
+            b"jpeg",
+            b"mask",
+        )
+
+    async def fail(*args):
+        assert store.keys(store.public_bucket)
+        raise NonRetryableJobError("scene changed")
+
+    monkeypatch.setattr(stitch_v3, "_compute", compute)
+    monkeypatch.setattr(stitch_v3, "_finish", fail)
+    assert await _worker(committed_session_factory).run_once()
+    _, job = await _rows(committed_session_factory, scene.id, job_id)
+    assert job.status == "failed" and "scene changed" in job.error_message
+    assert not store.keys(store.public_bucket)
+    assert store.keys(store.private_bucket) == original_keys

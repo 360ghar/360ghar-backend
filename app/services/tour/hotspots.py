@@ -115,6 +115,7 @@ async def create_hotspot(
     """Create a new hotspot in a scene. auto_source is manual unless an AI path passes llm."""
     scene = await get_scene(db, scene_id, user_id)
     _ensure_scene_ownership(scene, user_id, "add hotspots to")
+    await get_owned_live_tour(db, scene.tour_id, user_id, lock=True)
 
     if data.type == HotspotType.navigation:
         await _check_navigation_target(db, scene, data.target_scene_id, user_id)

@@ -234,6 +234,8 @@ class PlanRoom(_Shape):
 class PlanFurniture(_Shape):
     """An owner-placed item. Its floor centre is (x,z), positive yaw turns +Z toward +X."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id: str = Field(min_length=1, max_length=64)
     room_id: str = Field(min_length=1, max_length=64)
     kind: Literal["bed", "sofa", "table", "chair", "cabinet", "counter"]

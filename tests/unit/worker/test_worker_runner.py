@@ -359,6 +359,40 @@ async def test_queue_columns_exist_in_the_test_schema(db_session):
     assert await _worker(db_session)._missing_queue_columns() == []
 
 
+async def test_worker_waits_for_publication_before_recovery_or_claims():
+    # The queue migration already ran. The separate web deployment has not
+    # committed the publication migration yet.
+    db = AsyncMock()
+    db.execute.return_value = [
+        ("ai_jobs", "queue"),
+        ("ai_jobs", "payload"),
+        ("ai_jobs", "lease_until"),
+        ("ai_jobs", "generated_media"),  # A matching name on the wrong table.
+    ]
+    worker = _worker(db)
+    assert await worker._missing_queue_columns() == [
+        "tours.generated_media",
+        "tours.release_generation",
+        "tours.release_manifest",
+        "tours.reviewed_digest",
+        "tours.purge_recheck_at",
+    ]
+    stop = asyncio.Event()
+
+    async def stop_while_waiting(stop_event, seconds):
+        assert seconds == 5.0
+        stop_event.set()
+
+    with (
+        patch.object(Worker, "_sleep", staticmethod(stop_while_waiting)),
+        patch.object(worker, "_recover_quietly") as recover,
+        patch.object(worker, "_claim") as claim,
+    ):
+        await asyncio.wait_for(worker.run_forever(stop), timeout=2)
+    recover.assert_not_awaited()
+    claim.assert_not_awaited()
+
+
 async def test_run_forever_releases_running_jobs_on_stop(db_session, test_user):
     stop = asyncio.Event()
     started = asyncio.Event()

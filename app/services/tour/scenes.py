@@ -129,6 +129,7 @@ async def create_scene(db: AsyncSession, tour_id: str, user_id: int, data: Scene
     """Create a new scene in a tour."""
     tour = await get_tour(db, tour_id, user_id, include_scenes=False)
     _ensure_tour_ownership(tour, user_id, "add scenes to")
+    await get_owned_live_tour(db, tour.id, user_id, lock=True)
 
     # Get max order_index
     max_order_query = select(func.max(Scene.order_index)).where(Scene.tour_id == tour_id)
@@ -167,7 +168,10 @@ async def create_scene(db: AsyncSession, tour_id: str, user_id: int, data: Scene
         capture_meta=data.capture_meta,
     )
 
-    await invalidate_media(db, tour.id)
+    # Empty placeholders are omitted from the viewer. Adding the image later
+    # goes through update_scene's media invalidation.
+    if image_url:
+        await invalidate_media(db, tour.id)
     db.add(scene)
     await db.commit()
 

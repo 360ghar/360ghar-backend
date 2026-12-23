@@ -344,11 +344,24 @@ async def cancel_session(db: AsyncSession, session_id: str, user_id: int) -> dic
     if items:
         tour_id = session.tour_id
         await db.commit()
-        await stop_items(db, items, user_id, tour_id)
+        stopped = await stop_items(db, items, user_id, tour_id)
         session = await get_session(db, session_id, user_id, lock=True)
         if session.status == CaptureSessionStatus.cancelled:
             return await get_session_response(db, session_id, user_id)
+        if session.status in {CaptureSessionStatus.ready, CaptureSessionStatus.failed}:
+            raise BadRequestException(
+                detail=f"Cannot cancel a session in status {session.status.value}"
+            )
         await sync_session_status(db, session)
+        if not stopped and session.status in {
+            CaptureSessionStatus.ready,
+            CaptureSessionStatus.failed,
+        }:
+            # The workers completed first, even if no poll had yet refreshed the session.
+            await db.commit()
+            raise BadRequestException(
+                detail=f"Cannot cancel a session in status {session.status.value}"
+            )
     session.status = CaptureSessionStatus.cancelled
     session.error_message = "Cancelled by user"
     if session.tour_id:

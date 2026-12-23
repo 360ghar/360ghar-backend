@@ -185,3 +185,15 @@ async def test_secrets_are_not_exported(provider):
     for value in (SECRET, settings.TOUR_HOST_API_TOKEN):
         assert value not in repr(settings)
         assert value not in str(settings.model_dump())
+
+
+async def test_transient_recheck_preserves_previous_success(db_session, test_user, provider):
+    dns_answer, cert = provider
+    did, uid, _ = await fixture(db_session, test_user)
+    assert (await domains.verify_domain(db_session, did, uid)).is_verified
+    cert["status"] = "pending"
+    assert (await domains.verify_domain(db_session, did, uid)).is_verified
+    dns_answer.side_effect = dns.exception.Timeout
+    assert not (await domains.verify_domain(db_session, did, uid)).is_verified
+    stored = await db_session.get(CustomDomain, did)
+    assert (stored.verification_status, stored.ssl_status) == ("verified", "active")

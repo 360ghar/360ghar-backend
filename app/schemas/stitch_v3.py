@@ -7,13 +7,15 @@ import math
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, TypeAdapter, field_validator, model_validator
 
 from app.models.enums import CaptureTrackingBackend, SceneProvenance
 from app.schemas.base import WriteModel
 from app.schemas.tour_assets import ALLOWED_FRAME_HOSTS, CaptureMeta, Finite, PanoCoverage
 
 STITCH_V3_MAX_FRAMES = 64
+CaptureModeName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,32}$")]
+CAPTURE_MODE = TypeAdapter(CaptureModeName)
 LEGACY_FRAME_KEYS = {"url", "yaw", "pitch", "roll", "target_index", "low_quality"}
 Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 Dimension = Annotated[int, Field(ge=1, le=32766)]
@@ -161,7 +163,7 @@ class StitchV3Payload(WriteModel):
     scene_id: str = Field(pattern=r"^[0-9A-Za-z][0-9A-Za-z-]{0,35}$")
     tour_id: str = Field(min_length=1, max_length=36)
     frames: list[StitchV3FrameInput] = Field(min_length=2, max_length=STITCH_V3_MAX_FRAMES)
-    capture_meta: CaptureMeta = Field(default_factory=dict)
+    capture_meta: CaptureMeta
     capture_session_id: str | None = None
     room_id: str | None = None
     waypoint_id: str | None = None
@@ -171,6 +173,7 @@ class StitchV3Payload(WriteModel):
     @field_validator("capture_meta")
     @classmethod
     def _bounded(cls, value: dict[str, Any]) -> dict[str, Any]:
+        CAPTURE_MODE.validate_python(value.get("capture_mode"))
         if len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()) > 8192:
             raise ValueError("stitch capture_meta exceeds 8 KiB")
         return value

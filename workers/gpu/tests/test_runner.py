@@ -213,3 +213,10 @@ def test_post_event_retries_transport_errors(job_request):
         response = post_event(_event(job_request), URL, SECRET, client=client, sleep=lambda s: None)
 
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("version", [True, 1.0, "1", 2])
+def test_version_must_be_exact_integer_one(job_request, version):
+    request = _request(job_request, job_type="video_to_world", params={"build_version": version})
+    event = run_job(request, external_id="fc-1")
+    assert event.error and event.error.code == "not_implemented"

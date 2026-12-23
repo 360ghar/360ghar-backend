@@ -495,9 +495,15 @@ async def attach_tour_links(
     from app.services.tour.publication import EMBED, public_gallery_url
 
     preferred = Property.virtual_tour_url == EMBED + Tour.id
+    # Listing cards expose only the link. Do not load manifests, the full
+    # tour row or run a correlated panorama lookup for every card.
+    projection = (
+        select(Property.id, Tour.id, Property.virtual_tour_url)
+        if embed_linked
+        else select(Property.id, Tour, cover_url, Property.virtual_tour_url)
+    )
     result = await db.execute(
-        select(Property.id, Tour, cover_url, Property.virtual_tour_url)
-        .select_from(Property)
+        projection.select_from(Property)
         .outerjoin(
             Tour,
             (Tour.property_id == Property.id)
@@ -516,10 +522,14 @@ async def attach_tour_links(
         )
         .execution_options(populate_existing=True)
     )
-    links = {
-        pid: (tour.id if tour else None, cover(tour, image) if image and tour else None, featured)
-        for pid, tour, image, featured in result.tuples().all()
-    }
+    links: dict[int, tuple[str | None, str | None, str | None]]
+    if embed_linked:
+        links = {pid: (tid, None, raw) for pid, tid, raw in result}
+    else:
+        links = {
+            pid: (tour.id if tour else None, cover(tour, image) if image and tour else None, raw)
+            for pid, tour, image, raw in result
+        }
     for prop in found:
         tour_id, url, featured = links.get(id_of(prop), (None, None, None))
         featured = public_gallery_url(featured, tour_id, embed_linked=embed_linked)

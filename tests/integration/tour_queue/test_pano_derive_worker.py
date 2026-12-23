@@ -164,7 +164,7 @@ async def test_worker_derives_the_scene_and_stores_the_result(
     assert len(store.keys(store.public_bucket)) == 9
 
 
-async def test_worker_fails_a_non_equirect_original_without_retry(
+async def test_worker_rejects_an_overwritten_original_before_decode(
     committed_session_factory, committed_user, store, cloudinary, bg_sessions
 ):
     scene_id, job_id = await _queued_scene(
@@ -181,10 +181,10 @@ async def test_worker_fails_a_non_equirect_original_without_retry(
     scene, job = await _rows(committed_session_factory, scene_id, job_id)
     assert job.status == AIJobStatus.failed.value
     assert job.attempts == 1
-    assert "2:1" in (job.error_message or "")
+    assert "SCENE_IMAGE_REPLACED" in (job.error_message or "")
     assert scene.image_url == ""
     assert scene.is_processed is False
-    assert "2:1" in (scene.processing_error or "")
+    assert "SCENE_IMAGE_REPLACED" in (scene.processing_error or "")
     assert store.keys(store.public_bucket) == []
 
 
@@ -256,6 +256,7 @@ async def test_copy_pending_upload_gets_own_derive_and_prefix(
         duplicate = await db.scalar(select(AIJob).where(AIJob.scene_id == copied.id))
         assert duplicate and duplicate.job_type == "pano_derive"
         assert duplicate.input_ref == main.input_ref and duplicate.cost_credits == 0
+        assert duplicate.payload["original_etag"] == main.payload["original_etag"]
         assert copy.storage_prefix and copy.storage_prefix != PREFIX
         copy2 = await duplicate_tour(db, copy.id, committed_user.id)
         [copied2] = copy2.scenes
@@ -434,3 +435,27 @@ async def test_concurrent_gallery_retries_start_one_new_job(
     left, right = await asyncio.gather(retry(), retry())
     assert left.id == right.id != first_id
     assert left.payload["options"]["blur"] is True
+
+
+async def test_nested_copy_does_not_restore_a_stale_reference_after_purge(
+    committed_session_factory, committed_user, store
+):
+    from datetime import UTC, datetime
+
+    from app.services.tour.tours import duplicate_tour
+
+    factory = committed_session_factory
+    _, main_id = await _queued_scene(factory, committed_user, store, 1024, 512, default_steps=True)
+    async with factory() as db:
+        main = await db.get(AIJob, main_id)
+        copy = await duplicate_tour(db, main.tour_id, committed_user.id)
+        owner = await db.get(Tour, main.tour_id)
+        owner.deleted_at = datetime.now(UTC)
+        [source] = copy.scenes
+        source.assets = None
+        await db.commit()
+        nested = await duplicate_tour(db, copy.id, committed_user.id)
+        [target] = nested.scenes
+        child = await db.scalar(select(AIJob).where(AIJob.scene_id == target.id))
+        assert child and child.input_ref is None
+        assert "original_key" not in child.payload and target.assets is None

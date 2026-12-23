@@ -137,7 +137,7 @@ def furnish(room, cam):
                 if (
                     not sum(
                         1
-                        for (a, b), (c, e) in zip(poly, poly[1:], strict=False)
+                        for (a, b), (c, e) in zip(poly, poly[1:] + poly[:1], strict=True)
                         if (b > zz) != (e > zz) and xx < a + (zz - b) * (c - a) / (e - b)
                     )
                     % 2

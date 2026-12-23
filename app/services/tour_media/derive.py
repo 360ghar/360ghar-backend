@@ -63,6 +63,7 @@ from app.services.r2 import (
     get_object_store,
     keys,
 )
+from app.services.r2.service import ObjectChangedError
 from app.services.storage.processing import (
     SCENE_WEB_MAX_DIMENSION,
     derive_cloudinary_variants,
@@ -75,6 +76,7 @@ from app.services.tour_media.copies import resolve_copy
 from app.services.tour_media.media_target import (
     SceneImageReplacedError,
     apply_scene_updates,
+    can_discard_revision,
     check_image,
     lock_media_job,
 )
@@ -347,9 +349,13 @@ async def _load_target(ctx: JobContext, scene_id: str, original_key: str) -> tup
     return str(tour_id), str(prefix)
 
 
-async def _read_original(store: ObjectStore, key: str) -> bytes:
+async def _read_original(store: ObjectStore, key: str, etag: str | None = None) -> bytes:
     try:
-        return await store.get_bytes(store.private_bucket, key, max_bytes=MAX_ORIGINAL_BYTES)
+        return await store.get_bytes(
+            store.private_bucket, key, max_bytes=MAX_ORIGINAL_BYTES, if_match=etag
+        )
+    except ObjectChangedError as exc:
+        raise NonRetryableJobError("SCENE_IMAGE_REPLACED: The approved original changed.") from exc
     except ObjectNotFoundError as exc:
         raise NonRetryableJobError(f"The original {key} is not in storage.") from exc
     except ObjectTooLargeError as exc:
@@ -382,8 +388,13 @@ async def _discard_outputs(
         return
     folder = f"{CLOUDINARY_ROOT}/tours/{tour_id}/scenes/{scene_id}"
     for public_id in (f"{folder}/web/{rev}_web", f"{folder}/thumbnail/{rev}_thumb"):
-        if not await in_media_thread(cloudinary.delete_file, public_id):
-            logger.warning("pano_derive: could not delete Cloudinary asset %s", public_id)
+        try:
+            if not await in_media_thread(cloudinary.delete_file, public_id):
+                logger.warning("pano_derive: could not delete Cloudinary asset %s", public_id)
+        except Exception:
+            logger.warning(
+                "pano_derive: Cloudinary cleanup failed for %s", public_id, exc_info=True
+            )
 
 
 def _merged_assets(stored: Any, new: dict[str, Any]) -> dict[str, Any]:
@@ -563,7 +574,7 @@ async def _derive(ctx: JobContext, scene_id: str, original_key: str) -> dict[str
     base = keys.scene_public_base(prefix, scene_id, rev)
     await _report_progress(ctx, 5)
 
-    data = await _read_original(store, original_key)
+    data = await _read_original(store, original_key, ctx.payload.get("original_etag"))
     size_bytes = len(data)
     source = await in_media_thread(_decode, data)
     del data
@@ -611,6 +622,7 @@ async def derive_scene_from_image(
     image: Image.Image,
     intake: intake.IntakeInfo,
     scene_updates: dict[str, Any] | None,
+    attachments: dict[str, bytes] | None = None,
 ) -> PanoDeriveResult:
     """Write one revision. The caller owns the decoded image and the memory slot."""
     ctx = replace(ctx, payload={**ctx.payload, "scene_updates": scene_updates})
@@ -621,30 +633,57 @@ async def derive_scene_from_image(
     await _report_progress(ctx, 30)
     if settings.ENVIRONMENT == "production" and not settings.TOUR_MEDIA_ORIGIN_LOCKED:
         raise NonRetryableJobError("Private delivery origin is not configured.")
-    if settings.TOUR_MEDIA_ORIGIN_LOCKED:
-        cloudinary = None
-        web = await _managed_variants(store, image, base)
-    else:
-        cloudinary = get_cloudinary_service()
-        web = await in_media_thread(_cloudinary_variants, cloudinary, image, tour_id, scene_id, rev)
-    await _report_progress(ctx, 40)
-    public = await _upload_public_files(ctx, store, image, base, intake.coverage)
-    written = await _write_scene(
-        ctx=ctx,
-        scene_id=scene_id,
-        original=original,
-        web=web,
-        public=public,
-        base_url=store.public_url(base),
-        info=intake,
-    )
-    if not written:
-        await _discard_outputs(
-            store, cloudinary, tour_id=tour_id, scene_id=scene_id, base=base, rev=rev
+    cloudinary = None
+    try:
+        for name, data in (attachments or {}).items():
+            await store.put_bytes(
+                store.public_bucket,
+                f"{base}/{name}",
+                data,
+                content_type="image/png",
+                cache_control=PUBLIC_CACHE_CONTROL,
+            )
+        if settings.TOUR_MEDIA_ORIGIN_LOCKED:
+            web = await _managed_variants(store, image, base)
+        else:
+            cloudinary = get_cloudinary_service()
+            web = await in_media_thread(
+                _cloudinary_variants, cloudinary, image, tour_id, scene_id, rev
+            )
+        await _report_progress(ctx, 40)
+        public = await _upload_public_files(ctx, store, image, base, intake.coverage)
+        written = await _write_scene(
+            ctx=ctx,
+            scene_id=scene_id,
+            original=original,
+            web=web,
+            public=public,
+            base_url=store.public_url(base),
+            info=intake,
         )
-        raise NonRetryableJobError(
-            "The scene or its tour was deleted while the panorama was processed."
-        )
+        if not written:
+            raise NonRetryableJobError(
+                "The scene or its tour was deleted while the panorama was processed."
+            )
+    except (Exception, asyncio.CancelledError):
+        # A replay of this job can still reference a previously committed
+        # revision. Never delete that revision or one a live copy is using.
+        try:
+            async with get_bg_session_factory()() as db:
+                # Hold the job lock through deletion to exclude a retry.
+                allowed = await can_discard_revision(db, ctx)
+                used = await db.scalar(
+                    select(Scene.id)
+                    .where(Scene.vr_url == store.public_url(f"{base}/vr.jpg"))
+                    .limit(1)
+                )
+                if allowed and not used:
+                    await _discard_outputs(
+                        store, cloudinary, tour_id=tour_id, scene_id=scene_id, base=base, rev=rev
+                    )
+        except Exception:
+            logger.warning("Could not check or clean unused revision %s", rev, exc_info=True)
+        raise
     logger.info(
         "pano_derive: scene %s derived (%dx%d, %d tiles)",
         scene_id,

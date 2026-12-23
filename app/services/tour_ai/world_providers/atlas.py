@@ -35,7 +35,7 @@ from app.models.enums import (
     WorldStatus,
 )
 from app.models.tour_v2 import TourWorld
-from app.models.tours import AIJob
+from app.models.tours import AIJob, Tour
 from app.schemas.tour_builds import AtlasDraft
 from app.services.r2 import get_object_store, keys
 from app.services.tour.delivery import register_generated
@@ -386,15 +386,19 @@ async def run_atlas(ctx: JobContext) -> None:
     body = AtlasDraft.model_validate(ctx.payload["body"])
     factory = get_bg_session_factory()
     store = get_object_store()
+
+    async def verify_inputs(tour: Tour) -> None:
+        for source in body.input_keys:
+            info = await require_stored_upload(store, tour, source, TourUploadKind.capture_frame)
+            if not info.etag or info.etag != ctx.payload.get("versions", {}).get(source):
+                raise NonRetryableJobError("Selected photo changed")
+
     async with factory() as db:
         tour = await get_owned_live_tour(db, ctx.tour_id, ctx.user_id)
         if tour.status != TourStatus.draft or not tour.storage_prefix:
             raise NonRetryableJobError("Missing draft")
         key = keys.job_key(tour.storage_prefix, ctx.job_id, "world.spz")
-        for source in body.input_keys:
-            info = await require_stored_upload(store, tour, source, TourUploadKind.capture_frame)
-            if not info.etag or info.etag != ctx.payload.get("versions", {}).get(source):
-                raise NonRetryableJobError("Selected photo changed")
+        await verify_inputs(tour)
         await db.rollback()
         try:
             photos = []
@@ -439,6 +443,9 @@ async def run_atlas(ctx: JobContext) -> None:
         )
         if not world or tour.status != TourStatus.draft:
             raise NonRetryableJobError("Draft no longer exists")
+        # A presigned PUT can outlive the initial check. Only materialize the
+        # result if every selected still matches the owner-approved version.
+        await verify_inputs(tour)
         await store.put_bytes(
             store.private_bucket, key, spz, content_type="application/octet-stream"
         )

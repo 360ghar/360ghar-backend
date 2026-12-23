@@ -28,7 +28,9 @@ async def test_parallel_complete_makes_one_job_set(committed_session_factory, co
             return await sessions.create_session(
                 db,
                 user,
-                CaptureSessionCreate(title="Parallel attempt"),
+                CaptureSessionCreate.model_validate(
+                    {"title": "Parallel attempt", "capture_meta": {"capture_mode": "quick"}}
+                ),
                 idempotency_key="same-attempt",
             )
 

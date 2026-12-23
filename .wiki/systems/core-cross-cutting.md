@@ -12,7 +12,7 @@ app/core/
 ├── auth.py              # Supabase token verification, admin user ops
 ├── jwt_verification.py  # Local JWKS-based JWT verification + token cache
 ├── database.py          # Async engine, bg engine, session factories, Base
-├── http.py              # 4 shared httpx.AsyncClient singletons
+├── http.py              # 5 shared httpx.AsyncClient singletons
 ├── sse.py               # SSEEventBus per-user pub/sub
 ├── logging.py           # Structured logging, request ID context var, filters
 ├── db_resilience.py     # Transient error detection + retry-with-rollback
@@ -32,7 +32,7 @@ app/core/
 | `verify_jwt_locally` | `app/core/jwt_verification.py` | Verify JWT signature/claims via cached JWKS, avoiding per-request HTTP |
 | `engine` / `bg_engine` | `app/core/database.py` | Main and background async engines, bounded QueuePool by default (NullPool opt-in via `DB_USE_NULL_POOL`) |
 | `AsyncSessionLocal` / `AsyncSessionLocalBG` | `app/core/database.py` | Session factories for request and background work |
-| Shared httpx clients | `app/core/http.py` | `get_scraper_client`, `get_blog_client`, `get_general_client`, `get_supabase_auth_http_client` |
+| Shared httpx clients | `app/core/http.py` | `get_scraper_client`, `get_blog_client`, `get_general_client`, `get_tour_host_client`, `get_supabase_auth_http_client` |
 | `Flatmates realtime publisher` | `app/services/flatmates/realtime.py` | Supabase private Broadcast publisher with after-commit queue |
 | `SSEEventBus` / `sse_bus` | `app/core/sse.py` | Legacy per-user pub/sub for non-flatmates streaming surfaces |
 | `execute_with_transient_retry` | `app/core/db_resilience.py` | One retry with rollback on transient DB errors; fast-fail on pool exhaustion |
@@ -68,13 +68,14 @@ graph TD
 
 ### Shared HTTP clients
 
-`app/core/http.py` provides four lazily-created `httpx.AsyncClient` singletons for connection reuse. Creating a fresh client per request allocates a new SSL context, DNS resolver, and connection pool, then tears it all down — the shared clients avoid that. Per-request `timeout=` overrides the client default.
+`app/core/http.py` provides five lazily-created `httpx.AsyncClient` singletons for connection reuse. Creating a fresh client per request allocates a new SSL context, DNS resolver, and connection pool, then tears it all down — the shared clients avoid that. Per-request `timeout=` overrides the client default.
 
 | Client | Default timeout | Max connections | Keepalive | Used by |
 |---|---|---|---|---|
 | scraper | 60s | 10 | 3 | data-hub scrapers, jamabandi |
 | blog | 120s | 5 | 2 | Perplexity, SerpAPI |
-| general | 60s | 5 | 2 | image downloads, geocoding, OAuth metadata |
+| general | 60s | 20 | 10 | image downloads, geocoding, OAuth metadata |
+| tour_host | 4s | 10 | 3 | Branded tour certificate checks. Direct connections only. Ignore environment proxies and reject redirects. |
 | supabase_auth_http | 10s | 10 | 5 | token verification, admin user ops |
 
 `close_all_clients()` is called from lifespan shutdown. Services must use these clients instead of creating ephemeral `async with httpx.AsyncClient()` blocks.
@@ -129,7 +130,7 @@ The agent chat stream (`POST /api/v1/agent/chat`, `/agent/chat-public`) emits ty
 | `app/core/auth.py` | Supabase token verification, `AuthFailureReason`, admin user ops |
 | `app/core/jwt_verification.py` | Local JWKS verification, token cache |
 | `app/core/database.py` | Engines, session factories, `Base`, pool choice and budget validation |
-| `app/core/http.py` | Four shared httpx clients |
+| `app/core/http.py` | Five shared httpx clients |
 | `app/core/sse.py` | `SSEEventBus` per-user pub/sub |
 | `app/core/logging.py` | Request ID context, filters, formatters |
 | `app/core/db_resilience.py` | Transient error detection + retry |

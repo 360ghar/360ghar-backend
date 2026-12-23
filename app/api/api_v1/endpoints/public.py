@@ -222,12 +222,10 @@ async def track_tour_event(
     user_agent = request.headers.get("user-agent", "")
     session_id = _viewer_session(request, payload.session_id)
     event_type = payload.event_type.value
-    if payload.share_code and event_type == "session_start" and payload.session_id:
+    if payload.share_code and event_type == "session_start" and session_id:
         from app.services.tour.sharing import record_open
 
-        await record_open(
-            db, tour.id, payload.share_code, payload.release_generation, payload.session_id
-        )
+        await record_open(db, tour.id, payload.share_code, payload.release_generation, session_id)
         event_data.pop("referrer", None)
 
     try:

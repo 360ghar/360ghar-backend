@@ -1,19 +1,46 @@
-# 360 Tours v2 Phase 1 — Backend and worker
+# 360 Tours v2 — Backend and worker
 
-[Draft PR #68](https://github.com/360ghar/360ghar-backend/pull/68) · [Implementation plan](superpowers/plans/2026-12-17-tours-v2-p1-stitch-upload-assembly.md) · [All six repositories](https://github.com/360ghar/360-tours/blob/tours-v2/docs/TOURS_V2_HANDOFF.md)
+[PR #68](https://github.com/360ghar/360ghar-backend/pull/68) · [Implementation plan](superpowers/plans/2026-12-17-tours-v2-p1-stitch-upload-assembly.md) · [All six repositories](https://github.com/360ghar/360-tours/blob/tours-v2/docs/TOURS_V2_HANDOFF.md)
 
-Checkpoint on 2026-12-23. The draft includes main through `64e6bed`.
+Checkpoint on 2026-12-23 before merge. The checks below distinguish the
+Phase 1 baseline from the release that also includes publication.
 Continue on `tours-v2` against `main`. Read the plan, check `git status -sb`
 and `git log -5 --oneline`, and compare the local HEAD with the live PR.
 Keep later edits. Update this checklist as you complete each step.
 
 ## Where to resume
 
-The owner approved the read-only production preview. The Cloud connection
-closed before the migration script could read the ledger. No migrations ran.
-Retry the preview from a network with access to the approved pooler. The
-diff against main adds only `20261217000200_tour_request_keys.sql`. The
-production backlog remains unknown.
+The approved read-only production preview on 2026-12-23 matched all
+82 ledger entries to 84 local migrations. No migrations ran. These two
+files were pending, in this order.
+
+1. [20261217000200_tour_request_keys.sql](../supabase/migrations/20261217000200_tour_request_keys.sql) adds request receipts.
+2. [20261218000000_tour_publication.sql](../supabase/migrations/20261218000000_tour_publication.sql) adds review and release fields, share-link tracking and the media purge retry marker.
+
+A prior local Phase 1 check predated the publication migration. Compare
+a fresh read-only preview with the current checkout before rollout.
+Report and investigate unexpected versions before any schema write.
+
+### Client contracts
+
+- Supply the measured `capture_meta.capture_mode` when sending session
+  metadata. Older session responses may omit it. Complete a session
+  without a stored mode by sending `capture_mode` on completion.
+  Calibrated stitching requires the actual mode. Legacy URL frames
+  may omit it.
+- For a private floor plan, finish the owner's `floor_plan` upload and
+  set `image_url` to `r2://` followed by that upload's key. Render the
+  protected preview returned to the owner. Never publish a private
+  key, signed upload URL or authenticated preview.
+- Reuse the same optional `Idempotency-Key` with unchanged input after a
+  lost response from `POST /ai/tours/generate` with `assembly=v2` or
+  `POST /tours/{tour_id}/floor-plans/{floor_plan_id}/analyze`.
+  A new user action gets a new key.
+- Publication reviews the managed media synchronously. An admin
+  decision must match the authenticated preview revision. The owner
+  publishes after approval. See [publication and revocation](tours-v2.md#phase-2-publication-and-revocation).
+
+### Release checks
 
 - [x] Protect floor plan confirmation against concurrent replacements.
       The web client supplies the reviewed timestamp. The server checks
@@ -26,22 +53,18 @@ production backlog remains unknown.
 - [x] Address the 14 independent review findings. Retain corrected or cleared
       map positions on duplicate. Queue a free derive for each copied pending
       scene. The public world-create route accepts ready files only.
-- [x] Check the additive [request receipt migration](../supabase/migrations/20261217000200_tour_request_keys.sql)
-      against a **local** ledger of 80 versions. The preview listed only
-      this migration. The ledger stayed at 80.
-- [ ] Confirm that the approved read-only connection is available. Check
-      how the script reads environment variables before running
-      `uv run python scripts/run_supabase_migrations.py --dry-run --env .env.dev`
-      from this PR. Use the approved Cloud binding if the file is absent.
-      Never expose credentials. Show the actual pending filenames to the
-      owner. Stop on any unexpected difference. Do not apply migrations.
+- [x] Confirm the production ledger read-only. The two pending files
+      above match the migration diff against `main`. Keep credentials
+      private. Never run the test suite against a hosted database.
 - [ ] Confirm the private and public R2 settings for both Railway services
-      with the owner. They were absent from the last variable-name check.
-      Uploads can return 503 until configured. Do not choose buckets or a host.
+      with the owner. Uploads can return 503 until configured. Check
+      origin isolation and retain `TOUR_RELEASE_MODE=blocked` until the
+      publication and revocation checks pass.
 - [ ] After a contract change, regenerate the schema, sync the four web clients,
       compare their copies byte for byte, and check the mobile DTOs and fixtures.
-      Keep revocation of public media on unpublish and restoration on republish
-      open for Phase 2. A 404 on a tour does not prove its file URLs are revoked.
+- [ ] Confirm that unpublish revokes each old generation URL and
+      republish issues a fresh generation. Test the file paths separately
+      from the public tour endpoint.
 
 ## Evidence and repeat checks
 
@@ -84,8 +107,11 @@ in its pre-deploy command. Both web and worker redeploy on a main push.
 Check both startup logs with `railway logs -d -n 300` for each service.
 Require `https://api.360ghar.com/health` to say `healthy`, plus HTTP 200
 for `/ready` and `/api/v1/properties?limit=1`. If the rollout fails, follow
-the owner's immediate rollback instruction in section 8 of the brief
-(`git revert -m 1 <merge>`), then investigate before releasing clients.
+the owner's immediate rollback instruction in section 8 of the brief.
+Use `git revert <squash-commit>` for a single-parent squash commit.
+Reserve `git revert -m 1 <merge>` for a two-parent merge commit.
+Reverting code leaves applied migrations in place. Investigate before
+releasing clients.
 
 ## Before merge
 
@@ -94,5 +120,6 @@ the owner's immediate rollback instruction in section 8 of the brief
       A draft can skip automated review. Request review when the work is ready.
 - [ ] After all Phase 1 work, rerun the checks independently and send the results
       to the maintainer of `360-tours/docs/VERIFICATION_LOG.md` for the phase report.
-- [ ] Obtain approval for this merge at the reviewed commit.
+- [ ] Confirm the reviewed commit satisfies the owner’s squash-merge
+      instruction and the repository’s required checks and approvals.
       Keep live service calls, deployments and store actions out of local tests.

@@ -682,10 +682,19 @@ async def _move_and_read_links(db, tid, uid, scene_id, x, z):
 
 
 @pytest.mark.parametrize(
-    "change", ["success", "stale", "stale_pending", "missing", "removed_world", "no_draft"]
+    "change",
+    [
+        "success",
+        "cancel_during_probe",
+        "stale",
+        "stale_pending",
+        "missing",
+        "removed_world",
+        "no_draft",
+    ],
 )
 async def test_render_confirm_and_materialize(
-    committed_session_factory, committed_user, store, backend, gpu_env, change
+    committed_session_factory, committed_user, store, backend, gpu_env, change, monkeypatch
 ):
     from app.core.exceptions import ConflictException
     from app.models.enums import PlanSource, SceneProvenance, WorldStatus
@@ -771,7 +780,28 @@ async def test_render_confirm_and_materialize(
         result={"outputs": outputs},
     )
     async with factory() as db:
-        assert (await apply_gpu_event(db, event)).applied
+        probes = []
+        head = store.head
+
+        async def checking_head(bucket, key):
+            assert not db.in_transaction()
+            probes.append(key)
+            if change == "cancel_during_probe" and len(probes) == 1:
+                async with factory() as other:
+                    row = await other.get(AIJob, receipt.job_id, with_for_update=True)
+                    row.status = "cancelled"
+                    await other.commit()
+            return await head(bucket, key)
+
+        monkeypatch.setattr(store, "head", checking_head)
+        outcome = await apply_gpu_event(db, event)
+        if change == "cancel_during_probe":
+            assert probes and not outcome.applied and outcome.status == "cancelled"
+            assert not await db.scalar(select(Scene).where(Scene.tour_id == tid))
+            return
+        if change == "success":
+            assert probes
+        assert outcome.applied
         assert not (await apply_gpu_event(db, event)).applied
         world = await db.get(TourWorld, receipt.world_id)
         rooms = list(await db.scalars(select(Scene).where(Scene.tour_id == tid)))
@@ -915,6 +945,18 @@ async def test_stage_room_retains_original(
         await db.commit()
     async with factory() as db:
         body = StageRoom(scene_id=sid, consent=True, mode="stage", style="minimal")
+        from app.core.exceptions import ConflictException
+        from app.services.r2 import ObjectInfo
+
+        with (
+            patch.object(
+                store, "head", return_value=ObjectInfo(key, 24 * 1024**2 + 1, "image/jpeg", "etag")
+            ),
+            pytest.raises(ConflictException),
+        ):
+            await staging.submit(db, tid, committed_user.id, body, "too-large")
+        await db.rollback()
+        assert not await db.scalar(select(AIJob.id).where(AIJob.scene_id == sid))
         jid = await staging.submit(db, tid, committed_user.id, body, "same")
         assert await staging.submit(db, tid, committed_user.id, body, "same") == jid
     assert await _worker(factory, (AIJobQueue.cpu,)).run_once()
@@ -1025,6 +1067,7 @@ async def test_video_forward_motion_and_yaw_match_the_plan(
             ),
             "walk",
         )
+    assert (await _job(factory, receipt.job_id)).input_ref == key
     assert await _worker(factory).run_once()
     outputs = {}
     for out in backend.submitted[-1].outputs:

@@ -14,8 +14,9 @@ user ID from the token. A user can see only their own sessions.
    needs a new key. POST /api/v1/tours has the same retry rule.
 3. POST a title and the optional description, plan, device_info, capture_meta
    and location. The response gives an id and a tour_id. Send the actual
-   capture mode, lens and pose source in capture_meta. The server has no
-   default mode. The client selects a mode for each capture. The compact
+   capture mode, lens and pose source in capture_meta. When supplied,
+   capture_meta must include capture_mode. A title-only request remains
+   valid. Supply its mode when completing the session. The compact
    JSON object with capture_meta and device_info can use up to 7800 UTF-8
    bytes on create. Leave room for the server's measurements.
 4. Supply tour_id for an existing tour that the user owns. Otherwise the
@@ -66,6 +67,9 @@ cursor and include_total to filter and page the list. GET
       }
     }
 
+Frame metadata retains the legacy capture_mode default of multi_yaw.
+It never supplies the session mode or the calibrated stitch mode.
+
 Use exactly one frame source. A private r2_key must belong to the
 session's tour and exist in storage. A foreign key returns 404 and a
 missing object returns 409. A legacy media_file_id must belong to the
@@ -78,9 +82,14 @@ network retries. The first frame advances draft to capturing.
 
 ## Complete and follow the jobs
 
-POST `/api/v1/capture-sessions/{id}/complete` without a body to add scenes.
+POST `/api/v1/capture-sessions/{id}/complete` without a body to add scenes
+when the session has a mode. For a session created without a mode,
+supply the selected mode in the body, e.g. `{"capture_mode":"arkit_main"}`.
+Omitting it returns 400 `CAPTURE_MODE_REQUIRED` before charging. A mode
+already set on the session cannot be changed during completion.
 To replace a scene, supply a replace array of room_id, waypoint_id and
-scene_id objects. Use each scene and waypoint only once. The old scene
+scene_id objects. Each target must be a stitchable waypoint.
+Use each scene and waypoint only once. The old scene
 image remains visible until the final job succeeds.
 
 The service groups frames by room and waypoint. Each group needs 2 to

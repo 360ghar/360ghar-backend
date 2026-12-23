@@ -98,7 +98,7 @@ def validate_layout(plan: PlanModelData) -> None:
         for items in (plan.rooms, plan.walls, plan.openings)
     ):
         raise ValueError("Repeated room, wall or opening identifier")
-    rooms = {r.id: r.polygon for r in plan.rooms}
+    rooms = {r.id: simple(r.polygon) for r in plan.rooms}
     for item in plan.furniture or []:
         if not furniture_fits(item, rooms[item.room_id]):
             raise ValueError("Furniture must fit inside its room")
@@ -127,15 +127,20 @@ def validate_plan(plan: PlanModelData, area: float | None = None) -> PlanModelDa
     total = 0.0
     boundaries = set()
     for room in plan.rooms:
-        p = simple(room.polygon)
+        # validate_layout already checked the polygon for intersections.
+        p = room.polygon
+        if p[-1] == p[0]:
+            p = p[:-1]
         boundary = frozenset(p)
-        if len(p) >= 500 or boundary in boundaries:
+        if len(p) > 500 or boundary in boundaries:
             raise ValueError("Duplicate room or too many polygon corners")
         boundaries.add(boundary)
         value = abs(signed_area(p))
         if room.area_m2 is not None and abs(value - room.area_m2) > 0.10 * room.area_m2:
             raise ValueError("A room differs from its area by more than 10%")
-        room.polygon = p + [p[0]]
+        # The wire format accepts 500 points. At the limit, close the last
+        # edge implicitly so the normalized plan can still round-trip.
+        room.polygon = p if len(p) == 500 else p + [p[0]]
         room.area_m2 = value
         total += value
     expected = area or plan.declared_carpet_area_m2

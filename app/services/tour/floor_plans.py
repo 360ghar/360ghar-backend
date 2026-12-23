@@ -11,14 +11,21 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import (
+    BadRequestException,
+    ConflictException,
+    NotFoundException,
+    ValidationException,
+)
 from app.core.logging import get_logger
-from app.models.enums import HotspotType
-from app.models.tours import FloorPlan
+from app.models.enums import HotspotType, TourUploadKind
+from app.models.tours import FloorPlan, Tour
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 from app.schemas.tour import FloorPlanCreate, FloorPlanMarkerIn, FloorPlanUpdate
 from app.services.cloudinary import get_cloudinary_service
-from app.services.tour.delivery import restore_owner_media
+from app.services.r2 import get_object_store, keys
+from app.services.r2.service import ObjectChangedError
+from app.services.tour.delivery import register_generated, restore_owner_media
 from app.services.tour.floorplan_layout import RoomInput, build_floor_plan_image
 from app.services.tour.helpers import _ensure_tour_ownership, get_owned_live_tour
 from app.services.tour.tours import get_tour
@@ -88,18 +95,76 @@ async def get_floor_plan(
     return floor_plan
 
 
+async def _read_plan(db: AsyncSession, tid: str, uid: int, value: str) -> tuple[str, bytes] | None:
+    """Validate the private upload before taking any write locks."""
+    if not value.startswith("r2://"):
+        return None
+    from app.services.tour_ai.parse_plan import clean_image
+    from app.services.tour_media.uploads import require_stored_upload
+
+    source = await get_owned_live_tour(db, tid, uid)
+    store = get_object_store()
+    key = value[5:]
+    info = await require_stored_upload(store, source, key, TourUploadKind.floor_plan)
+    if not info.etag or info.etag.startswith("W/") or not source.storage_prefix:
+        raise ConflictException("Upload the floor plan again to confirm its version.")
+    if info.size_bytes > 16 * 1024**2:
+        raise ValidationException("Use a floor plan image up to 16 MiB.")
+    try:
+        raw = await store.get_bytes(
+            store.private_bucket, key, max_bytes=16 * 1024**2, if_match=info.etag
+        )
+        clean = await asyncio.to_thread(clean_image, raw, info.content_type or "")
+    except ObjectChangedError as exc:
+        raise ConflictException("The floor plan changed. Upload it again.") from exc
+    except ValueError as exc:
+        raise ValidationException("Use a valid JPEG, PNG or WebP floor plan.") from exc
+    return source.storage_prefix, clean
+
+
+async def _attach_plan(db: AsyncSession, tour: Tour, source: tuple[str, bytes]) -> str:
+    """Save a fresh private delivery raster outside the presigned upload path.
+
+    The owner-scoped tour lock serializes this final put with owner deletion.
+    A retry or a later PUT to the ticket cannot replace the approved pixels.
+    """
+    prefix, clean = source
+    if prefix != tour.storage_prefix:
+        raise ConflictException("The tour changed. Refresh it and upload the plan again.")
+    store = get_object_store()
+    key = keys.job_key(prefix, uuid4().hex, "floor-plan.jpg")
+    await store.put_bytes(store.private_bucket, key, clean, content_type="image/jpeg")
+    url = register_generated(tour, key)
+    # invalidate_media reloads the row with populate_existing, even in a no-autoflush session.
+    await db.flush([tour])
+    return url
+
+
+async def _locked_plan(db: AsyncSession, plan: FloorPlan, user_id: int) -> Tour:
+    tour = await get_owned_live_tour(db, plan.tour_id, user_id, lock=True)
+    current = await db.scalar(
+        select(FloorPlan)
+        .where(FloorPlan.tour_id == tour.id, FloorPlan.id == plan.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if current is None:
+        raise NotFoundException(detail="Floor plan not found")
+    return tour
+
+
 async def create_floor_plan(
     db: AsyncSession, tour_id: str, user_id: int, data: FloorPlanCreate
 ) -> FloorPlan:
     """Create a new floor plan for a tour."""
-    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
-    _ensure_tour_ownership(tour, user_id, "add floor plans to")
+    source = await _read_plan(db, tour_id, user_id, data.image_url)
+    tour = await get_owned_live_tour(db, tour_id, user_id, lock=True)
 
     # Convert markers to list of dicts
     markers_data = [m.model_dump() for m in data.markers] if data.markers else []
 
     restore_owner_media(tour_id, {"image_url": data.image_url})
-    image_url = data.image_url
+    image_url = await _attach_plan(db, tour, source) if source else data.image_url
     if not ValidationUtils.is_absolute_url(image_url):
         logger.warning("Non-absolute floor plan image URL provided: %s", image_url)
 
@@ -134,11 +199,13 @@ async def update_floor_plan(
     floor_plan = await get_floor_plan(db, floor_plan_id, user_id, tour_id=tour_id)
 
     update_data = data.model_dump(exclude_unset=True)
+    source = await _read_plan(db, floor_plan.tour_id, user_id, update_data.get("image_url", ""))
+    tour = await _locked_plan(db, floor_plan, user_id)
     if "image_url" in update_data:
         from app.services.tour.publication import invalidate_media
 
-        await get_owned_live_tour(db, floor_plan.tour_id, user_id, lock=True)
-        await db.refresh(floor_plan, attribute_names=["image_url"], with_for_update=True)
+        if source:
+            update_data["image_url"] = await _attach_plan(db, tour, source)
         restore_owner_media(floor_plan.tour_id, update_data, {"image_url": floor_plan.image_url})
         if update_data["image_url"] != floor_plan.image_url:
             await invalidate_media(db, floor_plan.tour_id)
@@ -171,6 +238,7 @@ async def update_floor_plan_markers(
     """Update only the markers of a floor plan."""
     floor_plan = await get_floor_plan(db, floor_plan_id, user_id, tour_id=tour_id)
 
+    await _locked_plan(db, floor_plan, user_id)
     floor_plan.markers = markers
     await db.commit()
     await db.refresh(floor_plan)
@@ -190,6 +258,7 @@ async def delete_floor_plan(
 
     from app.services.tour.publication import invalidate_media
 
+    await _locked_plan(db, floor_plan, user_id)
     await invalidate_media(db, floor_plan.tour_id)
     await db.delete(floor_plan)
     await db.commit()

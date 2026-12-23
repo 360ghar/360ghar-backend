@@ -721,8 +721,33 @@ async def apply_gpu_event(db: AsyncSession, event: GpuEvent) -> GpuEventOutcome:
     try:
         result = await _job_result(db, job, event)
         if (job.payload or {}).get("params", {}).get("build_version") == 1:
-            from app.services.tour_ai.builds import materialize
+            from app.services.tour_ai.builds import materialize, validate_output_objects
 
+            # Release the read transaction before network I/O. A cancellation,
+            # duplicate completion or redispatch can win while the probes run.
+            payload = job.payload or {}
+            identity = (job.user_id, job.tour_id, job.job_type, job.attempts)
+            await db.rollback()
+            await validate_output_objects(payload, result)
+            current = await db.scalar(
+                select(AIJob)
+                .where(AIJob.id == job_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if current is None:
+                await db.rollback()
+                raise GpuJobNotFoundError()
+            if (
+                current.status != _PROCESSING
+                or current.queue != AIJobQueue.gpu
+                or current.external_id != stored
+                or (current.user_id, current.tour_id, current.job_type, current.attempts)
+                != identity
+                or current.payload != payload
+            ):
+                return await _outcome(db, job_id, False)
+            job = current
             await materialize(db, job, result)
         hook = GPU_COMPLETION_HOOKS.get(job.job_type)
         if hook is not None:

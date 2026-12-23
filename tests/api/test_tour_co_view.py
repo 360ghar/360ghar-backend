@@ -211,3 +211,19 @@ async def test_release_ownership_scene_and_unpublish(db_session, test_user, stor
     await unpublish_tour(db_session, t.id, test_user.id)
     with pytest.raises(co_view.Denied):
         await co_view._release(t.id, sid)
+
+
+async def test_heartbeat_keeps_idle_host_and_viewer_connected(room, monkeypatch):
+    elapsed = 0
+    monkeypatch.setattr(co_view, "monotonic", lambda: elapsed)
+    async with connect(type="host", token="secret", scene_id="a") as host:
+        ready = await host.read()
+        async with connect(type="join", invite=ready["invite"]) as viewer:
+            assert await viewer.read() == {"type": "scene", "scene_id": "a"}
+            for _ in range(9):
+                elapsed += 20
+                for socket in (host, viewer):
+                    socket.write(type="ping")
+                    assert await socket.read() == {"type": "pong"}
+            host.write(type="scene", scene_id="b")
+            assert await host.read() == await viewer.read() == {"type": "scene", "scene_id": "b"}

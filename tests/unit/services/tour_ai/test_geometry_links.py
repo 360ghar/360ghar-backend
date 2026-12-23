@@ -82,3 +82,12 @@ def test_public_key_requires_the_media_origin_and_exact_tour_path():
         assert public_key_from_url(bad + key, base) is None
     for tail in ("?other=1", "#fragment", "/../x", "/%2e%2e/x", "\\x"):
         assert public_key_from_url(f"{base}/{key}{tail}", base) is None
+
+
+def test_public_media_keys_need_a_resource_below_the_revision_or_world():
+    base = "https://media.test/base"
+    root = "t/0123456789abcdef01234567/"
+    for path in ("worlds/model", "scenes/s1", "scenes/s1/rev"):
+        assert public_key_from_url(f"{base}/{root}{path}", base) is None
+    for path in ("worlds/model/room.sog", "scenes/s1/r/tiles", "scenes/s1/r/vr.jpg"):
+        assert public_key_from_url(f"{base}/{root}{path}", base) == root + path

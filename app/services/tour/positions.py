@@ -11,7 +11,6 @@ from app.config import settings
 from app.core.exceptions import SceneNotFoundException
 from app.models.enums import HotspotAutoSource, HotspotType
 from app.models.tours import Hotspot, Scene
-from app.schemas.tour import ai_hotspot_position
 from app.schemas.tour_assets import ScenePosition
 from app.schemas.tour_geo import (
     ScenePositionsConfirm,
@@ -57,6 +56,7 @@ def _response(scenes: Iterable[Scene]) -> ScenePositionsResponse:
 async def recompute_geometry_hotspots(
     db: AsyncSession, scenes: dict[str, Scene], moved: set[str]
 ) -> None:
+    from app.services.tour_ai.doorway_angles import coverage_of, visible_marker
     from app.services.tour_ai.geometry_links import hotspot_yaw_pitch
 
     if not moved:
@@ -84,7 +84,7 @@ async def recompute_geometry_hotspots(
         yaw, pitch = hotspot_yaw_pitch(
             (a.x, a.y, a.z), source.heading_deg or 0, (b.x, b.y, b.z), settings.TOUR_CAMERA_HEIGHT_M
         )
-        link.position = ai_hotspot_position(yaw, pitch)
+        link.position = visible_marker(coverage_of(source.assets), yaw, pitch)
 
 
 async def put_scene_positions(
