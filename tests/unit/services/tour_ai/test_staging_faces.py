@@ -139,3 +139,23 @@ async def test_wrong_sized_second_face_stops_the_job(monkeypatch, panorama):
     with pytest.raises(RuntimeError, match="unavailable"):
         await faces.stage(panorama, "stage", "premium")
     assert provider.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("permitted", [0, 1])
+async def test_ownership_check_precedes_each_paid_request(monkeypatch, panorama, permitted):
+    events = []
+
+    async def current():
+        events.append("check")
+        if events.count("check") > permitted:
+            raise PermissionError("Source changed")
+
+    async def identity(request, **kwargs):
+        events.append("paid")
+        return ImageGenResponse(success=True, image="data:image/jpeg;base64," + request.image)
+
+    monkeypatch.setattr(faces, "generate_image", identity)
+    with pytest.raises(PermissionError, match="Source changed"):
+        await faces.stage(panorama, "stage", "modern", before_face=current)
+    assert events == ["check", "paid"] * permitted + ["check"]

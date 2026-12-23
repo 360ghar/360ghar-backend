@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from collections.abc import Awaitable, Callable
 from io import BytesIO
 
 import cv2
@@ -134,27 +135,37 @@ def _merge(faces: list[np.ndarray]) -> bytes:
     return _encode(output)
 
 
-async def stage(data: bytes, mode: str, style: str) -> bytes:
+async def stage(
+    data: bytes,
+    mode: str,
+    style: str,
+    *,
+    before_face: Callable[[], Awaitable[object]] | None = None,
+) -> bytes:
     """Return a complete edit only. Never substitute originals for failed faces."""
     prompt = _prompt(mode, style)
     source = await asyncio.to_thread(_source, data)
     faces = []
-    try:
-        for basis in _BASES:
-            request = ImageGenRequest(
-                mode=ImageGenMode.IMAGE_TO_IMAGE,
-                prompt=prompt,
-                ratio="1:1",
-                image=await asyncio.to_thread(_face, source, basis),
-                mime_type="image/jpeg",
-            )
+    for basis in _BASES:
+        request = ImageGenRequest(
+            mode=ImageGenMode.IMAGE_TO_IMAGE,
+            prompt=prompt,
+            ratio="1:1",
+            image=await asyncio.to_thread(_face, source, basis),
+            mime_type="image/jpeg",
+        )
+        # Keep ownership, revision and cancellation failures distinct from
+        # provider errors. Recheck after projection, just before spending.
+        if before_face is not None and await before_face() is False:
+            raise PermissionError("Staging access revoked")
+        try:
             result = await generate_image(
                 request, size="1K", instruction="Follow only the photograph editing request below."
             )
             if not result.success or not result.image:
                 raise ValueError
             faces.append(await asyncio.to_thread(_decode, result.image))
-    except Exception:
-        # No provider body, data URL or API token in job errors. Cancellation propagates.
-        raise RuntimeError("Staging unavailable") from None
+        except Exception:
+            # No provider body, data URL or API token in job errors. Cancellation propagates.
+            raise RuntimeError("Staging unavailable") from None
     return await asyncio.to_thread(_merge, faces)
