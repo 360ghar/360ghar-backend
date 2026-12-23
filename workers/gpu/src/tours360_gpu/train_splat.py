@@ -193,6 +193,10 @@ def write_ply(xyz, colors, opacity, scales, rot):
             out.write(f"property float {key}\n".encode())
         out.write(b"end_header\n")
         values.astype("<f4").tofile(out)
+    # Exclude low opacity (< 0.2) and large, poorly localized Gaussians
+    # from geometry estimates even when useful for RGB appearance.
+    useful = (values[:, 9] >= np.log(0.25)) & (values[:, 10:13].max(1) <= np.log(0.30))
+    return values[useful, :3]
 
 
 def train(mode):
@@ -200,10 +204,11 @@ def train(mode):
     from gsplat import rasterization
 
     from tours360_gpu.pipeline import select_frames
+    from tours360_gpu.video import horizon_ranges
 
     frames, points, K, w, h = model()
-    frames, poses, R, scale, offset = register(frames, json.loads(Path("track.json").read_text()))
-    Path("estimated.json").write_text(json.dumps(poses, allow_nan=False))
+    track = json.loads(Path("track.json").read_text())
+    frames, poses, R, scale, offset = register(frames, track)
     # Start with SfM points and small local samples around them.
     rng = np.random.default_rng(72)
     points = points[rng.choice(len(points), min(len(points) * 5, 500000))]
@@ -250,10 +255,16 @@ def train(mode):
         optimizer.step()
     with torch.no_grad():
         rotations /= rotations.norm(dim=1, keepdim=True).clamp_min(1e-6)
-        write_ply(*(p.cpu().numpy() for p in args))
-        if mode == "phone":
+        cloud = write_ply(*(p.cpu().numpy() for p in args))
+        if mode in ("phone", "360"):
+            samples = cloud.tolist() if track else []
+            # Attach to the very pose selected for the panorama. The parent
+            # reselects these by time, including when registration skips frames.
             for idx, (_, pose) in enumerate(select_frames(poses, 1200)):
-                panorama(pose, idx, render)
+                pose["ranges_mm"] = horizon_ranges(samples, pose, metric=bool(track))
+                if mode == "phone":
+                    panorama(pose, idx, render)
+        Path("estimated.json").write_text(json.dumps(poses, allow_nan=False))
 
 
 def panorama(pose, idx, render):
