@@ -155,8 +155,14 @@ def reconstruct(
 ) -> dict[str, Any]:
     params = request.params
     root = tools.root
-    count = tools.extract(min(request.limits.max_video_s, params["duration_s"] + 0.5))
     mode = params["video_mode"]
+    limit = min(request.limits.max_video_s, params["duration_s"] + 0.5)
+    frame_times = None
+    if mode == "phone" and params.get("poses"):
+        count = tools.extract(limit, tracked=True)
+        frame_times = json.loads((root / "frame_times.json").read_text())
+    else:
+        count = tools.extract(limit)
     # The trainer receives only local paths. Remove faces and plates before feature matching.
     script = str(Path(__file__).with_name("train_splat.py").resolve())
     (root / "track.json").write_text(json.dumps(params.get("poses", [])))
@@ -174,11 +180,22 @@ def reconstruct(
         "1",
         "--ImageReader.camera_model",
         "PINHOLE",
+        # prepare() samples [-1, 1] inclusive at 640 pixel centres per cube face.
+        # The 639 centre intervals span two focal lengths about (320, 320).
+        *(["--ImageReader.camera_params", "319.5,319.5,320,320"] if mode == "360" else []),
         "--SiftExtraction.use_gpu",
         "0",
     )
     tools.run("colmap", "sequential_matcher", *db, "--SiftMatching.use_gpu", "0")
-    tools.run("colmap", "mapper", *db, *images, "--output_path", "sparse")
+    tools.run(
+        "colmap",
+        "mapper",
+        *db,
+        *images,
+        "--output_path",
+        "sparse",
+        *(["--Mapper.ba_refine_focal_length", "0"] if mode == "360" else []),
+    )
     tools.run(
         "colmap",
         "model_converter",
@@ -192,7 +209,7 @@ def reconstruct(
     report(47)
     tools.run(sys.executable, script, "train", mode)
     track = json.loads((root / "estimated.json").read_text())
-    poses = select_frames(track, count)
+    poses = select_frames(track, count, frame_times)
     if not poses and mode != "drone":
         raise JobFailure("input_unavailable", "No usable camera track", retryable=False)
     report(71)

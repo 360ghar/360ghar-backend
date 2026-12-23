@@ -15,6 +15,25 @@ def checked_write(path, image):
         raise ValueError("Cannot save processed frame")
 
 
+def redact(image, classifiers, *, sideways):
+    # Haar cascades assume upright subjects. Search native camera recordings
+    # in every quarter-turn and edit views of the original, keeping its axes.
+    h, w = image.shape[:2]
+    scale = min(1.0, 1024 / (max(h, w) if sideways else w))
+    gray = cv2.cvtColor(cv2.resize(image, None, fx=scale, fy=scale), cv2.COLOR_BGR2GRAY)
+    for turn in range(4 if sideways else 1):
+        probe = np.ascontiguousarray(np.rot90(gray, turn))
+        target = np.rot90(image, turn)
+        h, w = target.shape[:2]
+        for classifier in classifiers:
+            for x, y, a, b in classifier.detectMultiScale(probe, 1.12, 4):
+                x1, y1 = max(0, int((x - 0.25 * a) / scale)), max(0, int((y - 0.25 * b) / scale))
+                x2, y2 = min(w, int((x + 1.25 * a) / scale)), min(h, int((y + 1.25 * b) / scale))
+                target[y1:y2, x1:x2] = cv2.resize(
+                    cv2.resize(target[y1:y2, x1:x2], (4, 4)), (x2 - x1, y2 - y1)
+                )
+
+
 def prepare(mode):
     cv2.setNumThreads(2)
     Path("sanitized").mkdir()
@@ -30,15 +49,9 @@ def prepare(mode):
         h, w = image.shape[:2]
         if not (96 <= w <= 4096 and 96 <= h <= 4096 and 0.25 <= w / h <= 4):
             raise ValueError("Unexpected frame geometry")
-        scale = min(1.0, 1024 / w)
-        gray = cv2.cvtColor(cv2.resize(image, None, fx=scale, fy=scale), cv2.COLOR_BGR2GRAY)
-        for classifier in (faces, plates):
-            for x, y, a, b in classifier.detectMultiScale(gray, 1.12, 4):
-                x1, y1 = max(0, int((x - 0.25 * a) / scale)), max(0, int((y - 0.25 * b) / scale))
-                x2, y2 = min(w, int((x + 1.25 * a) / scale)), min(h, int((y + 1.25 * b) / scale))
-                image[y1:y2, x1:x2] = cv2.resize(
-                    cv2.resize(image[y1:y2, x1:x2], (4, 4)), (x2 - x1, y2 - y1)
-                )
+        redact(
+            image, (faces, plates), sideways=mode == "phone" and Path("frame_times.json").is_file()
+        )
         # Never read the input folder for delivery, even after an interrupted write.
         checked_write(Path("sanitized") / path.name, image)
         path.unlink()
@@ -104,7 +117,7 @@ def orientation(pose):
     return (np.eye(3) + 2 * w * skew + 2 * skew @ skew) @ np.diag([1.0, -1.0, -1.0])
 
 
-def register(frames, track):
+def register(frames, track, frame_times=None):
     # Align COLMAP to the ARKit metric reference when at least three poses overlap.
     positions = {
         int(name[:5]): np.linalg.inv(v)[:3, 3] for name, v in frames if name.endswith("-0.jpg")
@@ -112,13 +125,20 @@ def register(frames, track):
     views = {int(name[:5]): v[:3, :3] for name, v in frames if name.endswith("-0.jpg")}
     if len(positions) < 3:
         raise ValueError("Insufficient pose coverage")
+    if frame_times is not None and max(positions) >= len(frame_times):
+        raise ValueError("Missing frame timing")
+
+    def timestamp(i):
+        return i / 2 if frame_times is None else frame_times[i]
+
     if track:
         pairs = []
         rotations = []
         times = set()
         for i, p in positions.items():
-            pose = min(track, key=lambda t: abs(t["time_s"] - i / 2))
-            if abs(pose["time_s"] - i / 2) <= 0.26:
+            stamp = timestamp(i)
+            pose = min(track, key=lambda t: abs(t["time_s"] - stamp))
+            if abs(pose["time_s"] - timestamp(i)) <= (0.26 if frame_times is None else 0.010):
                 if pose["time_s"] in times:
                     continue
                 times.add(pose["time_s"])
@@ -160,7 +180,7 @@ def register(frames, track):
         heading = float(np.degrees(np.arctan2(forward[0], -forward[2]))) % 360.0
         poses.append(
             {
-                "time_s": i / 2,
+                "time_s": timestamp(i),
                 "heading_deg": heading if heading < 360 else 0.0,
                 **dict(zip("xyz", (R @ p * scale + offset).tolist(), strict=True)),
             }
@@ -208,7 +228,8 @@ def train(mode):
 
     frames, points, K, w, h = model()
     track = json.loads(Path("track.json").read_text())
-    frames, poses, R, scale, offset = register(frames, track)
+    times = json.loads(Path("frame_times.json").read_text()) if track and mode == "phone" else None
+    frames, poses, R, scale, offset = register(frames, track, times)
     # Start with SfM points and small local samples around them.
     rng = np.random.default_rng(72)
     points = points[rng.choice(len(points), min(len(points) * 5, 500000))]
@@ -260,7 +281,9 @@ def train(mode):
             samples = cloud.tolist() if track else []
             # Attach to the very pose selected for the panorama. The parent
             # reselects these by time, including when registration skips frames.
-            for idx, (_, pose) in enumerate(select_frames(poses, 1200)):
+            for idx, (_, pose) in enumerate(
+                select_frames(poses, len(times) if times else 1200, times)
+            ):
                 pose["ranges_mm"] = horizon_ranges(samples, pose, metric=bool(track))
                 if mode == "phone":
                     panorama(pose, idx, render)

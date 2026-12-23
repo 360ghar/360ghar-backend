@@ -59,12 +59,24 @@ def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked):
     ]
     (tmp_path / "estimated.json").write_text(json.dumps(poses))
     (tmp_path / "clean.ply").write_bytes(b"ply\nelement vertex 20\nend_header\n")
-    tools = SimpleNamespace(root=tmp_path, extract=lambda *_: 3, run=lambda *_: None)
+    (tmp_path / "frame_times.json").write_text(json.dumps([0, 0.5, 1]))
+    commands = []
+    tools = SimpleNamespace(
+        root=tmp_path, extract=lambda *_, **kw: 3, run=lambda *cmd: commands.append(cmd)
+    )
     request = SimpleNamespace(
         params={"duration_s": 1, "video_mode": mode, "poses": poses if tracked else []},
         limits=SimpleNamespace(max_video_s=5),
     )
     result = reconstruct(tools, request, lambda _: None)
+    features = next(cmd for cmd in commands if cmd[1] == "feature_extractor")
+    if mode == "360":
+        assert features[features.index("--ImageReader.camera_params") + 1] == "319.5,319.5,320,320"
+        mapper = next(cmd for cmd in commands if cmd[1] == "mapper")
+        assert mapper[mapper.index("--Mapper.ba_refine_focal_length") + 1] == "0"
+    else:
+        assert "--ImageReader.camera_params" not in features
+        assert all("--Mapper.ba_refine_focal_length" not in cmd for cmd in commands)
     if mode == "drone":
         assert result["positions"] == []
         assert not result.get("ranges_mm")

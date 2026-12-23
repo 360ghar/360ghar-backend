@@ -110,7 +110,7 @@ class Tools:
                 f"web-{i}.jpg",
             )
 
-    def extract(self, max_s: float) -> int:
+    def extract(self, max_s: float, *, tracked: bool = False) -> int:
         info = json.loads(
             self.run(
                 "ffprobe",
@@ -123,7 +123,7 @@ class Tools:
                 "-select_streams",
                 "v:0",
                 "-show_entries",
-                "stream=width,height:format=duration",
+                "stream=width,height:stream_tags=rotate:stream_side_data=displaymatrix,rotation:format=duration",
                 "-of",
                 "json",
                 "video.mp4",
@@ -142,7 +142,25 @@ class Tools:
             raise JobFailure(
                 "limit_exceeded", "Invalid video duration or resolution", retryable=False
             )
-        (self.root / "frames").mkdir()
+        # Native poses describe the camera grid, never the display. Do not
+        # rotate or mirror that grid independently of its optical basis.
+        if tracked and (
+            stream.get("tags", {}).get("rotate", "0") != "0"
+            or any(
+                "displaymatrix" in side or side.get("rotation", 0)
+                for side in stream.get("side_data_list", [])
+            )
+        ):
+            raise JobFailure("input_unavailable", "Unexpected camera rotation", retryable=False)
+        frames = self.root / "frames"
+        frames.mkdir()
+        sampling = "fps=2"
+        if tracked:
+            # fps rewrites PTS and can duplicate pictures over tracking gaps.
+            # Keep the first real picture per half-second bin, in microseconds.
+            sampling = (
+                "settb=AVTB,select='isnan(prev_selected_t)+gt(floor(t*2),floor(prev_selected_t*2))'"
+            )
         self.run(
             "ffmpeg",
             "-protocol_whitelist",
@@ -155,42 +173,68 @@ class Tools:
             "2",
             "-f",
             "mov",
+            *(["-noautorotate", "-copyts"] if tracked else []),
             "-i",
             "video.mp4",
             "-map",
             "0:v:0",
             "-an",
             "-vf",
-            "fps=2,scale=min(4096\\,iw):min(4096\\,ih):"
+            f"{sampling},scale=min(4096\\,iw):min(4096\\,ih):"
             "force_original_aspect_ratio=decrease:force_divisible_by=2",
             "-frames:v",
             str(min(1200, math.ceil(max_s * 2))),
             "-q:v",
             "2",
-            "-start_number",
-            "0",
-            "frames/%05d.jpg",
+            *(
+                [
+                    "-fps_mode",
+                    "passthrough",
+                    "-enc_time_base",
+                    "1:1000000",
+                    "-frame_pts",
+                    "1",
+                    "frames/%d.jpg",
+                ]
+                if tracked
+                else ["-start_number", "0", "frames/%05d.jpg"]
+            ),
         )
-        count = len(list((self.root / "frames").glob("*.jpg")))
+        images = list(frames.glob("*.jpg"))
+        count = len(images)
+        if tracked and count:
+            images.sort(key=lambda image: int(image.stem))
+            times = [int(image.stem) / 1e6 for image in images]
+            if (
+                times[0] < 0
+                or times[-1] > max_s
+                or any(int(a * 2) >= int(b * 2) for a, b in zip(times, times[1:], strict=False))
+            ):
+                raise JobFailure("input_unavailable", "Invalid frame timing", retryable=False)
+            for i, image in enumerate(images):
+                image.rename(frames / f"{i:05d}.jpg")
+            (self.root / "frame_times.json").write_text(json.dumps(times))
         if not count:
             raise JobFailure("input_unavailable", "Empty video", retryable=False)
         return count
 
 
-def select_frames(poses: list[dict[str, Any]], count: int) -> list[tuple[int, dict[str, Any]]]:
+def select_frames(
+    poses: list[dict[str, Any]], count: int, frame_times: list[float] | None = None
+) -> list[tuple[int, dict[str, Any]]]:
     """Choose the nearest recorded pose for each extracted frame and sample the walk."""
     if not poses:
         return []
     index = 0
     selected: list[tuple[int, dict[str, Any]]] = []
     for frame in range(count):
-        t = frame * 0.5
+        t = frame * 0.5 if frame_times is None else frame_times[frame]
         while index + 1 < len(poses) and abs(poses[index + 1]["time_s"] - t) < abs(
             poses[index]["time_s"] - t
         ):
             index += 1
         pose = poses[index]
-        if abs(pose["time_s"] - t) > 0.3:
+        if abs(pose["time_s"] - t) > (0.3 if frame_times is None else 1e-6):
             continue
         if (
             selected
