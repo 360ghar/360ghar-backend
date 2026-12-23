@@ -55,7 +55,7 @@ def test_cards_share_search_normalization_and_omit_detail_fields(monkeypatch):
     assert card["price_per_sqft"] == 20
     assert card["locality"] == "Sector 56"
     assert [photo["image_url"] for photo in card["images"]] == ["room"]
-    assert {"owner_id", "owner_contact", "description", "floor_plans"}.isdisjoint(card)
+    assert {"owner_id", "owner_contact", "description", "floor_plans", "liked"}.isdisjoint(card)
     links.assert_awaited_once()
     cards_call, full_call = search.await_args_list
     assert cards_call.args == full_call.args

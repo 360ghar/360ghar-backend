@@ -610,7 +610,6 @@ class PropertyCard(BaseModel):
     distance_km: float | None = None
     main_image_url: str | None = None
     virtual_tour_url: str | None = None
-    liked: bool | None = None
     images: list[PropertyImage] | None = None
 
 
