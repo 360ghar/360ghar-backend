@@ -1395,3 +1395,37 @@ Use WebSocket upgrades on `/api/v1/public/tours/{tour_id}/co-view` and shared Re
 ## Reproducible evaluation
 
 Run `uv run python -m scripts.eval_floor_plans --results DIR` on locally saved, uncorrected traces. The module docstring describes the human reference files. The test counts extra and missing rooms. It compares type counts independent of predicted room IDs. Record the method with the metrics. Passing requires 111 properties, 80% exact counts, 85% matching room types and 70% of total areas within 10%. Missing references block evaluation. This check does not call a provider.
+
+## Branded tour hosts
+
+The optional host adapter checks a Cloudflare for SaaS hostname. It never
+creates a custom hostname, requests a certificate or changes DNS. A hosting
+operator must onboard the hostname, configure TLS and route the customer
+host to the trusted edge. Keep `TOUR_HOST_PROVIDER=disabled` until that work
+is complete.
+
+1. On the API, set `TOUR_HOST_ZONE_ID` to the 32-character hexadecimal
+   Cloudflare zone ID. Set `TOUR_HOST_API_TOKEN` to a read-only credential
+   scoped to custom hostname status for that zone.
+2. Store the same high-entropy `TOUR_HOST_EDGE_SECRET` on the API and the
+   trusted edge. Use 32 to 256 visible ASCII characters. Keep both tokens
+   out of browser code, logs and query strings. Set `TOUR_HOST_PROVIDER=cloudflare`.
+3. The owner creates a domain at `POST /api/v1/custom-domains`. Publish the
+   exact TXT value at `_360ghar-verify.{hostname}`. Check it with
+   `POST /api/v1/custom-domains/{domain_id}/verify`. Retain the TXT record.
+   If DNS succeeds before TLS, repeat the check after the provider reports
+   the hostname and SSL status as active.
+4. The edge accepts the customer's HTTPS path `/view/{tour_id}`. Derive the
+   lower-case hostname from the validated incoming URL. Send a fresh GET to
+   `/tours-host/{hostname}/view/{tour_id}` on the fixed API origin. Set
+   `X-Tour-Host-Secret` on that request only. Do not forward visitor headers,
+   cookies or query parameters. Never cache the response.
+
+The API checks DNS and certificate status again for each viewer. It then
+checks the latest mapping, active owner and public release. Missing proof,
+an inactive certificate, an unpublished tour or another owner's tour gives
+404. The HTML only frames the canonical tour embed. Remove access by
+deleting the mapping or unpublishing the tour. Deprovision the provider
+hostname and DNS separately. Run `tests/api/test_hosted_tour.py` locally
+with simulated DNS and provider responses. A live routing and TLS check
+needs operator access.

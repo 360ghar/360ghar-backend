@@ -207,3 +207,43 @@ async def tour_short_link(
         return _render_tour_share(tour, request, None, tracked=code)
     tour = await _get_shareable_tour(db, Tour.short_code == code)
     return _render_tour_share(tour, request, redirect)
+
+
+@router.get(
+    "/tours-host/{hostname}/view/{tour_id}", response_class=HTMLResponse, include_in_schema=False
+)
+async def hosted_tour(
+    hostname: str, tour_id: str, request: Request, db: AsyncSession = Depends(get_db)
+) -> HTMLResponse:
+    """A trusted edge injects the normalized customer hostname and private credential."""
+    from base64 import b64encode
+    from hashlib import sha256
+
+    from app.services.tour.hosted import released_host
+
+    css = "body{margin:0}iframe{border:0;width:100%;height:100vh;display:block}"
+    digest = b64encode(sha256(css.encode()).digest()).decode()
+    headers = {
+        "Cache-Control": "private, no-store",
+        "Cloudflare-CDN-Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex, nofollow",
+        "Content-Security-Policy": (
+            "default-src 'none'; frame-ancestors 'none'; object-src 'none'; "
+            "base-uri 'none'; form-action 'none'; script-src 'none'; "
+            "frame-src https://tours.360ghar.com/embed/; "
+            f"style-src 'sha256-{digest}'"
+        ),
+    }
+    if not await released_host(
+        db, hostname, tour_id, request.headers.getlist("x-tour-host-secret")
+    ):
+        return HTMLResponse("Not found", status_code=404, headers=headers)
+    return HTMLResponse(
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>Virtual tour</title><style>{css}</style></head><body>"
+        f'<iframe src="https://tours.360ghar.com/embed/{tour_id}" title="Virtual tour" '
+        'allowfullscreen referrerpolicy="no-referrer"></iframe></body></html>',
+        headers=headers,
+    )

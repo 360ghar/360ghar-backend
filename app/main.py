@@ -48,15 +48,15 @@ def _scrub_sentry_credentials(event, hint):
     """Remove credentials from exceptions and performance traces before transport."""
     request = event.get("request") or {}
     headers = request.get("headers")
-    street_view = "/street-view" in str(request.get("url", ""))
+    sensitive = any(path in str(request.get("url", "")) for path in ("/street-view", "/tours-host/", "/custom-domains/"))
     if isinstance(headers, dict):
         for name in list(headers):
             normalized = name.lower()
-            if normalized == "x-google-access-token":
-                street_view = True
-            if normalized in {"authorization", "x-api-key", "x-google-access-token"}:
+            if normalized in {"x-google-access-token", "x-tour-host-secret"}:
+                sensitive = True
+            if normalized in {"authorization", "x-api-key", "x-google-access-token", "x-tour-host-secret"}:
                 headers.pop(name)
-    if street_view:
+    if sensitive:
         # The Google upload URL is a short-lived capability. Trace spans and
         # breadcrumbs can also contain provider URL parameters and frame locals.
         event.pop("breadcrumbs", None)

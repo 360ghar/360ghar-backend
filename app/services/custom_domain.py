@@ -1,9 +1,12 @@
 """
 Custom Domain service for managing branded tour URLs.
 
-Handles domain creation, DNS verification, and SSL provisioning.
+Handles domain ownership challenges and DNS verification.
 """
 
+from __future__ import annotations
+
+import re
 import secrets
 from typing import Any
 
@@ -141,67 +144,59 @@ async def verify_domain(
     if not domain:
         raise NotFoundException(detail="Domain not found")
 
-    txt_record_name = f"_360ghar-verify.{domain.domain}"
-    txt_record_value = domain.verification_token or ""
+    from app.services.tour.hosted import certificate_active
 
-    # Attempt DNS verification
-    is_verified = await _check_dns_txt_record(domain.domain, txt_record_value)
+    hostname, token = domain.domain, domain.verification_token
+    await db.rollback()
+    # A nullable legacy token cannot prove ownership. Issue a fresh challenge
+    # instead of checking an empty string or accepting a partial TXT value.
+    valid = _valid_challenge(token)
+    verified = valid and await _check_dns_txt_record(hostname, token or "")
+    active = verified and await certificate_active(hostname)
+    domain = await db.scalar(stmt.with_for_update().execution_options(populate_existing=True))
+    if not domain or (domain.domain, domain.verification_token) != (hostname, token):
+        raise NotFoundException(detail="Domain challenge changed")
 
-    if is_verified:
-        domain.verification_status = "verified"
-        # Start SSL provisioning
-        domain.ssl_status = "pending"
-        await db.commit()
-        await db.refresh(domain)
-
-        logger.info("Domain %s verified successfully", domain.domain)
-
-        return CustomDomainVerification(
-            domain=domain.domain,
-            is_verified=True,
-            txt_record_name=txt_record_name,
-            txt_record_value=txt_record_value,
-        )
-
-    return CustomDomainVerification(
-        domain=domain.domain,
-        is_verified=False,
-        verification_instructions=f"Add a TXT record:\nName: {txt_record_name}\nValue: {txt_record_value}",
-        txt_record_name=txt_record_name,
-        txt_record_value=txt_record_value,
+    if not valid:
+        domain.verification_token = generate_verification_token()
+    domain.verification_status = "verified" if verified else "pending"
+    domain.ssl_status = "active" if active else "pending"
+    name = f"_360ghar-verify.{hostname}"
+    value = domain.verification_token or ""
+    response = CustomDomainVerification(
+        domain=hostname,
+        is_verified=verified,
+        verification_instructions=None
+        if verified
+        else f"Add a TXT record:\nName: {name}\nValue: {value}",
+        txt_record_name=name,
+        txt_record_value=value,
     )
+    await db.commit()
+    return response
+
+
+def _valid_challenge(token: str | None) -> bool:
+    return bool(token and re.fullmatch(r"360ghar-verify-[0-9a-f]{32}", token))
 
 
 async def _check_dns_txt_record(domain: str, expected_token: str) -> bool:
-    """
-    Check if the DNS TXT record contains the verification token.
+    """Use one complete TXT record. DNS can split that record into chunks."""
+    import dns.asyncresolver
+    import dns.exception
 
-    Uses dnspython for DNS resolution.
-    """
+    if not _valid_challenge(expected_token):
+        return False
     try:
-        import dns.resolver
-
-        txt_record_name = f"_360ghar-verify.{domain}"
-
-        try:
-            answers = dns.resolver.resolve(txt_record_name, "TXT")
-            for rdata in answers:
-                txt_value = str(rdata).strip('"')
-                if expected_token in txt_value:
-                    return True
-        except dns.resolver.NXDOMAIN:
-            logger.debug("No TXT record found for %s", txt_record_name)
-        except dns.resolver.NoAnswer:
-            logger.debug("No TXT answer for %s", txt_record_name)
-        except dns.resolver.Timeout:
-            logger.warning("DNS timeout for %s", txt_record_name)
-
-    except ImportError:
-        logger.warning("dnspython not installed, DNS verification skipped")
-    except Exception as e:
-        logger.error("DNS verification error: %s", e)
-
-    return False
+        answers = await dns.asyncresolver.resolve(
+            f"_360ghar-verify.{domain}.", "TXT", lifetime=5, search=False
+        )
+        return any(
+            secrets.compare_digest(b"".join(record.strings), expected_token.encode("ascii"))
+            for record in answers
+        )
+    except (dns.exception.DNSException, OSError):
+        return False
 
 
 async def delete_custom_domain(
@@ -239,6 +234,7 @@ async def get_domain_by_hostname(
     stmt = select(CustomDomain).where(
         CustomDomain.domain == hostname,
         CustomDomain.verification_status == "verified",
+        CustomDomain.ssl_status == "active",
     )
     result = await db.execute(stmt)
     domain = result.scalar_one_or_none()

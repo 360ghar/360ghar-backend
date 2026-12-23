@@ -46,6 +46,8 @@ class Settings(BaseSettings):
             "CRON_SECRET",
             "DAYTONA_API_KEY",
             "ATLAS_API_KEY",
+            "TOUR_HOST_API_TOKEN",
+            "TOUR_HOST_EDGE_SECRET",
             "CLOUDINARY_API_KEY",
             "CLOUDINARY_API_SECRET",
             "DATABASE_URL",
@@ -369,6 +371,10 @@ class Settings(BaseSettings):
     TOUR_PRIVACY_DETECTOR: Literal["cpu", "egoblur", "fake", "disabled"] = "cpu"
     TOUR_RELEASE_MODE: Literal["blocked", "review_required"] = "blocked"
     TOUR_MEDIA_ORIGIN_LOCKED: bool = False
+    TOUR_HOST_PROVIDER: Literal["disabled", "cloudflare"] = "disabled"
+    TOUR_HOST_ZONE_ID: str = ""
+    TOUR_HOST_API_TOKEN: str = ""
+    TOUR_HOST_EDGE_SECRET: str = ""
     TOUR_PUBLISH_REVIEW_TIMEOUT_SECONDS: int = Field(default=45, ge=1, le=180)
     TOUR_FACE_DETECTOR_MODEL_PATH: str = ""
     TOUR_CAMERA_HEIGHT_M: float = Field(default=1.5, gt=0, le=20, allow_inf_nan=False)

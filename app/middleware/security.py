@@ -143,17 +143,24 @@ class SecurityHeadersMiddleware:
                 headers.append((b"X-Content-Type-Options", b"nosniff"))
                 headers.append((b"X-Frame-Options", b"DENY"))
                 headers.append((b"X-XSS-Protection", b"0"))
-                headers.append((b"Referrer-Policy", b"strict-origin-when-cross-origin"))
+                # The custom-host shell needs a stricter referrer policy and
+                # a single canonical cross-origin iframe. Multiple CSPs intersect.
+                shell = path.startswith("/tours-host/") and any(
+                    key.lower() == b"content-security-policy" for key, _ in headers
+                )
+                if not shell:
+                    headers.append((b"Referrer-Policy", b"strict-origin-when-cross-origin"))
 
                 if settings.ENVIRONMENT == "production":
                     headers.append((b"Strict-Transport-Security", b"max-age=31536000; includeSubDomains"))
-                    headers.append((b"Content-Security-Policy",
-                        b"default-src 'self'; "
-                        b"script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-                        b"style-src 'self' 'unsafe-inline'; "
-                        b"img-src 'self' data: https: https://res.cloudinary.com; "
-                        b"font-src 'self' data:; "
-                        b"connect-src 'self' https://api.supabase.co https://res.cloudinary.com"))
+                    if not shell:
+                        headers.append((b"Content-Security-Policy",
+                            b"default-src 'self'; "
+                            b"script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                            b"style-src 'self' 'unsafe-inline'; "
+                            b"img-src 'self' data: https: https://res.cloudinary.com; "
+                            b"font-src 'self' data:; "
+                            b"connect-src 'self' https://api.supabase.co https://res.cloudinary.com"))
 
                 message["headers"] = headers
             await original_send(message)
