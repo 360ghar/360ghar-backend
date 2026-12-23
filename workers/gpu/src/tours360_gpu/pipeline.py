@@ -1,0 +1,244 @@
+"""Versioned worker tasks. Only the parent sees signed storage capabilities."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from tours360_gpu.contract import GpuJobRequest, GpuResult
+from tours360_gpu.handlers import JobFailure
+
+
+class Tools:
+    def __init__(self, root: Path, timeout_s: int):
+        self.root = root
+        self.until = time.monotonic() + timeout_s
+
+    def run(self, *args: str) -> bytes:
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key
+            in {
+                "PATH",
+                "CUDA_VISIBLE_DEVICES",
+                "LD_LIBRARY_PATH",
+                "CUDA_HOME",
+                "NVIDIA_VISIBLE_DEVICES",
+                "PYTHONPATH",
+                "VIRTUAL_ENV",
+            }
+        }
+        env["HOME"] = str(self.root)
+        try:
+            return subprocess.run(
+                args,
+                check=True,
+                cwd=self.root,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=max(0.1, self.until - time.monotonic()),
+                env=env,
+            ).stdout
+        except subprocess.TimeoutExpired:
+            raise JobFailure("timeout", "Build deadline elapsed", retryable=False) from None
+        except (OSError, subprocess.CalledProcessError):
+            raise JobFailure(
+                "internal", f"Tool failed: {Path(args[0]).name}", retryable=False
+            ) from None
+
+    def render(self, params: dict[str, Any], *, preview: bool = False) -> None:
+        (self.root / "render.json").write_text(json.dumps(params, allow_nan=False))
+        script = Path(__file__).with_name("render_plan.py").resolve()
+        self.run(
+            "blender",
+            "-b",
+            *(["-t", "2"] if preview else []),
+            "--factory-startup",
+            "--disable-autoexec",
+            "--python-exit-code",
+            "1",
+            "--python",
+            str(script),
+            "--",
+            str(self.root),
+            *(["--preview"] if preview else []),
+        )
+        self.run("gltf-transform", "draco", "geometry.glb", "world.glb")
+        if b"KHR_draco_mesh_compression" not in (self.root / "world.glb").read_bytes():
+            raise JobFailure("internal", "Missing mesh compression", retryable=False)
+        for i in range(len(params["cameras"])):
+            self.run(
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                f"room-{i}.jpg",
+                "-vf",
+                "scale=4096:2048",
+                "-q:v",
+                "2",
+                f"web-{i}.jpg",
+            )
+
+    def extract(self, max_s: float) -> int:
+        info = json.loads(
+            self.run(
+                "ffprobe",
+                "-f",
+                "mov",
+                "-protocol_whitelist",
+                "file",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height:format=duration",
+                "-of",
+                "json",
+                "video.mp4",
+            )
+        )
+        length = float(info["format"]["duration"])
+        stream = info["streams"][0]
+        width, height = stream["width"], stream["height"]
+        if (
+            not 0 < length <= max_s
+            or not 96 <= width <= 8192
+            or not 96 <= height <= 8192
+            or width * height > 8192 * 4096
+            or not 0.25 <= width / height <= 4
+        ):
+            raise JobFailure(
+                "limit_exceeded", "Invalid video duration or resolution", retryable=False
+            )
+        (self.root / "frames").mkdir()
+        self.run(
+            "ffmpeg",
+            "-protocol_whitelist",
+            "file",
+            "-loglevel",
+            "error",
+            "-threads",
+            "2",
+            "-filter_threads",
+            "2",
+            "-f",
+            "mov",
+            "-i",
+            "video.mp4",
+            "-map",
+            "0:v:0",
+            "-an",
+            "-vf",
+            "fps=2,scale=min(4096\\,iw):min(4096\\,ih):"
+            "force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "-frames:v",
+            str(min(1200, math.ceil(max_s * 2))),
+            "-q:v",
+            "2",
+            "-start_number",
+            "0",
+            "frames/%05d.jpg",
+        )
+        count = len(list((self.root / "frames").glob("*.jpg")))
+        if not count:
+            raise JobFailure("input_unavailable", "Empty video", retryable=False)
+        return count
+
+
+def select_frames(poses: list[dict[str, Any]], count: int) -> list[tuple[int, dict[str, Any]]]:
+    """Choose the nearest recorded pose for each extracted frame and sample the walk."""
+    if not poses:
+        return []
+    index = 0
+    selected: list[tuple[int, dict[str, Any]]] = []
+    for frame in range(count):
+        t = frame * 0.5
+        while index + 1 < len(poses) and abs(poses[index + 1]["time_s"] - t) < abs(
+            poses[index]["time_s"] - t
+        ):
+            index += 1
+        pose = poses[index]
+        if abs(pose["time_s"] - t) > 0.3:
+            continue
+        if (
+            selected
+            and math.dist([pose[k] for k in "xyz"], [selected[-1][1][k] for k in "xyz"]) < 1.8
+        ):
+            continue
+        selected.append((frame, pose))
+        if len(selected) == 60:
+            break
+    return selected
+
+
+def execute(request: GpuJobRequest, report: Callable[[int], None]) -> GpuResult:
+    with (
+        tempfile.TemporaryDirectory(prefix="tour-") as folder,
+        httpx.Client(follow_redirects=False, timeout=90, trust_env=False) as client,
+    ):
+        root = Path(folder)
+        tools = Tools(root, request.limits.timeout_s)
+        result: dict[str, Any] = {}
+        report(3)
+        try:
+            if request.job_type.startswith("floorplan"):
+                tools.render(request.params)
+            else:
+                from tours360_gpu.video import reconstruct
+
+                if len(request.inputs) != 1 or request.inputs[0].name != "video":
+                    raise JobFailure("input_unavailable", "Expected one video", retryable=False)
+                source = request.inputs[0]
+                with (
+                    client.stream("GET", source.url) as response,
+                    (root / "video.mp4").open("wb") as dst,
+                ):
+                    response.raise_for_status()
+                    for chunk in response.iter_bytes(1024 * 1024):
+                        if dst.tell() + len(chunk) > request.limits.max_input_bytes:
+                            raise JobFailure("limit_exceeded", "Video too large", retryable=False)
+                        dst.write(chunk)
+                    if dst.tell() != source.size_bytes:
+                        raise JobFailure("input_unavailable", "Video changed", retryable=False)
+                report(10)
+                result = reconstruct(tools, request, report)
+            report(85)
+            uploaded = {}
+            for out in request.outputs:
+                path = root / out.name
+                if (
+                    not path.is_file()
+                    and out.name.startswith("web-")
+                    and request.job_type.startswith("video")
+                ):
+                    continue
+                with path.open("rb") as data:
+                    response = client.put(
+                        out.url,
+                        content=data,
+                        headers={
+                            "Content-Type": out.content_type,
+                            "Content-Length": str(path.stat().st_size),
+                        },
+                    )
+                    response.raise_for_status()
+                uploaded[out.name] = out.key
+        except httpx.HTTPError:
+            raise JobFailure(
+                "input_unavailable", "Storage transfer failed", retryable=True
+            ) from None
+        return GpuResult(outputs=uploaded, data=result)
