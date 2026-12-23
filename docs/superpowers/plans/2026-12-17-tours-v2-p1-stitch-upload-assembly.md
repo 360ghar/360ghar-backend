@@ -801,6 +801,11 @@ Task 1 decisions (2026-12-21):
 
 ## Outcomes
 
+Review of Task 7 found that a repeated gallery request could queue a
+second worker after a lost reply. Use the scene lock to return the same
+active job for matching options. Return 409 `SCENES_PROCESSING` for a
+change to the options. Allow a new request after the job ends.
+
 Phase 1 implements capture through a durable stitch and image job,
 photo intake and processing, optional map anchors, assembly and property
 linking. Review the capture guide and the P1 section of the backend

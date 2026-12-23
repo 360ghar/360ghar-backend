@@ -59,6 +59,13 @@ async def enqueue_preprocess(
     )
 
 
+async def _reuse_active_job(db: AsyncSession, job: AIJob, options: ScenePreprocessOptions) -> AIJob:
+    if (job.payload or {}).get("options") != options.model_dump(mode="json"):
+        raise ConflictException("This image is still processing.", error_code="SCENES_PROCESSING")
+    await db.commit()
+    return job
+
+
 async def _retry_stitched_image(
     db: AsyncSession, scene: Scene, tour: Tour, options: ScenePreprocessOptions
 ) -> AIJob | None:
@@ -113,12 +120,7 @@ async def _retry_stitched_image(
         # Stitching already used the gravity direction.
         options = options.model_copy(update={"level": False})
     if latest.status != "failed":
-        if payload.get("options") != options.model_dump(mode="json"):
-            raise ConflictException(
-                "This image is still processing.", error_code="SCENES_PROCESSING"
-            )
-        await db.commit()
-        return latest
+        return await _reuse_active_job(db, latest, options)
     await require_stored_upload(get_object_store(), tour, key, TourUploadKind.pano_original)
     return await enqueue_preprocess(
         db,
@@ -164,6 +166,25 @@ async def request_preprocess(
         if owner_source is None:
             raise SceneNotFoundException()
         source = owner_source
+    # The scene lock serializes retries. A lost reply must not launch two
+    # workers with competing privacy settings for the same image.
+    active = await db.scalar(
+        select(AIJob)
+        .where(
+            AIJob.scene_id == scene.id,
+            AIJob.tour_id == tour.id,
+            AIJob.user_id == user_id,
+            AIJob.job_type.in_(("pano_preprocess", "pano_derive")),
+            AIJob.status.in_(("pending", "processing")),
+            AIJob.input_ref == key,
+            AIJob.payload["expected_image_url"].as_string() == scene.image_url,
+        )
+        .order_by(AIJob.created_at.desc(), AIJob.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    if active is not None:
+        return await _reuse_active_job(db, active, options)
     await require_stored_upload(get_object_store(), source, key, TourUploadKind.pano_original)
     return await enqueue_preprocess(
         db,

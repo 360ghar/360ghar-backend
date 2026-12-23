@@ -799,6 +799,12 @@ A missing original gives 409 `SCENE_HAS_NO_ORIGINAL`. The owner can also
 repeat a job on a ready scene. Its old image stays in place until the new
 job succeeds.
 
+If the response is lost, repeat the request with the same options. For the
+same gallery original and current scene image, the API returns the active
+job while it is pending or processing. A change to these options returns
+409 `SCENES_PROCESSING`. Wait for the job to finish before changing the
+options. After a job ends, an explicit request starts a new job.
+
 A new image sets `thumbnail_url`, `assets` and `vr_url` to `null`, because
 they were made from the old image: a `PATCH /scenes/{scene_id}` that changes
 `image_url` (a `thumbnail_url` in the same body is kept), or a panorama stitch

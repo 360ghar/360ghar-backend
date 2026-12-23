@@ -152,7 +152,7 @@ The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry 
 | POST | `/scenes/{scene_id}/stitch` | 202. Calibrated v3 or legacy stitch job |
 | POST | `/tours/{tour_id}/scenes/from-upload` | 202. Scene and image job |
 | POST | `/tours/{tour_id}/scenes/from-uploads` | 202. Results for 1 to 50 uploads, including individual errors |
-| POST | `/scenes/{scene_id}/preprocess` | 202. Process the saved original again |
+| POST | `/scenes/{scene_id}/preprocess` | 202. Process the saved original or return its active job. A change to the options during processing gives 409 `SCENES_PROCESSING`. |
 | GET, PATCH | `/tours/{tour_id}/location` | Read or correct the map anchor and north |
 | PUT | `/tours/{tour_id}/scene-positions` | Correct positions in metres |
 | POST | `/tours/{tour_id}/scene-positions/confirm` | Confirm positions after review |

@@ -405,3 +405,31 @@ async def test_unfinished_copy_honors_owner_location_before_deriving_exif(
         assert owner.source == "owner" and owner.heading_deg == 35
         await patch_tour_location(db, copy_id, uid, TourLocationPatch(heading_deg=201))
         assert (await get_tour_location(db, tid, uid)).heading_deg == 35
+
+
+@pytest.mark.parametrize("status", ["failed", "completed"])
+async def test_concurrent_gallery_retries_start_one_new_job(
+    committed_session_factory, committed_user, store, status
+):
+    from app.services.tour_media.preprocess import request_preprocess
+
+    factory = committed_session_factory
+    scene_id, first_id = await _queued_scene(factory, committed_user, store, 512, 256)
+    async with factory() as db:
+        first = await db.get(AIJob, first_id)
+        first.status = status
+        if status == "completed":
+            scene = await db.get(Scene, scene_id)
+            scene.image_url = f"{CLOUD}/previous.webp"
+            scene.is_processed = True
+        await db.commit()
+
+    async def retry():
+        async with factory() as db:
+            return await request_preprocess(
+                db, scene_id=scene_id, user_id=committed_user.id, options=ScenePreprocessOptions()
+            )
+
+    left, right = await asyncio.gather(retry(), retry())
+    assert left.id == right.id != first_id
+    assert left.payload["options"]["blur"] is True

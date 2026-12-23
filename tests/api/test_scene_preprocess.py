@@ -67,3 +67,34 @@ async def test_rerun_without_original_409(user_client, db_session, test_user, st
             path, json={"nadir": "logo", "nadir_logo_url": "https://invalid.example/logo"}
         )
     ).status_code == 422
+
+
+@pytest.mark.parametrize("status", ["pending", "processing"])
+@pytest.mark.parametrize("options", [{}, OFF])
+async def test_gallery_retry_reuses_active_job_and_rejects_changed_options(
+    user_client, db_session, test_user, store, status, options
+):
+    tour = await _tour(db_session, test_user)
+    key = await _original(store)
+    created = await user_client.post(
+        f"/api/v1/tours/{tour.id}/scenes/from-upload",
+        json={"original_key": key, "preprocess": options or None},
+    )
+    assert created.status_code == 202, created.text
+    job = await db_session.get(AIJob, created.json()["job"]["id"])
+    job.status = status
+    await db_session.commit()
+    path = f"/api/v1/scenes/{job.scene_id}/preprocess"
+    repeated = await user_client.post(path, json=options)
+    assert repeated.status_code == 202, repeated.text
+    assert repeated.json()["job"]["id"] == job.id
+
+    changed = await user_client.post(path, json={"blur": not options.get("blur", True)})
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["error"]["code"] == "SCENES_PROCESSING"
+
+    job.status = "failed"
+    await db_session.commit()
+    retry = await user_client.post(path, json={})
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["job"]["id"] != job.id

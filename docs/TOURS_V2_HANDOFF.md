@@ -41,6 +41,16 @@ This checkpoint has **no production preview**.
 
 ## Evidence and repeat checks
 
+On 2026-12-23, review of the gallery retry path at `88e04da` reproduced
+four cases where a repeat request queued a second job. The fix returns
+the active job for the same original, image and options. It rejects a
+change to the options until processing ends. All nine API cases in
+`test_scene_preprocess.py` and all 11 integration cases in
+`test_pano_derive_worker.py` passed. These include concurrent requests
+after failed and completed jobs. The local drift database accepted 81
+migrations and passed 446 contract tests. GitHub showed no review threads
+at that commit. WellMerged failed and CodeRabbit skipped the draft.
+
 Local Python 3.13 passed 6,331 tests with two skips covered by the separate
 446-test schema check. HRERA passed 31 and the GPU package passed 78.
 Python 3.12 CI selections passed 616, 2,294, 1,140 and 1,681 tests plus
