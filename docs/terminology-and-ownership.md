@@ -19,3 +19,7 @@
 - If a feature must work from REST, MCP, and the AI agent, the source of truth belongs in `app/services/`.
 - If the change only affects formatting for ChatGPT widgets, keep it in `app/mcp/chatgpt/`.
 - If the change only affects agent streaming, event persistence, or model/tool orchestration, keep it in `app/services/ai_agent/`.
+
+### Partner gallery
+
+A partner gallery is the current list of eligible public tours for one available property. The property owner chooses the featured tour. A newer publication can replace that choice. The MCP client refreshes before display and removes absent entries. Distribution uses the 360Ghar viewer and embed links. Recipient analytics belong to separately issued share links.

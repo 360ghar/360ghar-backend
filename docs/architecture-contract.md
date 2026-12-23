@@ -69,3 +69,7 @@ This document defines the current backend shape. It is normative: new code shoul
 - Repeating auth, DB session bootstrapping, or validation logic separately in REST, MCP, and AI-agent flows when the same business action already exists in a shared service.
 - Mutating ORM state directly inside endpoint or tool wrappers when an equivalent service abstraction exists or should be added.
 - Introducing new public runtime surfaces without updating `AGENTS.md`, this contract, and `docs/repo-contract.json`.
+
+### Partner tour syndication
+
+The user MCP server registers the OAuth-only read tool `get_property_tours(property_id)`. The shared `app.mcp.tool_ops.properties.public_tour_gallery` query rechecks listing availability, tour moderation, publication, release and gallery selection together. It reads no cached responses and emits at most 50 tours. The response allowlist contains only IDs, featured status, canonical embed and viewer URLs, and attribution. Direct media links, share tokens and personal data stay out of the feed. The canonical viewer enforces current access on every load.

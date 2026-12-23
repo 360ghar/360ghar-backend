@@ -461,3 +461,41 @@ async def owner_properties_toggle_availability(
         logger.error("Error in owner.properties.toggle_availability: %s", e, exc_info=True)
         return internal_error_response(f"Failed to toggle availability: {str(e)}")
     return {}
+
+
+@user_mcp.tool(
+    "get_property_tours",
+    annotations={
+        "title": "Get Public Property Tours",
+        "readOnlyHint": True,
+        "openWorldHint": False,
+        "destructiveHint": False,
+        "securitySchemes": MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
+    },
+)
+async def get_property_tours(property_id: int) -> dict[str, Any]:
+    """Fetch up to 50 public 360Ghar tours for one available listing, featured first.
+
+    Refresh before display. Use the embed URL with visible attribution linked to
+    the viewer URL. Remove previous gallery entries when the list is empty.
+    """
+    from app.mcp.tool_ops.properties import public_tour_gallery
+
+    try:
+        async for db in get_db():
+            user = await _get_user(db)
+            if not user or not user.is_active:
+                _require_auth(
+                    action="get_property_tours",
+                    message="Log in to read public tours.",
+                    scope="mcp:read",
+                )
+            if property_id < 1:
+                return invalid_input_response("A positive property ID is required.")
+            data = await public_tour_gallery(db, property_id=property_id)
+            return MCPResponse.success(data).model_dump()
+    except AuthRequiredError:
+        raise
+    except Exception:
+        logger.exception("Public property tour lookup failed")
+    return internal_error_response()

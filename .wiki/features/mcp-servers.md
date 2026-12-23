@@ -161,3 +161,7 @@ Add a new user tool by writing the business logic in `app/mcp/tool_ops/`, regist
 ### Tool name export for widgets
 
 `app/mcp/tool_names.py` lists the registered tool names of both servers. `scripts/export_tool_names.py` writes them to `chatgpt-widgets/src/generated/tool-names.json`, which the widgets import for `callTool`. `tests/contract/test_tool_names.py` fails when the export is stale or a widget links a tool the server does not register. Regenerate with `uv run python scripts/export_tool_names.py`.
+
+## Portal gallery
+
+Call `get_property_tours` with an integer `property_id` through the authenticated user MCP server. For each entry, embed `embed_url` and link the returned `attribution` text to `viewer_url`. The first item is featured. Refresh before display and replace the entire list, including when empty. Missing or unavailable listings, blocked storage, and listings without eligible public releases all return an empty gallery. The feed never exposes owner or recipient data.

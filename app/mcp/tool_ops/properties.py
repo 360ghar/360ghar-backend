@@ -387,3 +387,56 @@ async def toggle_property_availability(
 
     status = "available" if is_available else "unavailable"
     return {"message": f"Property marked as {status}", "property_id": property_id}
+
+
+async def public_tour_gallery(db: AsyncSession, *, property_id: int) -> dict[str, Any]:
+    """Portal feed. Resolve eligibility and gallery order in one uncached statement.
+
+    An empty result also covers missing listings. Never expose unpublished metadata,
+    recipient links, addresses, provider paths or the owner's free-form title.
+    """
+    from sqlalchemy import func
+
+    from app.config import settings
+    from app.models.enums import PropertyStatus, TourStatus, TourVisibility
+    from app.models.properties import Property
+    from app.models.tours import Tour
+    from app.services.tour.moderation import publicly_visible_clause
+    from app.services.tour.publication import EMBED
+
+    gallery: list[dict[str, Any]] = []
+    result = {"property_id": property_id, "attribution": "360Ghar", "tours": gallery}
+    if not settings.TOUR_MEDIA_ORIGIN_LOCKED:
+        return result
+    featured = Property.virtual_tour_url == EMBED + Tour.id
+    rows = await db.scalars(
+        select(Tour.id)
+        .join(Property, Property.id == Tour.property_id)
+        .where(
+            Property.id == property_id,
+            Property.status == PropertyStatus.available,
+            Property.is_available.is_(True),
+            func.coalesce(Property.listing_preferences["moderation_status"].as_string(), "live")
+            == "live",
+            Tour.deleted_at.is_(None),
+            Tour.status == TourStatus.published,
+            Tour.visibility == TourVisibility.public,
+            Tour.is_public.is_(True),
+            Tour.release_generation.is_not(None),
+            func.jsonb_typeof(Tour.release_manifest) == "object",
+            Tour.release_manifest != {},
+            publicly_visible_clause(),
+        )
+        .order_by(featured.desc().nulls_last(), Tour.published_at.desc().nulls_last(), Tour.id)
+        .limit(50)
+    )
+    for tour_id in rows:
+        gallery.append(
+            {
+                "tour_id": tour_id,
+                "featured": not gallery,
+                "embed_url": EMBED + tour_id,
+                "viewer_url": "https://tours.360ghar.com/view/" + tour_id,
+            }
+        )
+    return result
