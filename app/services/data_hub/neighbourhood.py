@@ -87,25 +87,21 @@ class NeighbourhoodScraper(BaseScraper):
             )
             return [(row.id, row.latitude, row.longitude) for row in result]
 
-        # IDs with a stale score
-        stale_result = await db.execute(
-            select(NeighbourhoodScore.listing_id).where(
-                NeighbourhoodScore.stale_after < now
-            )
-        )
-        stale_ids = {row.listing_id for row in stale_result}
-
-        # All currently scored IDs
-        scored_result = await db.execute(select(NeighbourhoodScore.listing_id))
-        all_scored_ids = {row.listing_id for row in scored_result}
-
-        # Fresh (non-stale) scored IDs — skip these
-        fresh_scored_ids = all_scored_ids - stale_ids
-
-        # Fetch properties that are either unscored or stale
+        # Unlinked scores have a NULL listing_id. NOT IN with even one NULL
+        # excludes every listing, so test freshness per property instead.
+        fresh_score = select(NeighbourhoodScore.id).where(
+            NeighbourhoodScore.listing_id == Property.id,
+            NeighbourhoodScore.stale_after >= now,
+        ).exists()
         unscored_result = await db.execute(
             select(Property.id, Property.latitude, Property.longitude)
-            .where(Property.id.notin_(fresh_scored_ids))
+            .where(
+                ~fresh_score,
+                Property.latitude.is_not(None),
+                Property.longitude.is_not(None),
+                Property.is_seed_data.is_(False),
+            )
+            .order_by(Property.id)
             .limit(100)
         )
         return [(row.id, row.latitude, row.longitude) for row in unscored_result]

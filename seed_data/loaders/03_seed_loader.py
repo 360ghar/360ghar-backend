@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import importlib
 from datetime import date
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
+from app.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.models.agents import Agent
@@ -58,6 +60,33 @@ load_json = _base.load_json
 resolve_refs = _base.resolve_refs
 
 logger = get_logger(__name__)
+
+
+async def load_example_bugs(session, records: list[dict]) -> dict[str, int]:
+    """Keep synthetic support tickets out of production and preserve triage on reload."""
+    created = 0
+    # A CLI run can default to development even with a hosted DATABASE_URL.
+    local = urlsplit(settings.DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+    if local and settings.ENVIRONMENT.lower() in {"development", "test"}:
+        for row in records:
+            existing = await session.scalar(
+                select(BugReport.id).where(
+                    BugReport.user_id.is_(None),
+                    BugReport.source == row["source"],
+                    BugReport.title == row["title"],
+                    BugReport.description == row["description"],
+                ).limit(1)
+            )
+            if existing is None:
+                session.add(BugReport(**{**row, "tags": ["seed"]}))
+                await session.flush()
+                created += 1
+    return {"created": created, "skipped": len(records) - created}
+
+
+async def _seed_example_bugs(records: list[dict]) -> dict[str, int]:
+    async with AsyncSessionLocal() as session, session.begin():
+        return await load_example_bugs(session, records)
 
 
 async def load_seed_users(id_map: IDMap, media_urls: dict[str, str] | None = None) -> dict[str, int]:
@@ -516,7 +545,7 @@ async def load_all_seed(id_map: IDMap, media_urls: dict[str, str]) -> dict[str, 
         _safe_load("seed_colony_approvals", SimpleLoader(ColonyApproval, []).load(colony_approvals)),
         _safe_load("seed_bank_rates", SimpleLoader(BankRate, []).load(load_json(SEED_DIR / "29_data_hub_bank_rates.json"))),
         _safe_load("seed_neighbourhoods", SimpleLoader(NeighbourhoodScore, []).load(resolved_nb)),
-        _safe_load("seed_bug_reports", SimpleLoader(BugReport, []).load(resolved_br)),
+        _safe_load("seed_bug_reports", _seed_example_bugs(resolved_br)),
     ]
     dh_results = await asyncio.gather(*dh_tasks)
     for key, res in dh_results:
