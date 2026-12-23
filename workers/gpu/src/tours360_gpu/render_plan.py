@@ -65,10 +65,11 @@ def material(color):
     return materials[color]
 
 
+# The plan looks forward along +Z. Blender uses +Y and exports that as glTF -Z.
 def box(x, z, y, length, width, height, color, angle=0):
     if min(length, width, height) < 0.001:
         return
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, -z, y), rotation=(0, 0, angle))
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, z, y), rotation=(0, 0, angle))
     obj = bpy.context.object
     obj.scale = (length, width, height)
     obj.data.materials.append(material(color))
@@ -79,7 +80,7 @@ def surface(room, h, color):
     if poly[0] == poly[-1]:
         poly = poly[:-1]
     mesh = bpy.data.meshes.new("slab")
-    mesh.from_pydata([(x, -z, h) for x, z in poly], [], [list(range(len(poly)))])
+    mesh.from_pydata([(x, z, h) for x, z in poly], [], [list(range(len(poly)))])
     obj = bpy.data.objects.new("slab", mesh)
     scene.collection.objects.link(obj)
     obj.data.materials.append(material(color))
@@ -89,7 +90,7 @@ def partition(item):
     x, z = item["a"]
     dx, dz = item["b"][0] - x, item["b"][1] - z
     length = math.hypot(dx, dz)
-    angle = math.atan2(-dz, dx)
+    angle = math.atan2(dz, dx)
 
     def piece(a, b, low, high, color=wall, trim=0.0):
         mid = (a + b) * 0.5 / length
@@ -169,7 +170,7 @@ for part in plan["walls"]:
 for room, cam in zip(plan["rooms"], cameras, strict=True):
     surface(room, 0, floor)
     furnish(room, cam)
-    bpy.ops.object.light_add(type="AREA", location=(cam["x"], -cam["z"], ceiling - 0.08))
+    bpy.ops.object.light_add(type="AREA", location=(cam["x"], cam["z"], ceiling - 0.08))
     light = bpy.context.object.data
     light.energy = 210 if day else 140
     light.size = 1.6
@@ -218,7 +219,7 @@ tree.links.new(valid.outputs[0], mask.inputs[0])
 tree.links.new(scale.outputs[0], mask.inputs[1])
 tree.links.new(mask.outputs[0], depth.inputs[0])
 for i, c in enumerate(cameras):
-    cam.location = (c["x"], -c["z"], 1.5)
+    cam.location = (c["x"], c["z"], 1.5)
     depth.file_slots[0].path = f"range-{i}-"
     scene.render.filepath = str(root / f"room-{i}.jpg")
     bpy.ops.render.render(write_still=True)

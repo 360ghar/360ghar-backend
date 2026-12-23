@@ -683,10 +683,10 @@ async def test_render_confirm_and_materialize(
                 "schema": "tours360.plan-model/1",
                 "units": "m",
                 "rooms": [
-                    {"id": "a", "polygon": [[0, 0], [2, 0], [2, 4], [0, 4]]},
-                    {"id": "b", "polygon": [[2, 0], [4, 0], [4, 4], [2, 4]]},
+                    {"id": "a", "polygon": [[0, 0], [4, 0], [4, 2], [0, 2]]},
+                    {"id": "b", "polygon": [[0, 2], [4, 2], [4, 4], [0, 4]]},
                 ],
-                "walls": [{"id": "middle", "a": [2, 0], "b": [2, 4], "thickness_m": 0.1}],
+                "walls": [{"id": "middle", "a": [0, 2], "b": [4, 2], "thickness_m": 0.1}],
                 "openings": [
                     {
                         "id": "door",
@@ -758,16 +758,17 @@ async def test_render_confirm_and_materialize(
             assert len(rooms) == 2 and all(
                 r.provenance == SceneProvenance.rendered_from_plan for r in rooms
             )
-            assert (
-                len(
-                    list(
-                        await db.scalars(
-                            select(Hotspot).where(Hotspot.scene_id.in_([r.id for r in rooms]))
-                        )
+            directions = dict(
+                (
+                    await db.execute(
+                        select(Scene.room_key, Hotspot.position)
+                        .join(Hotspot, Hotspot.scene_id == Scene.id)
+                        .where(Scene.tour_id == tid)
                     )
-                )
-                == 2
+                ).all()
             )
+            assert directions["a"]["yaw"] == 0
+            assert directions["b"]["yaw"] == -180
         else:
             assert not rooms and world.status == WorldStatus.failed
 
@@ -947,3 +948,63 @@ async def test_video_labels_preserve_edited_titles(
         assert [s.title for s in rows] == ["Living Room", "My office"]
         assert rows[0].scene_metadata["room_type"] == "living_room"
         provider.assert_awaited_once()
+
+
+async def test_video_forward_motion_and_yaw_match_the_plan(
+    committed_session_factory, committed_user, store, backend, gpu_env, monkeypatch
+):
+    from app.models.enums import TourUploadKind
+    from app.models.tours import Hotspot, Scene
+    from app.schemas.tour_builds import Video
+    from app.services.r2 import keys
+    from app.services.tour_ai import builds
+
+    monkeypatch.setattr(settings, "TOUR_CREDITS_GRANT_FREE", 250)
+    factory = committed_session_factory
+    tid, prefix = await _tour(factory, committed_user)
+    assert prefix
+    key = keys.upload_key(prefix, TourUploadKind.video, uuid.uuid4().hex, "mp4")
+    await store.put_bytes(store.private_bucket, key, b"video", content_type="video/mp4")
+    async with factory() as db:
+        receipt = await builds.start(
+            db,
+            tid,
+            committed_user.id,
+            Video(kind="splat", input_key=key, duration_s=10, video_mode="360"),
+            "walk",
+        )
+    assert await _worker(factory).run_once()
+    outputs = {}
+    for out in backend.submitted[-1].outputs:
+        if out.name.startswith("web-") and out.name not in {"web-0.jpg", "web-1.jpg"}:
+            continue
+        await store.put_bytes(
+            store.private_bucket, out.key, b"asset", content_type=out.content_type
+        )
+        outputs[out.name] = out.key
+    event = _event(
+        receipt.job_id,
+        "completed",
+        external_id=backend.external_ids[-1],
+        result={
+            "outputs": outputs,
+            "data": {
+                "positions": [{"x": 0, "y": 1.5, "z": z, "estimated": True} for z in [0, -2]],
+                "headings": [30, 0],
+                "splat_count": 32000,
+            },
+        },
+    )
+    async with factory() as db:
+        assert (await apply_gpu_event(db, event)).applied
+        rows = (
+            await db.execute(
+                select(Scene, Hotspot.position)
+                .join(Hotspot, Hotspot.scene_id == Scene.id)
+                .where(Scene.tour_id == tid)
+                .order_by(Scene.order_index)
+            )
+        ).all()
+        assert len(rows) == 2
+        assert rows[1][0].position_m["z"] == 2
+        assert [marker["yaw"] for _, marker in rows] == [-30, -180]

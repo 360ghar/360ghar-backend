@@ -163,11 +163,11 @@ def video_plan(cameras: list[dict[str, Any]], ranges: list[list[int]]) -> PlanMo
         if any(cv2.pointPolygonTest(p, (x, z), False) >= 0 for p in outlines):
             continue
         radial = np.array([distances], dtype=np.float32) * 0.001
-        points = room_polygon_from_depth(radial, (x, 0.0, -z), 0.0)
+        points = room_polygon_from_depth(radial, (x, 0.0, z), 0.0)
         if not points:
             continue
         try:
-            p = simple([(float(px), float(-pz)) for px, pz in points])
+            p = simple([(float(px), float(pz)) for px, pz in points])
         except ValueError:
             continue
         if any(abs(c) > 1000 for pt in p for c in pt):

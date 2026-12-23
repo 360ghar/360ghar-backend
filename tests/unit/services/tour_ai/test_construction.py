@@ -48,7 +48,7 @@ def test_room_and_floor_area():
 
 def test_apple_floor_and_elevation():
     def transform(y):
-        return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, y, 0, 1]
+        return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, y, -8, 1]
 
     result = roomplan(
         {
@@ -71,6 +71,9 @@ def test_apple_floor_and_elevation():
         }
     )
     assert validate_plan(result, 16).openings[0].sill_m == 1
+    assert result.walls[0].a == (-2, 8)
+    assert result.openings[0].offset_m == 1.5
+    assert layout(result)[0][0]["z"] == 6
 
 
 @pytest.mark.asyncio
@@ -159,6 +162,7 @@ def test_image_metadata_and_atlas_privacy(monkeypatch):
 async def test_atlas_explicit_account_gate_and_fake(monkeypatch, mode):
     monkeypatch.setattr(settings, "WORLD_PROVIDER", "atlas")
     monkeypatch.setattr(settings, "ATLAS_API_KEY", "fake")
+    monkeypatch.setattr(settings, "ATLAS_DOWNLOAD_HOSTS", "cdn.example.org")
     monkeypatch.setattr(settings, "ATLAS_PAID_NO_TRAINING", False)
     with pytest.raises(WorldProviderNotConfigured):
         enabled()
@@ -213,6 +217,10 @@ def test_video_plan_requires_supported_ranges_and_merges_repeat_views():
     assert result.rooms[0].polygon[0] == result.rooms[0].polygon[-1]
     with pytest.raises(ValueError):
         video_plan([cam], [[-200] * 72])
+    # The central panorama rays face forward, along increasing plan Z.
+    forward = video_plan([cam], [[1000] * 18 + [3500] * 36 + [1000] * 18])
+    assert forward and max(z for _, z in forward.rooms[0].polygon) > 6
+    assert min(z for _, z in forward.rooms[0].polygon) >= 1.99
 
 
 def test_plan_score_counts_missing_invalid_extra_and_duplicate_rooms(tmp_path):

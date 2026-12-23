@@ -250,7 +250,8 @@ async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> N
                 {
                     "x": pos.x,
                     "y": pos.y,
-                    "z": pos.z,
+                    # The splat faces -Z. The plan and scene navigation face +Z.
+                    "z": -pos.z,
                     "estimated": True,
                     "key": f"frame-{i}",
                     "heading": headings[i] % 360,
@@ -258,7 +259,7 @@ async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> N
                 }
             )
             if i:
-                links.append((i - 1, i, (pos.x, pos.z)))
+                links.append((i - 1, i, (pos.x, -pos.z)))
         if result["data"].get("metric_scale") is True and "ranges_mm" in result["data"]:
             from sqlalchemy.dialects.postgresql import insert
 
@@ -318,7 +319,7 @@ async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> N
     for a, b, door in links:
         for i, j in ((a, b), (b, a)):
             x, z = door if drawing else (cameras[j]["x"], cameras[j]["z"])
-            yaw = math.degrees(math.atan2(x - cameras[i]["x"], cameras[i]["z"] - z))
+            yaw = math.degrees(math.atan2(x - cameras[i]["x"], z - cameras[i]["z"]))
             yaw = (yaw - cameras[i].get("heading", 0) + 180) % 360 - 180
             db.add(
                 Hotspot(
