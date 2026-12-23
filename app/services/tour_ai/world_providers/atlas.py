@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import math
+import re
 import struct
 import zlib
 from collections.abc import Awaitable, Callable
@@ -53,14 +54,24 @@ from app.services.tour_media.uploads import require_stored_upload
 BASE = "https://api.atlas.worldlabs.ai/api/v2"
 
 
+def _download_hosts() -> set[str]:
+    hosts = {host.strip().lower() for host in settings.ATLAS_DOWNLOAD_HOSTS.split(",")}
+    # Only exact DNS names. A bad entry must stop the job before the first paid call.
+    pattern = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+    if any(len(host) > 253 or not re.fullmatch(pattern, host) for host in hosts):
+        return set()
+    return hosts
+
+
 def enabled() -> None:
     if (
         settings.WORLD_PROVIDER != "atlas"
-        or not settings.ATLAS_API_KEY
+        or not settings.ATLAS_API_KEY.strip()
+        or not _download_hosts()
         or not settings.ATLAS_PAID_NO_TRAINING
     ):
         raise WorldProviderNotConfigured(
-            detail="Atlas requires a paid account with confirmed training opt-out."
+            detail="Atlas requires approved download hosts and a paid account with confirmed training opt-out."
         )
 
 
@@ -273,9 +284,9 @@ async def generate(
     target = urlsplit(url)
     if (
         target.scheme != "https"
-        or target.username
+        or target.username is not None
         or target.port not in (None, 443)
-        or target.hostname not in settings.ATLAS_DOWNLOAD_HOSTS.split(",")
+        or target.hostname not in _download_hosts()
     ):
         raise ValueError("Unapproved asset host")
     data = bytearray()
