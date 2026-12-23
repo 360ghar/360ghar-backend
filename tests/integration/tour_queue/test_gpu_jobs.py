@@ -834,8 +834,9 @@ async def test_render_confirm_and_materialize(
             assert not rooms and world.status == WorldStatus.failed
 
 
+@pytest.mark.parametrize("probe", ["valid", "missing", "timeout"])
 async def test_manual_build_materializes_without_gpu(
-    committed_session_factory, committed_user, store, monkeypatch
+    committed_session_factory, committed_user, store, monkeypatch, probe
 ):
     from app.models.tour_v2 import TourWorld
     from app.schemas.tour_builds import Massing
@@ -859,11 +860,28 @@ async def test_manual_build_materializes_without_gpu(
             ),
             "manual",
         )
+
+    async def unavailable_output(bucket, key):
+        if probe == "timeout":
+            raise TimeoutError("Probe timed out")
+        return None
+
+    if probe != "valid":
+        monkeypatch.setattr(store, "head", unavailable_output)
     assert await _worker(factory, (AIJobQueue.cpu,)).run_once()
     async with factory() as db:
         job = await db.get(AIJob, receipt.job_id)
-        assert job.status == "completed", job.error_message
         world = await db.get(TourWorld, receipt.world_id)
+        assert job.attempts == 1
+        if probe == "missing":
+            assert job.status == "failed" and world.status == "failed"
+            assert "Invalid massing output" in job.error_message
+            return
+        if probe == "timeout":
+            assert job.status == "pending" and job.run_after is not None
+            assert world.status == "pending"
+            return
+        assert job.status == "completed", job.error_message
         assert world.status == "ready" and world.geo_anchor == {"lat": 28.4, "lng": 77.1}
         assert world.url.startswith("https://generated.invalid/")
         key = job.result["outputs"]["world.glb"]

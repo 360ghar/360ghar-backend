@@ -7,7 +7,6 @@ import base64
 import io
 from collections.abc import Awaitable, Callable
 from typing import Any
-from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
@@ -20,16 +19,17 @@ from app.core.exceptions import ConflictException, SceneNotReadyError, TourNotFo
 from app.models.enums import AIJobType
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour import TourAssembleRequest, merge_ai_scene_metadata
-from app.schemas.tour_assets import ALLOWED_FRAME_HOSTS, PanoCoverage
+from app.schemas.tour_assets import PanoCoverage
 from app.schemas.tour_pipeline import (
     AssemblyHotspots,
     AssemblyPlanModel,
     AssemblySkippedScene,
     TourAssemblyReport,
 )
-from app.services.r2 import ObjectStoreError, R2NotConfiguredError, get_object_store, keys
+from app.services.r2 import ObjectStoreError, R2NotConfiguredError
 from app.services.tour_ai.assembly_layout import apply_pose, valid_estimate, write_estimated_plan
 from app.services.tour_ai.assembly_links import replace_links
+from app.services.tour_ai.assembly_media import AssemblyMedia
 from app.services.tour_ai.doorway_angles import coverage_of
 from app.services.tour_ai.helpers import _download_image_as_base64, vision_image_url
 from app.services.tour_ai.jobs import enqueue_job, lock_runner_output
@@ -144,16 +144,11 @@ def _pose_image(data: str) -> npt.NDArray[np.uint8]:
         return np.ascontiguousarray(np.asarray(rgb)[:, :, ::-1], dtype=np.uint8)
 
 
-async def _depth(scene: Scene) -> npt.NDArray[np.float32] | None:
-    url = (scene.assets or {}).get("depth_url")
+async def _depth(media: AssemblyMedia, url: object) -> npt.NDArray[np.float32] | None:
     if not isinstance(url, str):
         return None
     try:
-        store = get_object_store()
-        key = keys.public_key_from_url(url, store.public_url(""))
-        if not key or not key.endswith("/depth.png"):
-            return None
-        data = await store.get_bytes(store.public_bucket, key, max_bytes=12 * 1024 * 1024)
+        data = await media.read(url, depth=True)
         depth = await asyncio.to_thread(png16_to_depth, data)
         if depth.shape[1] > 1024:
             depth = np.asarray(
@@ -163,19 +158,6 @@ async def _depth(scene: Scene) -> npt.NDArray[np.float32] | None:
     except (ValueError, cv2.error, ObjectStoreError, R2NotConfiguredError):
         # Depth is optional. Analysis and doorway links still work without it.
         return None
-
-
-async def _image(url: str) -> tuple[str, str]:
-    parsed = urlsplit(url)
-    if (
-        parsed.scheme != "https"
-        or parsed.hostname not in ALLOWED_FRAME_HOSTS
-        or parsed.username is not None
-        or parsed.port not in (None, 443)
-        or "\\" in url
-    ):
-        raise ValueError("A scene needs a trusted web variant for vision analysis.")
-    return await _download_image_as_base64(url)
 
 
 async def doorway_analysis(
@@ -263,15 +245,16 @@ async def run_assembly_v2(
     if any((s.assets or {}).get("coverage") for s in scenes):
         # Pose model inputs must span the whole sphere.
         provider_pose = None
+    media = await AssemblyMedia.for_tour(db, tour)
     await progress(8)
     images = []
     depths = {}
     metadata = {}
     openings = {}
     for index, scene in enumerate(scenes):
-        web, mime = await _image(snapshot[scene.id][1])
+        web, mime = await media.vision(snapshot[scene.id][1], _download_image_as_base64)
         metadata[scene.id] = await analyze_room(provider, web, mime, options.get("language"))
-        depth = await _depth(scene) if (provider_pose or do_plan) else None
+        depth = await _depth(media, snapshot[scene.id][2]) if (provider_pose or do_plan) else None
         if depth is not None:
             depths[scene.id] = depth
         if provider_pose:
@@ -292,7 +275,7 @@ async def run_assembly_v2(
     if do_links and spatial and not valid_estimate(estimate, list(snapshot)):
         for scene in scenes:
             if scene.id not in openings:
-                web, mime = await _image(snapshot[scene.id][1])
+                web, mime = await media.vision(snapshot[scene.id][1], _download_image_as_base64)
                 openings[scene.id] = await doorway_analysis(
                     provider, web, mime, coverage_of(scene.assets)
                 )
@@ -301,7 +284,19 @@ async def run_assembly_v2(
 
     if job_id:
         await lock_runner_output(db, job_id, owner, tour_id)
-    await get_owned_live_tour(db, tour_id, owner, lock=True)
+    locked = await get_owned_live_tour(db, tour_id, owner, lock=True)
+    if media.generated:
+        await db.refresh(locked, attribute_names=["generated_media"])
+        current_keys = locked.generated_media or {}
+        if any(
+            media.generated.get(url) != current_keys.get(url)
+            for _, web, depth, _ in snapshot.values()
+            for url in (web, depth)
+            if isinstance(url, str)
+        ):
+            raise ConflictException(
+                "A scene changed during assembly.", error_code="SCENE_IMAGE_REPLACED"
+            )
     rows = list(
         await db.scalars(
             select(Scene)

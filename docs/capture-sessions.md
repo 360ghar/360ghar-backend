@@ -85,8 +85,10 @@ network retries. The first frame advances draft to capturing.
 POST `/api/v1/capture-sessions/{id}/complete` without a body to add scenes
 when the session has a mode. For a session created without a mode,
 supply the selected mode in the body, e.g. `{"capture_mode":"arkit_main"}`.
-Omitting it returns 400 `CAPTURE_MODE_REQUIRED` before charging. A mode
-already set on the session cannot be changed during completion.
+The server first checks for frames, a stitchable waypoint and valid
+replacement waypoints. If those checks pass and neither the session nor
+the request specifies a mode, it returns 400 `CAPTURE_MODE_REQUIRED`
+before charging. You cannot change an existing mode during completion.
 To replace a scene, supply a replace array of room_id, waypoint_id and
 scene_id objects. Each target must be a stitchable waypoint.
 Use each scene and waypoint only once. The old scene

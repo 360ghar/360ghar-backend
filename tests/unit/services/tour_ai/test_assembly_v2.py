@@ -609,3 +609,89 @@ async def test_empty_replacement_removes_only_generated_links(db_session, test_u
     assert [link.auto_source for link in await links(db_session, rooms)] == [
         HotspotAutoSource.manual
     ]
+
+
+async def test_managed_assembly_reads_web_and_depth_only_from_owner_storage(
+    db_session, test_user, media
+):
+    from app.services.r2 import keys
+    from app.services.tour.delivery import register_generated
+
+    tour, rooms = await layout(db_session, test_user, media)
+    store, legacy, reads = media
+    prior = await _tour(db_session, test_user, storage_prefix=keys.new_storage_prefix())
+    expected = set()
+    for i, scene in enumerate(rooms):
+        if i == 2:
+            key = keys.job_key(PREFIX, "render", "web-2.jpg")
+            url = register_generated(tour, key)
+            bucket = store.private_bucket
+        else:
+            # A duplicate can refer to a different scene and an older tour of this owner.
+            prefix = prior.storage_prefix if i else PREFIX
+            sid = "original" if i else scene.id
+            key = keys.scene_public_base(prefix, sid, "rev") + "/web.jpg"
+            url = store.public_url(key)
+            bucket = store.public_bucket
+        expected.add((bucket, key))
+        await store.put_bytes(bucket, key, panorama((1024, 512)), content_type="image/jpeg")
+        scene.image_url = url
+        scene.assets = {**scene.assets, "web": {**scene.assets["web"], "url": url}}
+    await db_session.commit()
+    report = await run(db_session, tour)
+    assert report.scenes == 3 and report.positions.status == "estimated"
+    assert {
+        call.args for call in reads.await_args_list if call.args[1].endswith(".jpg")
+    } == expected
+    legacy.assert_not_awaited()
+
+
+async def test_managed_vision_refuses_other_owners_bad_keys_and_bad_bytes(media, monkeypatch):
+    from app.services.r2 import ObjectTooLargeError, keys
+    from app.services.tour_ai import assembly_media
+
+    store, legacy, reads = media
+    sources = assembly_media.AssemblyMedia(frozenset({PREFIX}), {})
+    root = keys.scene_public_base(PREFIX, "scene", "rev")
+    key = root + "/web.jpg"
+    for url in (
+        store.public_url(keys.scene_public_base("f" * 24, "scene", "rev") + "/web.jpg"),
+        store.public_url(root + "/original.jpg"),
+        store.public_url(root + "/thumb.jpg"),
+        store.public_url(root + "/web.jpg?token=value"),
+        store.public_url(keys.job_key(PREFIX, "render", "web-0.jpg")),
+        "https://generated.invalid/" + "f" * 64,
+    ):
+        with pytest.raises(ValueError):
+            await sources.vision(url, legacy)
+    reads.assert_not_awaited()
+    await store.put_bytes(store.public_bucket, key, b"broken", content_type="image/jpeg")
+    with pytest.raises(ValueError, match="Invalid web rendition"):
+        await sources.vision(store.public_url(key), legacy)
+    monkeypatch.setattr(assembly_media, "MAX_DOWNLOAD_BYTES", 5)
+    with pytest.raises(ObjectTooLargeError):
+        await sources.vision(store.public_url(key), legacy)
+    legacy.assert_not_awaited()
+
+
+async def test_assembly_rejects_revoked_generated_output(db_session, test_user, media):
+    from app.core.exceptions import ConflictException
+    from app.services.r2 import keys
+    from app.services.tour.delivery import register_generated
+
+    tour, scenes = await layout(db_session, test_user, media)
+    key = keys.job_key(PREFIX, "render", "web-0.jpg")
+    url = register_generated(tour, key)
+    await media[0].put_bytes(media[0].private_bucket, key, panorama(), content_type="image/jpeg")
+    scenes[0].image_url = url
+    scenes[0].assets = {"web": {"url": url}}
+    await db_session.commit()
+
+    async def revoke(percent):
+        if percent == 85:
+            tour.generated_media = {}
+            await db_session.commit()
+
+    with pytest.raises(ConflictException, match="changed during assembly"):
+        await assembly.run_assembly_v2(db_session, tour, Provider(), {}, revoke)
+    assert not await links(db_session, scenes)

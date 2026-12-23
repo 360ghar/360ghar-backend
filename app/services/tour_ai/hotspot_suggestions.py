@@ -17,10 +17,12 @@ from app.core.database import get_bg_session_factory
 from app.core.exceptions import BadRequestException, ForbiddenException, SceneNotReadyError
 from app.core.logging import get_logger
 from app.models.enums import AIJobType
-from app.models.tours import AIJob
+from app.models.tours import AIJob, Scene
 from app.schemas.tour import HotspotSuggestionDraft
 from app.services.ai import AIMessage, AIProviderError, AIRole, VisionInput
+from app.services.tour.helpers import get_owned_live_tour
 
+from .assembly_media import AssemblyMedia
 from .helpers import (
     _build_hotspot_suggestion_prompt,
     _complete_json_with_retry,
@@ -119,15 +121,16 @@ async def _run_hotspot_suggestions(job_id: str, scene_id: str, tour_id: str):
 
     The worker calls it (queue handler). Creates its own database session.
     """
-    from app.models.tours import Scene
 
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
         try:
-            await update_job_status(db, job_id, "processing", 10)
+            job = await update_job_status(db, job_id, "processing", 10)
 
-            # Re-fetch scene in this session
-            scene_result = await db.execute(select(Scene).where(Scene.id == scene_id))
+            tour = await get_owned_live_tour(db, tour_id, job.user_id)
+            scene_result = await db.execute(
+                select(Scene).where(Scene.id == scene_id, Scene.tour_id == tour.id)
+            )
             scene = scene_result.scalar_one_or_none()
             if not scene:
                 await update_job_status(db, job_id, "failed", error_message="Scene not found")
@@ -144,7 +147,10 @@ async def _run_hotspot_suggestions(job_id: str, scene_id: str, tour_id: str):
             provider = await _get_ai_provider_safe()
 
             # Download and encode image
-            image_base64, mime_type = await _download_image_as_base64(vision_image_url(scene))
+            media = await AssemblyMedia.for_tour(db, tour)
+            image_base64, mime_type = await media.vision(
+                vision_image_url(scene), _download_image_as_base64
+            )
             vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
             del image_base64
 
@@ -197,12 +203,13 @@ async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
 
     The worker calls it (queue handler). Creates its own database session.
     """
-    from app.models.tours import Scene
 
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
         try:
-            await update_job_status(db, job_id, "processing", 5)
+            job = await update_job_status(db, job_id, "processing", 5)
+            tour = await get_owned_live_tour(db, tour_id, job.user_id)
+            media = await AssemblyMedia.for_tour(db, tour)
 
             # Fetch scenes in this session
             scenes_result = await db.execute(
@@ -212,6 +219,7 @@ async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
             scenes = ready_scenes(scenes_result.scalars().all())
 
             all_hotspots = []
+            inspected = False
 
             for i, scene in enumerate(scenes):
                 progress = int(5 + (90 * (i + 1) / len(scenes)))
@@ -220,8 +228,8 @@ async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
                     provider = await _get_ai_provider_safe()
 
                     # Download and encode image
-                    image_base64, mime_type = await _download_image_as_base64(
-                        vision_image_url(scene)
+                    image_base64, mime_type = await media.vision(
+                        vision_image_url(scene), _download_image_as_base64
                     )
                     vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                     del image_base64
@@ -256,6 +264,8 @@ async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
                         )
                     )
 
+                    # An inspected scene can legitimately have no suggested links.
+                    inspected = True
                 except Exception as e:
                     logger.error(
                         "Error suggesting hotspots for scene %s: %s", scene.id, e, exc_info=True
@@ -263,6 +273,8 @@ async def _run_tour_hotspot_suggestions(job_id: str, tour_id: str):
 
                 await update_job_status(db, job_id, "processing", progress)
 
+            if not inspected:
+                raise ValueError("No panorama could be inspected for hotspots.")
             await update_job_status(db, job_id, "completed", 100, result={"hotspots": all_hotspots})
             await db.commit()
             logger.info("Tour hotspot suggestions completed for tour %s", tour_id)

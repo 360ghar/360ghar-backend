@@ -242,3 +242,30 @@ async def test_heif_reaches_the_private_header_probe(gallery, store, mime):
     response = await post(b"invalid", mime=mime)
     assert response.status_code == 422, response.text
     assert not store.objects
+
+
+async def test_locked_gallery_assembles_managed_images_without_external_downloads(
+    gallery, store, cloudinary, privacy_checks, committed_session_factory, monkeypatch
+):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    post, reader, provider = gallery
+    response = await post(panorama(), panorama((1024, 512)))
+    assert response.status_code == 200, response.text
+    data = response.json()
+    worker = _worker(committed_session_factory)
+    for _ in range(3):
+        assert await worker.run_once()
+    async with committed_session_factory() as db:
+        job = await db.get(AIJob, data["job"]["id"])
+        assert job.status == "completed", job.error_message
+        assert job.result["assembly"]["scenes"] == 2
+        for sid in data["scene_ids"]:
+            scene = await db.get(Scene, sid)
+            assert scene.image_url == scene.assets["web"]["url"]
+            assert scene.image_url.startswith(store.public_url("t/"))
+            assert scene.image_url.endswith("/web.jpg")
+    assert provider.calls >= 2
+    reader.assert_not_awaited()
+    cloudinary.upload_file.assert_not_called()

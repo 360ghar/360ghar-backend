@@ -583,8 +583,11 @@ async def test_overwritten_original_never_reaches_decoder(db_session, test_user,
 async def test_partial_upload_discards_only_its_own_revision(
     db_session, test_user, store, cloudinary
 ):
-    _, _, _, ctx = await _setup(db_session, test_user, store)
-    await store.put_bytes(store.public_bucket, "other/vr.jpg", b"other", content_type="image/jpeg")
+    _, scene, _, ctx = await _setup(db_session, test_user, store)
+    revision = _rev(ctx.job_id)
+    sibling = revision[:-1] + ("0" if revision[-1] != "0" else "1")
+    previous = f"t/{PREFIX}/scenes/{scene.id}/{sibling}/vr.jpg"
+    await store.put_bytes(store.public_bucket, previous, b"previous", content_type="image/jpeg")
 
     async def fail(ctx, store, image, base, coverage):
         await store.put_bytes(
@@ -597,5 +600,6 @@ async def test_partial_upload_discards_only_its_own_revision(
         pytest.raises(OSError, match="tile upload"),
     ):
         await derive.run_pano_derive(ctx)
-    assert store.keys(store.public_bucket) == ["other/vr.jpg"]
+    assert store.keys(store.public_bucket) == [previous]
+    assert store.objects[(store.public_bucket, previous)].data == b"previous"
     assert cloudinary.delete_file.call_count == 2

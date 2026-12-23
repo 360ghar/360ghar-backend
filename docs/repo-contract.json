@@ -387,6 +387,7 @@
     "tour_ai/assembly_eval.py",
     "tour_ai/assembly_layout.py",
     "tour_ai/assembly_links.py",
+    "tour_ai/assembly_media.py",
     "tour_ai/background.py",
     "tour_ai/daytona_service.py",
     "tour_ai/doorway_angles.py",

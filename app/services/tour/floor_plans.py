@@ -22,9 +22,8 @@ from app.models.enums import HotspotType, TourUploadKind
 from app.models.tours import FloorPlan, Tour
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 from app.schemas.tour import FloorPlanCreate, FloorPlanMarkerIn, FloorPlanUpdate
-from app.services.cloudinary import get_cloudinary_service
 from app.services.r2 import get_object_store, keys
-from app.services.r2.service import ObjectChangedError
+from app.services.r2.service import ObjectChangedError, ObjectNotFoundError
 from app.services.tour.delivery import register_generated, restore_owner_media
 from app.services.tour.floorplan_layout import RoomInput, build_floor_plan_image
 from app.services.tour.helpers import _ensure_tour_ownership, get_owned_live_tour
@@ -115,25 +114,31 @@ async def _read_plan(db: AsyncSession, tid: str, uid: int, value: str) -> tuple[
             store.private_bucket, key, max_bytes=16 * 1024**2, if_match=info.etag
         )
         clean = await asyncio.to_thread(clean_image, raw, info.content_type or "")
-    except ObjectChangedError as exc:
+    except (ObjectChangedError, ObjectNotFoundError) as exc:
         raise ConflictException("The floor plan changed. Upload it again.") from exc
     except ValueError as exc:
         raise ValidationException("Use a valid JPEG, PNG or WebP floor plan.") from exc
     return source.storage_prefix, clean
 
 
-async def _attach_plan(db: AsyncSession, tour: Tour, source: tuple[str, bytes]) -> str:
+async def _attach_plan(
+    db: AsyncSession, tour: Tour, source: tuple[str, bytes], *, schematic: bool = False
+) -> str:
     """Save a fresh private delivery raster outside the presigned upload path.
 
     The owner-scoped tour lock serializes this final put with owner deletion.
     A retry or a later PUT to the ticket cannot replace the approved pixels.
     """
+    # The earlier unlocked source lookup can leave a stale identity-map
+    # entry. Merge only after reading the manifest under the tour lock.
+    await db.refresh(tour, attribute_names=["storage_prefix", "generated_media"])
     prefix, clean = source
     if prefix != tour.storage_prefix:
         raise ConflictException("The tour changed. Refresh it and upload the plan again.")
     store = get_object_store()
-    key = keys.job_key(prefix, uuid4().hex, "floor-plan.jpg")
-    await store.put_bytes(store.private_bucket, key, clean, content_type="image/jpeg")
+    name, mime = ("floor-plan.png", "image/png") if schematic else ("floor-plan.jpg", "image/jpeg")
+    key = keys.job_key(prefix, uuid4().hex, name)
+    await store.put_bytes(store.private_bucket, key, clean, content_type=mime)
     url = register_generated(tour, key)
     # invalidate_media reloads the row with populate_existing, even in a no-autoflush session.
     await db.flush([tour])
@@ -270,16 +275,7 @@ async def delete_floor_plan(
 GENERATED_FLOOR_PLAN_NAME = "Estimated layout (AI)"
 
 
-async def generate_floor_plan(db: AsyncSession, tour_id: str, user_id: int) -> FloorPlan:
-    """Build a schematic floor plan from the tour's analyzed scenes and doorway links.
-
-    Deterministic and instant: room types and navigation hotspots already exist,
-    so no AI call happens here. Re-running replaces the previous generated
-    plan's image and markers instead of creating a duplicate row.
-    """
-    tour = await get_tour(db, tour_id, user_id, include_scenes=True)
-    _ensure_tour_ownership(tour, user_id, "generate floor plans for")
-
+def _schematic_input(tour: Tour) -> tuple[list[RoomInput], list[tuple[str, str]], str | None, str]:
     scenes = sorted(tour.scenes or [], key=lambda s: s.order_index)
     if len(scenes) < 2:
         raise BadRequestException(
@@ -311,19 +307,30 @@ async def generate_floor_plan(db: AsyncSession, tour_id: str, user_id: int) -> F
 
     start_scene_id = (tour.settings or {}).get("initial_scene_id")
 
-    png_bytes, markers = await asyncio.to_thread(
-        build_floor_plan_image, rooms, edges, start_scene_id, tour.title
-    )
+    return rooms, sorted(edges), start_scene_id, tour.title
 
-    upload_result = await asyncio.to_thread(
-        get_cloudinary_service().upload_file,
-        file_bytes=png_bytes,
-        public_id=f"{uuid4().hex[:10]}_floor_plan",
-        folder=f"tours/{tour_id}/floor-plans",
-        content_type="image/png",
-        is_image=True,
-    )
-    image_url: str = upload_result["secure_url"]
+
+async def generate_floor_plan(db: AsyncSession, tour_id: str, user_id: int) -> FloorPlan:
+    """Build a schematic floor plan from the tour's analyzed scenes and doorway links.
+
+    Deterministic and instant: room types and navigation hotspots already exist,
+    so no AI call happens here. Re-running replaces the previous generated
+    plan's image and markers instead of creating a duplicate row.
+    """
+    tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+    _ensure_tour_ownership(tour, user_id, "generate floor plans for")
+
+    source = _schematic_input(tour)
+    png_bytes, markers = await asyncio.to_thread(build_floor_plan_image, *source)
+
+    # Check the exact scene graph after rendering. Hold the live owner lock
+    # through the lookup and save, so concurrent retries replace one plan.
+    current = await get_tour(db, tour_id, user_id, include_scenes=True, lock=True)
+    _ensure_tour_ownership(current, user_id, "generate floor plans for")
+    if _schematic_input(current) != source:
+        raise ConflictException("The layout changed. Generate the floor plan again.")
+    prefix = await keys.ensure_tour_storage_prefix(db, current)
+    image_url = await _attach_plan(db, current, (prefix, png_bytes), schematic=True)
     marker_models = [FloorPlanMarkerIn(**marker) for marker in markers]
 
     existing = (

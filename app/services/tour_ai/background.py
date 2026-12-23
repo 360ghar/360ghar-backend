@@ -32,6 +32,7 @@ from app.schemas.tour import Tour as TourResponse
 from app.services.ai import AIMessage, AIProviderError, AIRole, VisionInput
 from app.utils.validators import ValidationUtils
 
+from .assembly_media import AssemblyMedia
 from .doorway_angles import coverage_of, visible_marker
 from .helpers import (
     ROOM_TYPES,
@@ -270,6 +271,8 @@ async def _run_tour_generation(
             from app.services.tour import get_tour
 
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+            if tour.user_id != user_id:
+                raise ForbiddenException(detail="Only the owner can assemble a tour.")
             if "preprocess_ids" in options:
                 from app.services.tour_media.form_intake import checked_web_images
 
@@ -338,12 +341,13 @@ async def _run_tour_generation(
                     )
                 await update_job_status(db, job_id, "processing", 85)
             else:
+                media = await AssemblyMedia.for_tour(db, tour)
                 for index, scene in enumerate(scenes):
                     progress = int(5 + (70 * (index + 1) / max(total_scenes, 1)))
 
                     if generate_titles or generate_descriptions:
-                        image_base64, mime_type = await _download_image_as_base64(
-                            vision_image_url(scene)
+                        image_base64, mime_type = await media.vision(
+                            vision_image_url(scene), _download_image_as_base64
                         )
                         # Non-spatial generation consumes the image immediately; do not retain
                         # every panorama in the spatial cache for the lifetime of the job.
@@ -478,6 +482,7 @@ async def _apply_spatial_navigation(
     if len(scenes) < 2:
         return [], {}
 
+    media = await AssemblyMedia.for_tour(db, tour)
     panoramas: list[dict[str, Any]] = []
     for scene in scenes:
         cached = (downloaded_panoramas or {}).get(scene.id)
@@ -485,7 +490,9 @@ async def _apply_spatial_navigation(
             image_base64, mime_type = cached
         else:
             try:
-                image_base64, mime_type = await _download_image_as_base64(vision_image_url(scene))
+                image_base64, mime_type = await media.vision(
+                    vision_image_url(scene), _download_image_as_base64
+                )
             except Exception as exc:  # noqa: BLE001 - skip unreadable image, keep the rest
                 logger.warning("spatial: could not download %s: %s", scene.image_url, exc)
                 continue
@@ -501,6 +508,8 @@ async def _apply_spatial_navigation(
         )
 
     if len(panoramas) < 2:
+        if relink_job_id:
+            raise ValueError("Spatial linking needs at least two readable panoramas.")
         logger.warning("spatial: fewer than 2 readable panoramas; skipping spatial linking")
         return [], {}
 
@@ -606,10 +615,13 @@ async def _apply_spatial_tour_plan(
     if not scenes:
         return [], [], {}
 
+    media = await AssemblyMedia.for_tour(db, tour)
     panoramas: list[dict[str, Any]] = []
     for scene in scenes:
         try:
-            image_base64, mime_type = await _download_image_as_base64(vision_image_url(scene))
+            image_base64, mime_type = await media.vision(
+                vision_image_url(scene), _download_image_as_base64
+            )
         except Exception as exc:  # noqa: BLE001 - keep generation resilient
             logger.warning("spatial: could not download %s: %s", scene.image_url, exc)
             continue
@@ -624,6 +636,8 @@ async def _apply_spatial_tour_plan(
         )
 
     if len(panoramas) < 2:
+        if relink_job_id:
+            raise ValueError("Spatial linking needs at least two readable panoramas.")
         return [], [], {}
 
     # Sandbox-only tour plan generation: the plan is produced by the Gemini agent
@@ -870,6 +884,9 @@ async def _run_tour_optimization(
             from app.services.tour import get_tour
 
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+            if tour.user_id != user_id:
+                raise ForbiddenException(detail="Only the owner can optimize a tour.")
+            media = await AssemblyMedia.for_tour(db, tour)
             provider = await _get_ai_provider_safe()
 
             # Ready scenes only: the download of an empty image_url would fail the job.
@@ -891,7 +908,9 @@ async def _run_tour_optimization(
             for index, scene in enumerate(scenes):
                 progress = int(5 + (70 * (index + 1) / max(total_scenes, 1)))
 
-                image_base64, mime_type = await _download_image_as_base64(vision_image_url(scene))
+                image_base64, mime_type = await media.vision(
+                    vision_image_url(scene), _download_image_as_base64
+                )
                 if retain_panoramas:
                     downloaded_panoramas[scene.id] = (image_base64, mime_type)
                 vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
@@ -1049,11 +1068,13 @@ async def _run_spatial_connect(
             from app.services.tour import get_tour
 
             tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+            if tour.user_id != user_id:
+                raise ForbiddenException(detail="Only the owner can link a tour.")
+            if len(ready_scenes(tour.scenes)) < 2:
+                raise ValueError("Spatial linking needs at least two ready panoramas.")
 
             await update_job_status(db, job_id, "processing", 15)
             provider = await _get_ai_provider_safe()
-            # This job always links, so the summary is a real report (empty only
-            # when the panoramas could not be read).
             spatial_summary: dict[str, Any] = {}
             if settings.USE_DAYTONA_SANDBOX:
                 created_ids, _, spatial_summary = await _apply_spatial_tour_plan(
@@ -1207,7 +1228,8 @@ async def _run_floor_plan_analysis(
 
                 store = get_object_store()
                 data = await store.get_bytes(store.private_bucket, key, max_bytes=32 * 1024**2)
-                image_base64, mime_type = base64.b64encode(data).decode(), "image/jpeg"
+                image_base64 = base64.b64encode(data).decode()
+                mime_type = "image/png" if data.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
             else:
                 image_base64, mime_type = await _download_image_as_base64(image_url)
 

@@ -33,7 +33,7 @@ from app.services.r2 import get_object_store, keys
 
 
 def register_generated(tour: Tour, key: str) -> str:
-    """Worker only. Register one final delivery object while holding the tour row lock."""
+    """Register a server-generated delivery object while holding the tour row lock."""
     parts = key.split("/")
     if (
         not tour.storage_prefix

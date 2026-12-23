@@ -561,3 +561,69 @@ async def test_private_plan_uses_a_clean_owner_copy_and_analysis_receipt(
     response = await user_client.put(path, json=payload)
     assert response.status_code == 422, response.text
     assert (await user_client.get(path)).json()["image_url"] == url
+
+
+async def test_plan_upload_aborted_between_head_and_read(
+    user_client, db_session, test_user, store, monkeypatch
+):
+    tour = await _tour(db_session, test_user)
+    ticket = await _ticket(
+        user_client, tour.id, kind="floor_plan", content_type="image/png", size=5
+    )
+    key = ticket["key"]
+    await store.put_bytes(store.private_bucket, key, b"image", content_type="image/png")
+    read = store.get_bytes
+
+    async def aborted(bucket, object_key, **kwargs):
+        await store.delete_object(bucket, object_key)
+        return await read(bucket, object_key, **kwargs)
+
+    monkeypatch.setattr(store, "get_bytes", aborted)
+    result = await user_client.post(
+        f"/api/v1/tours/{tour.id}/floor-plans",
+        json={"name": "Ground", "image_url": "r2://" + key},
+    )
+    assert result.status_code == 409, result.text
+    assert "changed" in result.text
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_locked_plan_preserves_concurrent_media(db_session, test_user, store, replace):
+    from sqlalchemy import update
+
+    from app.schemas.tour import FloorPlanCreate
+    from app.services.r2 import keys
+    from app.services.tour.floor_plans import _attach_plan, _locked_plan, create_floor_plan
+    from app.services.tour.helpers import get_owned_live_tour
+
+    prefix = keys.new_storage_prefix()
+    tour = await _tour(db_session, test_user, prefix=prefix)
+    if replace:
+        plan = await create_floor_plan(
+            db_session,
+            tour.id,
+            test_user.id,
+            FloorPlanCreate(name="Existing", image_url="https://example.com/plan.jpg"),
+        )
+    # Emulate a competing writer that committed while this identity-map
+    # instance was loaded for the ticket HEAD request.
+    prior = {"https://generated.invalid/already": keys.job_key(prefix, "prior", "web-0.jpg")}
+    await db_session.execute(
+        update(Tour)
+        .where(Tour.id == tour.id)
+        .values(generated_media=prior)
+        .execution_options(synchronize_session=False)
+    )
+    assert not tour.generated_media
+    locked = (
+        await _locked_plan(db_session, plan, test_user.id)
+        if replace
+        else await get_owned_live_tour(db_session, tour.id, test_user.id, lock=True)
+    )
+    url = await _attach_plan(db_session, locked, (prefix, b"jpeg"))
+    await db_session.refresh(locked)
+    assert locked.generated_media.keys() == {*prior, url}
+    assert (
+        locked.generated_media["https://generated.invalid/already"]
+        == prior["https://generated.invalid/already"]
+    )

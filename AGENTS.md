@@ -339,7 +339,7 @@ async def get_properties(
 | Tour uploads, panorama derive, tiles, media purge | `app/services/tour_media/` |
 | Capture completion and pose stitch | `app/services/capture/completion.py`, `app/services/capture_stitch/`, `app/services/tour_media/stitch_v3.py` |
 | Intake, blur, depth and inpaint | `app/services/tour_media/` (`intake.py`, `preprocess.py`, `providers/`) |
-| Room analysis and assembly | `app/services/tour_ai/assembly.py` |
+| Room analysis and assembly | `app/services/tour_ai/assembly.py` and `app/services/tour_ai/assembly_media.py` |
 | GPU adapter and contract | `app/services/compute/` |
 | GPU worker package (Python 3.13, own image) | `workers/gpu/` |
 | 3D world providers | `app/services/tour_ai/world_providers/` |

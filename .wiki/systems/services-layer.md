@@ -161,6 +161,7 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 - `request_preprocess` locks the scene and its tour. A repeated gallery request for the same original, scene image and options returns the pending or processing job. This prevents two workers from replacing the same image.
 - `tour/locations.py`, `positions.py` and `property_link.py` apply owner edits.
 - `tour_ai/assembly.py` uses `geometry_links.py` or the doorway graph. `assembly_eval.py` scores labelled samples offline.
+- `tour_ai/assembly_media.py` reads managed renditions through authenticated storage and checks the tour owner and the exact object path.
 
 ## Customer operations
 

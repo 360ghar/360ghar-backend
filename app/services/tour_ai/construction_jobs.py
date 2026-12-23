@@ -40,7 +40,10 @@ async def building_massing(ctx: JobContext) -> None:
                 else "Owner outline"
             },
         }
-        await builds.validate_output_objects(job.payload or {}, result)
+        try:
+            await builds.validate_output_objects(job.payload or {}, result)
+        except ValueError as exc:
+            raise NonRetryableJobError("Invalid massing output") from exc
         await builds.materialize(db, job, result)
         await complete_job(db, ctx.job_id, ctx.worker_id, result)
         return None

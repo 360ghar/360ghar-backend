@@ -8,15 +8,16 @@ types and navigation hotspots, renders a schematic PNG (Pillow), uploads it
 from __future__ import annotations
 
 import uuid
-from unittest.mock import MagicMock, patch
 
 import pytest
 
 from app.models.enums import HotspotType, TourStatus, TourVisibility
 from app.models.tours import Hotspot, Scene, Tour
+from app.services.r2 import keys
+from app.services.tour import delivery, floor_plans
+from tests.api.test_publication_v2 import store as store
 
 _IMG = "https://res.cloudinary.com/demo/image/upload/room.jpg"
-_GENERATED_URL = "https://res.cloudinary.com/demo/image/upload/generated_layout.png"
 
 
 async def _tour(db_session, owner, *, settings=None) -> Tour:
@@ -66,15 +67,15 @@ async def _nav(db_session, scene: Scene, target_scene_id: str, yaw: float) -> Ho
     return hotspot
 
 
-def _mock_upload() -> MagicMock:
-    upload = MagicMock()
-    upload.upload_file.return_value = {"secure_url": _GENERATED_URL}
-    return upload
+@pytest.fixture
+def storage(store, monkeypatch):
+    monkeypatch.setattr(floor_plans, "get_object_store", lambda: store)
+    return store
 
 
 @pytest.mark.asyncio
 async def test_generate_creates_plan_with_markers_and_uploads_png(
-    user_client, db_session, test_user
+    user_client, db_session, test_user, storage
 ):
     tour = await _tour(db_session, test_user)
     living = await _scene(db_session, tour, 0, "Living room", "living_room")
@@ -84,14 +85,12 @@ async def test_generate_creates_plan_with_markers_and_uploads_png(
     await _nav(db_session, kitchen, living.id, 90.0)
     await db_session.flush()
 
-    upload = _mock_upload()
-    with patch("app.services.tour.floor_plans.get_cloudinary_service", return_value=upload):
-        response = await user_client.post(f"/api/v1/tours/{tour.id}/floor-plans/generate")
+    response = await user_client.post(f"/api/v1/tours/{tour.id}/floor-plans/generate")
 
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["name"] == "Estimated layout (AI)"
-    assert body["image_url"] == _GENERATED_URL
+    assert "/preview/media/" in body["image_url"]
     assert body["floor_number"] == 1
     assert {marker["scene_id"] for marker in body["markers"]} == {living.id, kitchen.id}
     for marker in body["markers"]:
@@ -99,33 +98,53 @@ async def test_generate_creates_plan_with_markers_and_uploads_png(
         assert 0 <= marker["y"] <= 100
         assert marker["label"]
 
-    _, kwargs = upload.upload_file.call_args
-    assert kwargs["content_type"] == "image/png"
-    assert kwargs["file_bytes"].startswith(b"\x89PNG")
-    assert kwargs["folder"] == f"tours/{tour.id}/floor-plans"
+    image = await user_client.get(body["image_url"])
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/png"
+    assert image.content.startswith(b"\x89PNG")
+    assert not storage.keys(storage.public_bucket)
+    await db_session.refresh(tour)
+    assert len(tour.generated_media) == 1
+    key = next(iter(tour.generated_media.values()))
+    assert key.startswith(keys.tour_root(tour.storage_prefix)) and key.endswith("/floor-plan.png")
 
 
 @pytest.mark.asyncio
-async def test_regenerate_replaces_the_generated_plan(user_client, db_session, test_user):
+async def test_regenerate_replaces_the_generated_plan(user_client, db_session, test_user, storage):
     tour = await _tour(db_session, test_user)
     living = await _scene(db_session, tour, 0, "Living room", "living_room")
     kitchen = await _scene(db_session, tour, 1, "Kitchen", "kitchen")
     await _nav(db_session, living, kitchen.id, -90.0)
 
-    upload = _mock_upload()
-    with patch("app.services.tour.floor_plans.get_cloudinary_service", return_value=upload):
-        first = await user_client.post(f"/api/v1/tours/{tour.id}/floor-plans/generate")
-        second = await user_client.post(f"/api/v1/tours/{tour.id}/floor-plans/generate")
-
+    tour.storage_prefix = keys.new_storage_prefix()
+    for scene in (living, kitchen):
+        key = keys.job_key(tour.storage_prefix, "job", scene.id + ".jpg")
+        scene.image_url = delivery.register_generated(tour, key)
+        await storage.put_bytes(
+            storage.private_bucket, key, b"0123456789", content_type="image/jpeg"
+        )
+    tour.visibility = TourVisibility.public
+    await db_session.commit()
+    url = f"/api/v1/tours/{tour.id}"
+    public = f"/api/v1/public/tours/{tour.id}"
+    first = await user_client.post(url + "/floor-plans/generate")
     assert first.status_code == 200, first.text
+    published = await user_client.post(url + "/publish")
+    assert published.status_code == 200, published.text
+    visible = (await user_client.get(public)).json()
+    image_url = visible["floor_plans"][0]["image_url"]
+    assert "generated.invalid" not in image_url and "/preview/" not in image_url
+    assert (await user_client.get(image_url)).content.startswith(b"\x89PNG")
+    second = await user_client.post(url + "/floor-plans/generate")
     assert second.status_code == 200, second.text
+    assert first.json()["image_url"] != second.json()["image_url"]
+    assert (await user_client.get(image_url)).status_code == 404
+    assert (await user_client.post(url + "/publish")).status_code == 200
     assert first.json()["id"] == second.json()["id"]
 
     listed = await user_client.get(f"/api/v1/tours/{tour.id}/floor-plans")
     assert listed.status_code == 200, listed.text
-    generated = [
-        plan for plan in listed.json()["items"] if plan["name"] == "Estimated layout (AI)"
-    ]
+    generated = [plan for plan in listed.json()["items"] if plan["name"] == "Estimated layout (AI)"]
     assert len(generated) == 1
 
 

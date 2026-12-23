@@ -168,6 +168,7 @@ The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry 
 - `tour_media/intake.py` and `intake_service.py` check photos. `preprocess.py`, `preprocess_ops.py` and `providers/` handle blur, level, nadir and depth before derivation.
 - `tour/locations.py`, `positions.py` and `property_link.py` apply owner edits.
 - `tour_ai/assembly.py` uses `geometry_links.py` or the doorway graph. `assembly_eval.py` scores labelled samples offline.
+- `tour_ai/assembly_media.py` reads managed renditions through authenticated storage and checks the tour owner and the exact object path.
 
 ## Phase 2 publication and revocation
 

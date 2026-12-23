@@ -1407,6 +1407,18 @@ The routes below use the authenticated owner and the `/api/v1/tours/{tour_id}` p
 | POST `/atlas` | Use 2 to 12 distinct ordinary photos, consent and draft or restyle mode. Supply a prompt for a restyle. Require a paid account with training disabled. |
 | POST `/street-view` | Require operator evidence for the exact released image, the owner's Google access token, explicit consent and acknowledgement of separate publication. A later tour deletion cannot recall an external copy. |
 
+The schematic generator writes a private PNG and registers it with the
+tour under the owner lock. A new generation invalidates the old release.
+The owner receives a protected preview. A publication creates a separate
+public link for that generation. If R2 is unavailable, retry after storage
+is configured. Never fall back to an unrestricted image upload.
+
+Assembly and room analysis use authenticated storage for managed scene
+images. The reader checks the owner's storage prefixes and the expected
+rendition path. A private job output also needs a matching entry in the
+tour's generated media. Keep the origin locked. Only approved legacy
+hosts use the HTTP downloader.
+
 A floor-plan render uses one panorama camera per room polygon. A partition inside a room does not create another panorama. The camera needs 14 cm of clearance around walls, including openings, and 10 cm around tall furniture. If no sampled location is clear, the build request returns `PLAN_GEOMETRY_INVALID`. Review the walls and furniture. Tracked video uses the recorded cameras. Only the door links are needed to check that a video floor is connected.
 
 The video worker checks the stored version and reads with If-Match. It exports a self-contained SOG for playback plus SPZ and GLB archives. Generated scenes stay in the draft. The room label job uses the existing scene analysis queue and preserves edits. Only scale-aligned captures with sufficient horizon returns can add an estimated plan. An existing plan takes priority. Camera motion and dimensions need human review. Rendering, staging and generation must retain their provenance labels.
