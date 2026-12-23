@@ -149,10 +149,23 @@ def _camera_position(room: PlanRoom, plan: PlanModelData) -> Point:
     """Move a blocked panorama camera to the nearest clear interior sample."""
     origin = centre(room.polygon)
     blockers = [i for i in plan.furniture or [] if i.room_id == room.id and i.height_m >= 1.4]
-    if not blockers:
-        return origin
+    # Blender clips the nearest 10 cm. Door trim and ledges can extend
+    # another 3.5 cm past the wall, including at the end of a partition.
+    wall_margin = 0.14
 
     def clear(x: float, z: float) -> bool:
+        # A divider may cross a room polygon. Check its finite extent, even
+        # at openings, so a panorama never starts inside a passage.
+        for wall in plan.walls:
+            dx, dz = wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]
+            length = math.hypot(dx, dz)
+            px, pz = x - wall.a[0], z - wall.a[1]
+            along = px * dx + pz * dz
+            if (
+                -wall_margin * length <= along <= (length + wall_margin) * length
+                and abs(px * dz - pz * dx) <= (wall.thickness_m / 2 + wall_margin) * length
+            ):
+                return False
         for item in blockers:
             dx, dz = x - item.x, z - item.z
             angle = math.radians(item.yaw_deg)
@@ -184,7 +197,7 @@ def _camera_position(room: PlanRoom, plan: PlanModelData) -> Point:
             % 2
         ):
             return x, z
-    raise ValueError("No clear panorama camera location. Move tall furniture.")
+    raise ValueError("No clear panorama camera location. Check walls and tall furniture.")
 
 
 def layout(plan: PlanModelData) -> tuple[list[dict[str, Any]], list[tuple[int, int, Point]]]:
@@ -205,6 +218,10 @@ def layout(plan: PlanModelData) -> tuple[list[dict[str, Any]], list[tuple[int, i
                 "key": render_room_key(room.id),
             }
         )
+    return cameras, _door_links(plan)
+
+
+def _door_links(plan: PlanModelData) -> list[tuple[int, int, Point]]:
     walls = {w.id: w for w in plan.walls}
     links = []
     for o in plan.openings:
@@ -228,7 +245,7 @@ def layout(plan: PlanModelData) -> tuple[list[dict[str, Any]], list[tuple[int, i
                     break
         if len(adjacent) == 2:
             links.append((adjacent[0], adjacent[1], p))
-    return cameras, links
+    return links
 
 
 def video_plan(cameras: list[dict[str, Any]], ranges: list[list[int]]) -> PlanModelData | None:
@@ -323,7 +340,7 @@ def tracked_layout(
             raise ValueError("Unvisited area")
     # Every room must be reachable through a shared, non-window opening.
     seen = {0}
-    links = layout(plan)[1]
+    links = _door_links(plan)
     for _ in plan.rooms:
         for a, b, _ in links:
             if a in seen or b in seen:

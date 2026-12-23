@@ -63,3 +63,20 @@ def test_do_not_guess_from_missing_planes_teleports_or_solid_walls(estimator):
     assert estimator(points, centers, times * 3) is None
     centers[5, 1] += 1
     assert estimator(points, centers, times) is None
+
+
+def test_tracked_layout_uses_recorded_views_without_placing_panorama_cameras(
+    estimator, monkeypatch
+):
+    points, centers, times = capture(0)
+    raw = estimator(points, centers, times)
+    track = [dict(zip("xyz", v, strict=True)) for v in centers]
+    cameras = [{"x": x, "y": y, "z": -z} for x, y, z in centers]
+
+    def no_render_camera(*args):
+        pytest.fail("Video connectivity must not depend on the plan renderer")
+
+    monkeypatch.setattr("app.services.tour_ai.metric_plan._camera_position", no_render_camera)
+    assert len(tracked_layout(raw, track, cameras).rooms) == 2
+    with pytest.raises(ValueError, match="Disconnected"):
+        tracked_layout({**raw, "openings": []}, track, cameras)

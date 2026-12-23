@@ -377,3 +377,59 @@ def test_apple_objects_use_floor_coordinates_yaw_and_keep_native_doors():
         layout(roomplan(source))
     source.pop("objects")
     assert roomplan(source).furniture is None
+
+
+def test_panorama_avoids_dividers_inside_a_room():
+    plan = PlanModelData.model_validate(
+        {
+            "schema": "tours360.plan-model/1",
+            "units": "m",
+            "rooms": [{"id": "r", "polygon": [[0, 0], [6, 0], [6, 4], [0, 4]]}],
+            "walls": [{"id": "w", "a": [0, 2], "b": [6, 2], "thickness_m": 0.12}],
+            "openings": [
+                {"id": "d", "wall_id": "w", "kind": "door", "offset_m": 0.9, "width_m": 0.9}
+            ],
+        }
+    )
+    camera = layout(validate_plan(plan))[0][0]
+    assert abs(camera["z"] - 2) > 0.16
+    wall = plan.walls[0]
+    plan.walls.append(
+        wall.model_copy(update={"id": "cross", "a": (3, 0), "b": (3, 4), "thickness_m": 0.6})
+    )
+    camera = layout(validate_plan(plan))[0][0]
+    assert abs(camera["z"] - 2) > 0.16 and abs(camera["x"] - 3) > 0.4
+
+
+def test_panorama_checks_a_thin_diagonal_only_along_its_length():
+    plan = PlanModelData.model_validate(
+        {
+            "schema": "tours360.plan-model/1",
+            "units": "m",
+            "rooms": [{"id": "r", "polygon": [[0, 0], [4, 0], [4, 4], [0, 4]]}],
+            "walls": [{"id": "w", "a": [4, 4], "b": [0, 0], "thickness_m": 0.02}],
+        }
+    )
+    camera = layout(validate_plan(plan))[0][0]
+    assert abs(camera["x"] - camera["z"]) > 0.11 * 2**0.5
+    plan.walls[0].b = (3, 3)
+    camera = layout(validate_plan(plan))[0][0]
+    assert (camera["x"], camera["z"]) == (2, 2)
+
+
+def test_panorama_clears_door_trim_beyond_the_wall_face():
+    # 10.5 cm from the flat wall, but only 9 cm from the jamb. That puts
+    # the jamb inside Blender's 10 cm near clipping distance.
+    plan = PlanModelData.model_validate(
+        {
+            "schema": "tours360.plan-model/1",
+            "units": "m",
+            "rooms": [{"id": "r", "polygon": [[0, 0], [6, 0], [6, 4], [0, 4]]}],
+            "walls": [{"id": "w", "a": [0, 2.165], "b": [6, 2.165], "thickness_m": 0.12}],
+            "openings": [
+                {"id": "d", "wall_id": "w", "kind": "door", "offset_m": 3, "width_m": 0.9}
+            ],
+        }
+    )
+    camera = layout(validate_plan(plan))[0][0]
+    assert abs(camera["z"] - 2.165) - 0.075 > 0.1
