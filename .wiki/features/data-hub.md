@@ -256,4 +256,4 @@ AlertMatcherService checks every active alert on each daily run. It reads the ac
 
 ### Neighbourhood score selection
 
-Scheduled scoring selects up to 100 non-seed listings with coordinates and no fresh score for that listing ID. Scores with a null listing ID cannot suppress unrelated listings. A manual refresh still targets the requested IDs. The read endpoint returns 404 until the listing has a stored score. Generation requires a configured Google Places key.
+Scheduled scoring selects up to 100 available non-seed listings that pass public moderation and have coordinates and no fresh score for that listing ID. Scores with a null listing ID cannot suppress unrelated listings. A manual refresh still targets the requested IDs. The public endpoint returns 404 for unavailable listings, moderated PG or flatmate listings that are not live, and missing scores. A savepoint per score isolates failed writes and excludes them from provenance. Generation requires a configured Google Places key.

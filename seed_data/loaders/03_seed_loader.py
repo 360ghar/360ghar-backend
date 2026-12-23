@@ -11,9 +11,9 @@ from __future__ import annotations
 import asyncio
 import importlib
 from datetime import date
-from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
 
 from app.config import settings
 from app.core.database import AsyncSessionLocal
@@ -66,8 +66,15 @@ async def load_example_bugs(session, records: list[dict]) -> dict[str, int]:
     """Keep synthetic support tickets out of production and preserve triage on reload."""
     created = 0
     # A CLI run can default to development even with a hosted DATABASE_URL.
-    local = urlsplit(settings.DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+    # libpq host/service overrides can redirect a loopback URL to another server.
+    local = all(
+        url.host in {"localhost", "127.0.0.1", "::1"}
+        and not {"host", "hostaddr", "service"}.intersection(url.query)
+        for url in (make_url(settings.DATABASE_URL), session.get_bind().engine.url)
+    )
     if local and settings.ENVIRONMENT.lower() in {"development", "test"}:
+        # Concurrent fixture loads must see the previous transaction's inserts.
+        await session.execute(text("SELECT pg_advisory_xact_lock(360, 31)"))
         # The cleanup tool follows the user FK. Never infer ownership from a tag.
         owner = await session.scalar(
             select(User.id).where(User.is_seed_data.is_(True)).order_by(User.id).limit(1)

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.data_hub import NeighbourhoodScore
+from app.repositories.property_query_builder import public_listing_moderation
 from app.services.data_hub.base_scraper import BaseScraper
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,8 @@ class NeighbourhoodScraper(BaseScraper):
             select(Property.id, Property.latitude, Property.longitude)
             .where(
                 ~fresh_score,
+                public_listing_moderation(),
+                Property.is_available.is_(True),
                 Property.latitude.is_not(None),
                 Property.longitude.is_not(None),
                 Property.is_seed_data.is_(False),
@@ -182,6 +185,7 @@ class NeighbourhoodScraper(BaseScraper):
         upserted = 0
         failed = 0
         for rec in records:
+            rec["_upsert_succeeded"] = False
             try:
                 values = {
                     k: v
@@ -207,11 +211,13 @@ class NeighbourhoodScraper(BaseScraper):
                         "longitude": stmt.excluded.longitude,
                     },
                 )
-                await db.execute(stmt)
+                # A listing can disappear during the remote requests.
+                async with db.begin_nested():
+                    await db.execute(stmt)
+                rec["_upsert_succeeded"] = True
                 upserted += 1
             except Exception as e:
                 logger.warning("Failed to upsert neighbourhood score: %s", e)
-                await db.rollback()
                 failed += 1
         await db.commit()
         return {"found": found, "upserted": upserted, "failed": failed}

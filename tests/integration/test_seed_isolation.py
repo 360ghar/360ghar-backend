@@ -4,10 +4,14 @@ from datetime import UTC, datetime, timedelta
 from importlib import import_module
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.api_v1.endpoints.data_hub.neighbourhood import get_neighbourhood_score
 from app.models.core import BugReport
 from app.models.data_hub import NeighbourhoodScore
+from app.models.enums import PropertyType
 from app.services.data_hub.neighbourhood import NeighbourhoodScraper
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -45,6 +49,11 @@ async def test_example_bugs_are_local_and_repeatable(db_session, monkeypatch, te
     monkeypatch.setattr(loader.settings, "ENVIRONMENT", "development")
     monkeypatch.setattr(loader.settings, "DATABASE_URL", "postgresql://hosted.example/db")
     assert (await loader.load_example_bugs(db_session, [sample]))["created"] == 0
+    for override in ("host=hosted.example", "hostaddr=192.0.2.1", "service=remote"):
+        monkeypatch.setattr(
+            loader.settings, "DATABASE_URL", f"postgresql://localhost/db?{override}"
+        )
+        assert (await loader.load_example_bugs(db_session, [sample]))["created"] == 0
     monkeypatch.setattr(loader.settings, "DATABASE_URL", "postgresql://localhost/test_db")
     monkeypatch.setattr(loader.settings, "ENVIRONMENT", "production")
     assert (await loader.load_example_bugs(db_session, [sample]))["created"] == 0
@@ -57,3 +66,26 @@ async def test_example_bugs_are_local_and_repeatable(db_session, monkeypatch, te
     assert len(rows) == 1
     assert rows[0].tags == ["seed"]
     assert rows[0].user_id == test_user.id
+
+
+async def test_failed_score_does_not_discard_other_writes(db_session, test_properties):
+    first, last = test_properties[:2]
+    future = datetime.now(UTC) + timedelta(days=1)
+    batch = [{"listing_id": i, "stale_after": future} for i in [first.id, -1, last.id]]
+    # Give the batch its own commit boundary within the fixture transaction.
+    async with AsyncSession(
+        bind=await db_session.connection(), join_transaction_mode="create_savepoint"
+    ) as writer:
+        stats = await NeighbourhoodScraper()._upsert(writer, batch)
+    assert stats == {"upserted": 2, "failed": 1, "found": 3}
+    assert [r["_upsert_succeeded"] for r in batch] == [True, False, True]
+    for listing in (first, last):
+        assert (await get_neighbourhood_score(listing.id, db_session)).listing_id == listing.id
+    first.property_type = PropertyType.pg
+    first.listing_preferences = {"moderation_status": "paused"}
+    last.is_available = False
+    await db_session.flush()
+    for listing in (first, last):
+        with pytest.raises(HTTPException) as exc:
+            await get_neighbourhood_score(listing.id, db_session)
+        assert exc.value.status_code == 404
