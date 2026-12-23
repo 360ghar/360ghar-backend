@@ -422,7 +422,11 @@ async def _on_job_terminal(db: AsyncSession, job: AIJob) -> None:
     same transaction as the status. A retry is not final and does not come here.
     """
     await refund_job_credits(db, job)
-    if getattr(job.queue, "value", job.queue) == AIJobQueue.gpu.value:
+    if (
+        getattr(job.queue, "value", job.queue) == AIJobQueue.gpu.value
+        or job.job_type == AIJobType.building_massing.value
+        or job.job_type == AIJobType.atlas_draft.value
+    ):
         await db.execute(
             update(TourWorld)
             .where(
@@ -914,4 +918,9 @@ async def lock_runner_output(db: AsyncSession, job_id: str, user_id: int, tour_i
     if job is None or job.user_id != user_id or job.tour_id != tour_id or job.status != _PROCESSING:
         raise AIJobCancelledError(job_id)
     if owner is not None and owner != (job_id, job.locked_by):
+        raise AIJobLeaseLostError(job_id)
+    if (
+        job.lease_until is not None
+        and job.lease_until <= (await db.execute(select(func.clock_timestamp()))).scalar_one()
+    ):
         raise AIJobLeaseLostError(job_id)

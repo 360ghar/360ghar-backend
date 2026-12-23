@@ -1195,6 +1195,7 @@ class TourAnalytics(BaseModel):
     total_shares: int = 0
     avg_session_duration: float = 0.0
     scene_views: dict[str, int] = Field(default_factory=dict)
+    scene_seconds: dict[str, float] = Field(default_factory=dict)
     hotspot_clicks: dict[str, int] = Field(default_factory=dict)
     share_breakdown: dict[str, int] = Field(default_factory=dict)
     session_durations: list[float] = Field(default_factory=list)
@@ -1619,6 +1620,8 @@ GPU_RESULT_JOB_TYPES = (
 AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.floorplan_parse.value: PlanModelResponse,
     AIJobType.building_massing.value: GpuJobResult,
+    AIJobType.atlas_draft.value: GpuJobResult,
+    AIJobType.stage_room.value: GpuJobResult,
     AIJobType.generate_tour.value: TourGenerationResult,
     AIJobType.optimize_tour.value: OptimizeTourResult,
     AIJobType.analyze_floor_plan.value: FloorPlanAnalysisResult,

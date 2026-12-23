@@ -17,6 +17,7 @@ from app.services.r2.service import (
     PART_EXPIRES_S,
     PUT_EXPIRES_S,
     MultipartUploadError,
+    ObjectChangedError,
     ObjectInfo,
     ObjectNotFoundError,
     ObjectTooLargeError,
@@ -165,10 +166,14 @@ class InMemoryObjectStore:
     ) -> None:
         self.objects[(bucket, key)] = self.make_object(data, content_type, cache_control)
 
-    async def get_bytes(self, bucket: str, key: str, *, max_bytes: int) -> bytes:
+    async def get_bytes(
+        self, bucket: str, key: str, *, max_bytes: int, if_match: str | None = None
+    ) -> bytes:
         stored = self.objects.get((bucket, key))
         if stored is None:
             raise ObjectNotFoundError(key)
+        if if_match is not None and stored.etag != if_match:
+            raise ObjectChangedError("Upload version changed")
         if len(stored.data) > max_bytes:
             raise ObjectTooLargeError(f"{key} is larger than {max_bytes} bytes")
         return stored.data

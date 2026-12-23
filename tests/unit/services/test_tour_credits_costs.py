@@ -42,6 +42,10 @@ PLAN_COSTS = {
     "inpaint": 3,
     # P1 plan ("Job types"): privacy steps cost no credits (provisional).
     "pano_preprocess": 0,
+    "floorplan_parse": 3,
+    "building_massing": 0,
+    "atlas_draft": 100,
+    "stage_room": 18,
 }
 
 

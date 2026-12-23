@@ -655,3 +655,295 @@ async def test_worker_recover_includes_the_sweep(
         assert await _worker(committed_session_factory, queues=(AIJobQueue.cpu,)).recover() == 0
     assert calls == [backend]
     assert (await _job(committed_session_factory, job_id)).external_id == external_id
+
+
+@pytest.mark.parametrize(
+    "change", ["success", "stale", "stale_pending", "missing", "removed_world", "no_draft"]
+)
+async def test_render_confirm_and_materialize(
+    committed_session_factory, committed_user, store, backend, gpu_env, change
+):
+    from app.core.exceptions import ConflictException
+    from app.models.enums import PlanSource, SceneProvenance, WorldStatus
+    from app.models.tour_v2 import TourWorld
+    from app.models.tours import Hotspot, Scene
+    from app.schemas.tour import PlanModelPut
+    from app.schemas.tour_assets import PlanModelData
+    from app.schemas.tour_builds import Dollhouse
+    from app.services.tour.plan_models import confirm_plan_model, put_plan_model
+    from app.services.tour_ai.builds import start
+
+    factory = committed_session_factory
+    tid, _ = await _tour(factory, committed_user)
+    uid = committed_user.id
+    data = PlanModelPut(
+        source=PlanSource.image,
+        plan=PlanModelData.model_validate(
+            {
+                "schema": "tours360.plan-model/1",
+                "units": "m",
+                "rooms": [
+                    {"id": "a", "polygon": [[0, 0], [2, 0], [2, 4], [0, 4]]},
+                    {"id": "b", "polygon": [[2, 0], [4, 0], [4, 4], [2, 4]]},
+                ],
+                "walls": [{"id": "middle", "a": [2, 0], "b": [2, 4], "thickness_m": 0.1}],
+                "openings": [
+                    {
+                        "id": "door",
+                        "wall_id": "middle",
+                        "offset_m": 1.5,
+                        "width_m": 1,
+                        "kind": "door",
+                    }
+                ],
+            }
+        ),
+    )
+    async with factory() as db:
+        model = await put_plan_model(db, tid, uid, data)
+        with pytest.raises(ConflictException):
+            await start(
+                db,
+                tid,
+                uid,
+                Dollhouse(kind="dollhouse", expected_updated_at=model.updated_at),
+                "before",
+            )
+        await db.rollback()
+        confirmed = await confirm_plan_model(db, tid, uid)
+        body = Dollhouse(kind="dollhouse", expected_updated_at=confirmed.updated_at)
+        receipt = await start(db, tid, uid, body, "build")
+        assert await start(db, tid, uid, body, "build") == receipt
+        if change == "stale_pending":
+            await put_plan_model(db, tid, uid, data)
+        if change == "removed_world":
+            await db.delete(await db.get(TourWorld, receipt.world_id))
+            await db.commit()
+        if change == "no_draft":
+            (await db.get(Tour, tid)).status = TourStatus.published
+            await db.commit()
+    assert await _worker(factory).run_once()
+    if change in ("stale_pending", "removed_world", "no_draft"):
+        assert not backend.submitted
+        assert (await _job(factory, receipt.job_id)).status == "failed"
+        return
+    if change == "stale":
+        async with factory() as db:
+            await put_plan_model(db, tid, uid, data)
+    request = backend.submitted[-1]
+    assert request.params["dispatch_attempt"] == 1
+    outputs = {}
+    for out in request.outputs:
+        if change == "missing" and out.name == "depth-0.png":
+            continue
+        await store.put_bytes(
+            store.private_bucket, out.key, b"asset", content_type=out.content_type
+        )
+        outputs[out.name] = out.key
+    event = _event(
+        receipt.job_id,
+        "completed",
+        external_id=backend.external_ids[-1],
+        result={"outputs": outputs},
+    )
+    async with factory() as db:
+        assert (await apply_gpu_event(db, event)).applied
+        assert not (await apply_gpu_event(db, event)).applied
+        world = await db.get(TourWorld, receipt.world_id)
+        rooms = list(await db.scalars(select(Scene).where(Scene.tour_id == tid)))
+        if change == "success":
+            assert world.status == WorldStatus.ready and world.url.startswith(
+                "https://generated.invalid/"
+            )
+            assert len(rooms) == 2 and all(
+                r.provenance == SceneProvenance.rendered_from_plan for r in rooms
+            )
+            assert (
+                len(
+                    list(
+                        await db.scalars(
+                            select(Hotspot).where(Hotspot.scene_id.in_([r.id for r in rooms]))
+                        )
+                    )
+                )
+                == 2
+            )
+        else:
+            assert not rooms and world.status == WorldStatus.failed
+
+
+async def test_manual_build_materializes_without_gpu(
+    committed_session_factory, committed_user, store, monkeypatch
+):
+    from app.models.tour_v2 import TourWorld
+    from app.schemas.tour_builds import Massing
+    from app.services.tour_ai import builds, construction_jobs
+
+    factory = committed_session_factory
+    monkeypatch.setattr(construction_jobs, "get_bg_session_factory", lambda: factory)
+    tid, _ = await _tour(factory, committed_user)
+    async with factory() as db:
+        receipt = await builds.start(
+            db,
+            tid,
+            committed_user.id,
+            Massing(
+                kind="massing",
+                lat=28.4,
+                lng=77.1,
+                footprint=[(0, 0), (4, 0), (4, 9), (0, 9)],
+                floors=3,
+                unit_floor=2,
+            ),
+            "manual",
+        )
+    assert await _worker(factory, (AIJobQueue.cpu,)).run_once()
+    async with factory() as db:
+        job = await db.get(AIJob, receipt.job_id)
+        assert job.status == "completed", job.error_message
+        world = await db.get(TourWorld, receipt.world_id)
+        assert world.status == "ready" and world.geo_anchor == {"lat": 28.4, "lng": 77.1}
+        assert world.url.startswith("https://generated.invalid/")
+        key = job.result["outputs"]["world.glb"]
+        assert (await store.get_bytes(store.private_bucket, key, max_bytes=100000))[:4] == b"glTF"
+
+
+async def test_imported_plan_is_estimated_until_owner_review(
+    committed_session_factory, committed_user, store
+):
+    import json
+
+    from app.core.exceptions import ConflictException
+    from app.models.enums import TourUploadKind
+    from app.schemas.tour_builds import ParsePlan
+    from app.services.r2 import keys
+    from app.services.tour_ai.parse_plan import parse_now
+
+    factory = committed_session_factory
+    tid, prefix = await _tour(factory, committed_user)
+    key = keys.upload_key(prefix, TourUploadKind.roomplan, uuid.uuid4().hex, "json")
+    data = {
+        "schema": "tours360.plan-model/1",
+        "units": "m",
+        "rooms": [{"id": "hall", "polygon": [[0, 0], [3, 0], [3, 4], [0, 4]]}],
+        "walls": [{"id": "side", "a": [0, 0], "b": [3, 0], "thickness_m": 0.1}],
+    }
+    await store.put_bytes(
+        store.private_bucket, key, json.dumps(data).encode(), content_type="application/json"
+    )
+    body = ParsePlan(input_key=key, source="roomplan", area_m2=12)
+    async with factory() as db:
+        model = await parse_now(db, tid, committed_user.id, body)
+        assert model.plan["rooms"][0]["area_m2"] == 12 and not model.verified
+        with pytest.raises(ConflictException):
+            await parse_now(db, tid, committed_user.id, body)
+
+
+async def test_stage_room_retains_original(
+    committed_session_factory, committed_user, store, monkeypatch
+):
+    import io
+
+    from PIL import Image
+
+    from app.models.tours import Scene
+    from app.schemas.tour_builds import StageRoom
+    from app.services.r2 import keys
+    from app.services.tour.delivery import register_generated
+    from app.services.tour_ai import staging, staging_faces
+
+    factory = committed_session_factory
+    monkeypatch.setattr(staging, "get_bg_session_factory", lambda: factory)
+    buf = io.BytesIO()
+    Image.new("RGB", (4096, 2048), (30, 95, 145)).save(buf, "JPEG")
+
+    async def edit(image, mode, style, *, before_face):
+        await before_face()
+        assert image == b"private" and mode == "stage" and style == "minimal"
+        return buf.getvalue()
+
+    monkeypatch.setattr(staging_faces, "stage", edit)
+    tid, prefix = await _tour(factory, committed_user)
+    sid = str(uuid.uuid4())
+    async with factory() as db:
+        tour = await db.get(Tour, tid)
+        key = keys.job_key(prefix, "origin", "web.jpg")
+        await store.put_bytes(store.private_bucket, key, b"private", content_type="image/jpeg")
+        original = register_generated(tour, key)
+        db.add(
+            Scene(
+                id=sid,
+                tour_id=tid,
+                title="Test",
+                is_processed=True,
+                image_url=original,
+                assets={"web": {"width": 4096, "height": 2048, "url": original}},
+            )
+        )
+        await db.commit()
+    async with factory() as db:
+        body = StageRoom(scene_id=sid, consent=True, mode="stage", style="minimal")
+        jid = await staging.submit(db, tid, committed_user.id, body, "same")
+        assert await staging.submit(db, tid, committed_user.id, body, "same") == jid
+    assert await _worker(factory, (AIJobQueue.cpu,)).run_once()
+    async with factory() as db:
+        job = await db.get(AIJob, jid)
+        assert job.status == "completed", job.error_message
+        scene = await db.get(Scene, sid)
+        assert (
+            scene.image_url == original and scene.assets["variants"][0]["provenance"] == "ai_edited"
+        )
+
+
+async def test_video_labels_preserve_edited_titles(
+    committed_session_factory, committed_user, store, monkeypatch
+):
+    import io
+    from unittest.mock import AsyncMock
+
+    from PIL import Image
+
+    from app.models.tours import Scene
+    from app.services.r2 import keys
+    from app.services.tour.delivery import register_generated
+    from app.services.tour_ai import video_labels
+
+    factory = committed_session_factory
+    monkeypatch.setattr(video_labels, "get_bg_session_factory", lambda: factory)
+    monkeypatch.setattr(video_labels, "_get_ai_provider_safe", AsyncMock(return_value=object()))
+    provider = AsyncMock(return_value={"room_type": "living_room", "suggested_title": "untrusted"})
+    monkeypatch.setattr(video_labels, "analyze_room", provider)
+    tid, prefix = await _tour(factory, committed_user)
+    parent = str(uuid.uuid4())
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 32)).save(buf, "JPEG")
+    async with factory() as db:
+        tour = await db.get(Tour, tid)
+        scenes = []
+        for i in range(2):
+            key = keys.job_key(prefix, parent, f"web-{i}.jpg")
+            await store.put_bytes(
+                store.private_bucket, key, buf.getvalue(), content_type="image/jpeg"
+            )
+            scene = Scene(
+                id=str(uuid.uuid4()),
+                tour_id=tid,
+                title=f"View {i + 1}",
+                room_key=f"frame-{i}",
+                is_processed=True,
+                image_url=register_generated(tour, key),
+                order_index=i,
+            )
+            db.add(scene)
+            scenes.append(scene)
+        await video_labels.queue_labels(db, tour, parent, scenes)
+        scenes[1].title = "My office"
+        await db.commit()
+    assert await _worker(factory, (AIJobQueue.cpu,)).run_once()
+    async with factory() as db:
+        rows = list(
+            await db.scalars(select(Scene).where(Scene.tour_id == tid).order_by(Scene.order_index))
+        )
+        assert [s.title for s in rows] == ["Living Room", "My office"]
+        assert rows[0].scene_metadata["room_type"] == "living_room"
+        provider.assert_awaited_once()

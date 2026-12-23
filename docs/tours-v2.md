@@ -1356,3 +1356,30 @@ Publishing a managed panorama sends only its web rendition to vision review. A t
 The recipient link API uses an opaque code and a per-tour request UUID. Count a matching session start once per link and session digest. A link is attribution, never an authorization credential. Optional tour IDs on lead, booking and visit requests are checked against the current property. The public minimap strips measurements and provenance not in the viewer allowlist. The verified capture signal stays false until there is trusted evidence.
 
 Run `pytest tests/api/test_publication_v2.py tests/integration/tour_queue/test_publication_races.py tests/unit/services/tour_media/test_purge.py` against a disposable local database. These tests simulate the provider and storage. They cannot verify deployed origin ACLs, purge propagation or provider safety.
+
+## Building a draft in Phases 3 to 5
+
+The routes below use the authenticated owner and the `/api/v1/tours/{tour_id}` prefix. Clients must keep the same `Idempotency-Key` for retries of the same build, Atlas or staging request. Use a new key for changed input. Refresh the job and tour before showing the result. Run the API and worker with the same contract.
+
+| Route | Accepted input and effect |
+| --- | --- |
+| POST `/plan-model/parse` | Use a stored plan drawing or RoomPlan JSON. Pass the current floor revision when replacing a plan. Parsing reserves a CPU job and returns the model. Check dimensions, openings and scale before confirmation. |
+| POST `/floor-plans/{floor_plan_id}/analyze` | Match the floor image to rooms with the existing analysis worker. |
+| POST `/builds` | A dollhouse needs the confirmed plan timestamp, style and daylight. Massing needs an anchor, floor count and zero-based selected floor. Draw a local polygon in metres if OpenStreetMap has no footprint. A video needs a private key, duration and mode. A drone exterior also needs coordinates. |
+| POST `/staging` | Send a processed scene, style, mode and consent. Inspect the AI-edited alternative and its original before approval. |
+| POST `/atlas` | Use 2 to 12 distinct ordinary photos, consent and draft or restyle mode. Supply a prompt for a restyle. Require a paid account with training disabled. |
+| POST `/street-view` | Require operator evidence for the exact released image, the owner's Google access token, explicit consent and acknowledgement of separate publication. A later tour deletion cannot recall an external copy. |
+
+The video worker checks the stored version and reads with If-Match. It exports a self-contained SOG for playback plus SPZ and GLB archives. Generated scenes stay in the draft. The room label job uses the existing scene analysis queue and preserves edits. Only scale-aligned captures with sufficient horizon returns can add an estimated plan. An existing plan takes priority. Camera motion and dimensions need human review. Rendering, staging and generation must retain their provenance labels.
+
+The new credit costs in `app/services/tour_credits/costs.py` are provisional. The release owner must confirm pricing before live use. Atlas stays disabled unless `WORLD_PROVIDER=atlas`, `ATLAS_PAID_NO_TRAINING=true`, `ATLAS_API_KEY` and `ATLAS_DOWNLOAD_HOSTS` are configured. A flag alone does not change a provider agreement. The worker must have access to the approved privacy detector. Keep the direct media origin locked.
+
+## Capture review and remote viewing
+
+A privileged operator can check an evidence document with `uv run python -m scripts.review_tour_capture < evidence.json`. Use the `CaptureProof` fields from `app/services/tour_ai/street_view.py`. Review the original source, GPS, time, heading, edits, redaction and the SHA-256 digest of the released web rendition independently. Do not check this document into Git. The default run rolls back. Only the authorized operator can use `--apply` to store the decision. The public scene receives a boolean. The owner separately authorizes Street View. A change of release invalidates the previous proof.
+
+Use WebSocket upgrades on `/api/v1/public/tours/{tour_id}/co-view` and shared Redis. The first message supplies the host credential or a guest invitation. Never log frames or invitations. The host can share only a scene in the current release. Disconnect, unpublish and expiry end access. A worker crash can leave a session key for up to 60 seconds. Ordinary viewing must work without co-view.
+
+## Reproducible evaluation
+
+Run `uv run python -m scripts.eval_floor_plans --results DIR` on locally saved, uncorrected traces. The module docstring describes the human reference files. The test counts extra and missing rooms. It compares type counts independent of predicted room IDs. Record the method with the metrics. Passing requires 111 properties, 80% exact counts, 85% matching room types and 70% of total areas within 10%. Missing references block evaluation. This check does not call a provider.

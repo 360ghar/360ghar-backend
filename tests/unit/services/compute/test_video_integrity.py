@@ -60,7 +60,9 @@ async def test_dispatch_rechecks_same_size_replacement_before_signing(setup):
     await builds.start(db, "tour", 1, body, "key")
     payload = enqueue.await_args.kwargs["payload"]
     assert payload["params"]["video_etag"].strip('"') == ETAG.strip('"')
-    job = SimpleNamespace(id="job", tour_id="tour", job_type="video_to_world", payload=payload)
+    job = SimpleNamespace(
+        id="job", attempts=2, tour_id="tour", job_type="video_to_world", payload=payload
+    )
     for tag in ['"new"', None]:
         store.head.return_value = ObjectInfo(KEY, 4, "video/mp4", tag)
         with pytest.raises(NonRetryableJobError):
@@ -70,21 +72,24 @@ async def test_dispatch_rechecks_same_size_replacement_before_signing(setup):
     store.head.return_value = ObjectInfo(KEY, 4, "video/mp4", ETAG.strip('"'))
     result = await gpu.build_gpu_request(db, job, store=store)
     assert result.params["video_etag"].strip('"') == ETAG.strip('"')
+    assert result.params["dispatch_attempt"] == 2
     assert "secret" not in str(payload)
 
 
 async def test_legacy_depth_input_still_dispatches_without_video_validator(setup):
     db, store, _, _ = setup
     payload = {"inputs": [{"name": "source", "key": KEY}]}
-    job = SimpleNamespace(id="job", tour_id="tour", job_type="depth", payload=payload)
+    job = SimpleNamespace(id="job", attempts=2, tour_id="tour", job_type="depth", payload=payload)
     result = await gpu.build_gpu_request(db, job, store=store)
     assert result.inputs[0].size_bytes == 4
+    assert "dispatch_attempt" not in result.params
 
 
 async def test_versioned_video_without_an_upload_validator_cannot_be_signed(setup):
     db, store, _, _ = setup
     job = SimpleNamespace(
         id="job",
+        attempts=1,
         tour_id="tour",
         job_type="video_to_world",
         payload={"params": {"build_version": 1}, "inputs": [{"name": "video", "key": KEY}]},

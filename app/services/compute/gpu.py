@@ -27,6 +27,7 @@ backend call.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -192,6 +193,10 @@ class LocalFakeGpuBackend:
         self._statuses: dict[str, GpuPollStatus] = {}
 
     async def submit(self, request: GpuJobRequest) -> str:
+        for prior, prior_id in zip(self.submitted, self.external_ids, strict=True):
+            if prior.job_id == request.job_id and prior_id not in self.cancelled:
+                if self._statuses[prior_id].state not in ("failed", "cancelled"):
+                    return prior_id
         external_id = f"fake-{uuid4().hex}"
         self.submitted.append(request)
         self.external_ids.append(external_id)
@@ -405,6 +410,14 @@ def parse_gpu_payload(payload: dict[str, Any] | None) -> GpuJobPayload:
     return parsed
 
 
+def video_etag(value: object) -> str | None:
+    """One strong S3/R2 validator. Preserve case and multipart suffixes."""
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r'("?)([A-Za-z0-9._:+-]{1,256})\1', value)
+    return match[2] if match else None
+
+
 async def build_gpu_request(
     db: AsyncSession, job: AIJob, *, store: ObjectStore | None = None
 ) -> GpuJobRequest:
@@ -423,6 +436,7 @@ async def build_gpu_request(
     store = store or get_object_store()
     job_id, job_type, tour_id = job.id, job.job_type, job.tour_id
     payload = parse_gpu_payload(job.payload)
+    attempt = job.attempts or 1
     if job_type not in GPU_JOB_TYPES:
         raise NonRetryableJobError(f"{job_type!r} is not a GPU job type")
     callback_url = gpu_callback_url()
@@ -435,6 +449,11 @@ async def build_gpu_request(
     await db.commit()
 
     expires_s = job_timeout_s() + URL_GRACE_S
+    versioned_video = (
+        job_type in ("video_to_world", "video_to_tour") and payload.params.get("build_version") == 1
+    )
+    if versioned_video and (len(payload.inputs) != 1 or payload.inputs[0].name != "video"):
+        raise NonRetryableJobError("Expected a single video input")
     inputs: list[dict[str, Any]] = []
     for item in payload.inputs:
         parsed = keys.parse_tour_key(item.key)
@@ -443,6 +462,10 @@ async def build_gpu_request(
         info = await store.head(store.private_bucket, item.key)
         if info is None:
             raise NonRetryableJobError(f"input {item.name!r} is not in storage")
+        if versioned_video:
+            expected = video_etag(payload.params.get("video_etag"))
+            if expected is None or video_etag(info.etag) != expected:
+                raise NonRetryableJobError("Video changed since submission")
         inputs.append(
             {
                 "name": item.name,
@@ -477,7 +500,9 @@ async def build_gpu_request(
             "schema": JOB_SCHEMA,
             "job_id": job_id,
             "job_type": job_type,
-            "params": payload.params,
+            "params": {**payload.params, "dispatch_attempt": attempt}
+            if payload.params.get("build_version") == 1
+            else payload.params,
             "inputs": inputs,
             "outputs": outputs,
             "limits": GpuLimits(timeout_s=job_timeout_s()).model_dump(),
@@ -511,6 +536,11 @@ async def dispatch_gpu_job(ctx: JobContext) -> AwaitingExternal:
         except (GpuNotConfiguredError, GpuLimitExceededError) as exc:
             raise NonRetryableJobError(str(exc.detail)) from exc
 
+        if request.params.get("build_version") == 1:
+            from app.services.tour_ai.builds import guard_dispatch
+
+            await guard_dispatch(db, ctx, request.params)
+            await db.rollback()
     external_id = await backend.submit(request)
     logger.info(
         "GPU job %s (%s) submitted to %s as %s",
@@ -690,6 +720,10 @@ async def apply_gpu_event(db: AsyncSession, event: GpuEvent) -> GpuEventOutcome:
     # event again, and the sweep polls the job again.
     try:
         result = await _job_result(db, job, event)
+        if (job.payload or {}).get("params", {}).get("build_version") == 1:
+            from app.services.tour_ai.builds import materialize
+
+            await materialize(db, job, result)
         hook = GPU_COMPLETION_HOOKS.get(job.job_type)
         if hook is not None:
             try:

@@ -42,8 +42,14 @@ def _sql_statements(path: Path) -> list[str]:
 
 
 def test_p1_enum_values() -> None:
-    assert len(AIJobType) == 22
-    assert _values(AIJobType)[-1] == "pano_preprocess"
+    assert len(AIJobType) == 26
+    assert _values(AIJobType)[-5:] == [
+        "pano_preprocess",
+        "floorplan_parse",
+        "building_massing",
+        "atlas_draft",
+        "stage_room",
+    ]
     assert _values(PlanSource) == ["image", "roomplan", "video", "panoramas"]
     assert _values(TourLocationSource) == ["capture", "exif", "owner"]
     assert _values(TourUploadKind) == [

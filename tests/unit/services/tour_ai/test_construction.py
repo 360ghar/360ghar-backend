@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+import base64
+import gzip
+import io
+import json
+import struct
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from PIL import Image
+from pydantic import ValidationError
+
+from app.config import settings
+from app.models.tours import TourAnalyticsEvent
+from app.schemas.tour_assets import PlanModelData
+from app.schemas.tour_builds import AtlasDraft, Massing, Video
+from app.services.tour.analytics import room_seconds
+from app.services.tour_ai import massing
+from app.services.tour_ai.metric_plan import layout, simple, validate_plan
+from app.services.tour_ai.parse_plan import clean_image, roomplan
+from app.services.tour_ai.world_providers.atlas import enabled, generate, private_still, splat_count
+from app.services.tour_ai.world_providers.base import WorldProviderNotConfigured
+
+
+def test_room_and_floor_area():
+    data = PlanModelData.model_validate(
+        {
+            "schema": "tours360.plan-model/1",
+            "units": "m",
+            "walls": [{"id": "w", "a": [0, 0], "b": [0, 4], "thickness_m": 0.2}],
+            "rooms": [{"id": "r", "polygon": [[0, 0], [4, 0], [4, 4], [0, 4]]}],
+        }
+    )
+    plan = validate_plan(data, 16)
+    assert plan.rooms[0].polygon[-1] == (0, 0)
+    assert layout(plan)[0][0]["x"] == 2
+    with pytest.raises(ValueError):
+        validate_plan(plan, 20)
+    with pytest.raises(ValueError):
+        simple([(0, 0), (3, 4), (3, 0), (0, 4)])
+    plan.rooms.append(plan.rooms[0].model_copy(update={"id": "other"}))
+    with pytest.raises(ValueError):
+        validate_plan(plan)
+
+
+def test_apple_floor_and_elevation():
+    def transform(y):
+        return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, y, 0, 1]
+
+    result = roomplan(
+        {
+            "walls": [{"identifier": "w", "transform": transform(8.5), "dimensions": [4, 3, 0]}],
+            "floors": [
+                {
+                    "identifier": "r",
+                    "transform": transform(7),
+                    "polygonCorners": [[-2, 0, 0], [2, 0, 0], [2, 0, 4], [-2, 0, 4]],
+                }
+            ],
+            "windows": [
+                {
+                    "identifier": "a",
+                    "parentIdentifier": "w",
+                    "transform": transform(8.5),
+                    "dimensions": [1, 1, 0],
+                }
+            ],
+        }
+    )
+    assert validate_plan(result, 16).openings[0].sill_m == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_glb_and_mapped_context():
+    shape = Massing(
+        kind="massing",
+        lat=0,
+        lng=0,
+        floors=6,
+        unit_floor=2,
+        footprint=[(0, 0), (4, 0), (4, 5), (2, 3), (0, 4)],
+    )
+    data = await massing.build(shape)
+    assert data[:4] == b"glTF" and struct.unpack_from("<I", data, 8)[0] == len(data)
+    doc = json.loads(data[20 : 20 + struct.unpack_from("<I", data, 12)[0]])
+    assert doc["accessors"][1]["min"][1] == 6 and doc["accessors"][1]["max"][1] == 9
+    way = {
+        "geometry": [
+            {"lat": a / 100000, "lon": b / 100000}
+            for a, b in [(-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1)]
+        ],
+        "tags": {"height": "22 m"},
+    }
+    assert massing.footprints({"elements": [way]}, shape)[0][1] == 22.0
+    assert not massing.footprints({"elements": [way]}, shape.model_copy(update={"lng": 0.002}))
+
+
+def test_video_rejects_bad_tracks_and_missing_drone_location():
+    args = {"kind": "splat", "input_key": "v", "duration_s": 4, "video_mode": "phone"}
+    p = {"time_s": 0, "x": 0, "y": 1, "z": 2, "qx": 0, "qy": 0, "qz": 0, "qw": 1}
+    with pytest.raises(ValidationError):
+        Video.model_validate({**args, "poses": [p, p]})
+    with pytest.raises(ValidationError):
+        Video.model_validate({**args, "kind": "exterior", "video_mode": "drone"})
+
+
+def test_room_seconds_from_interleaved_sessions():
+    t = datetime.now(UTC)
+
+    def event(second, kind, sid="a", scene=None, duration=None):
+        return TourAnalyticsEvent(
+            session_id=sid,
+            event_type=kind,
+            scene_id=scene,
+            created_at=t + timedelta(seconds=second),
+            event_data={"duration_seconds": duration},
+        )
+
+    events = [
+        event(0, "session_start"),
+        event(1, "scene_view", scene="r"),
+        event(2, "scene_view", "b", "t"),
+        event(4, "scene_view", scene="s"),
+        event(5, "session_end", "b"),
+        event(11, "session_duration", duration=9),
+        event(12, "session_end"),
+    ]
+    assert room_seconds(events) == {"r": 3, "s": 5, "t": 3}
+
+
+def test_image_metadata_and_atlas_privacy(monkeypatch):
+    monkeypatch.setattr(settings, "TOUR_PRIVACY_DETECTOR", "fake")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 240)).save(buf, "JPEG")
+    raw = buf.getvalue() + b"private location"
+    assert b"private location" not in clean_image(raw, "image/jpeg")
+    with pytest.raises(ValueError, match="real privacy"):
+        private_still(raw)
+    from app.services.tour_media.providers.privacy import FakePrivacyDetector
+
+    detector = FakePrivacyDetector()
+    detector.name = "test-spy"
+    monkeypatch.setattr(
+        "app.services.tour_ai.world_providers.atlas.get_privacy_detector", lambda: detector
+    )
+    assert b"private location" not in base64.b64decode(private_still(raw).split(",")[1])
+    with pytest.raises(ValueError):
+        clean_image(raw, "image/png")
+    with pytest.raises(ValueError):
+        private_still(raw + b"GPano:")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["draft", "restyle"])
+async def test_atlas_explicit_account_gate_and_fake(monkeypatch, mode):
+    monkeypatch.setattr(settings, "WORLD_PROVIDER", "atlas")
+    monkeypatch.setattr(settings, "ATLAS_API_KEY", "fake")
+    monkeypatch.setattr(settings, "ATLAS_PAID_NO_TRAINING", False)
+    with pytest.raises(WorldProviderNotConfigured):
+        enabled()
+    monkeypatch.setattr(settings, "ATLAS_PAID_NO_TRAINING", True)
+    calls = []
+
+    def reply(request: httpx.Request):
+        assert request.headers["WLT-Api-Key"] == "fake"
+        calls.append(request.headers["Idempotency-Key"])
+        response = {
+            "frames": [
+                {
+                    "imageAsset": {"assetId": id_},
+                    "camera": {"extrinsics": {"position": [float(id_), 0, 0]}},
+                    "depth": {"units": "m"},
+                }
+                for id_ in ["1", "2"]
+            ]
+        }
+        if request.url.path.endswith("posedImages2Splats"):
+            assert json.loads(request.content)["refine"] is False
+            response = {"draftSplat": {"base64": base64.b64encode(b"NGSP-fixture").decode()}}
+        return httpx.Response(200, json={"done": True, "response": response})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+        params = AtlasDraft(mode=mode, consent=True, prompt="Oak", input_keys=["a", "b"])
+        guard = AsyncMock()
+        assert await generate(client, "job", params, ["one", "two"], guard=guard) == b"NGSP-fixture"
+        assert guard.await_count == len(calls)
+    assert len(calls) == len(set(calls)) == (3 if mode == "restyle" else 2)
+
+
+def test_spz_header():
+    raw = struct.pack("<4sIII", b"NGSP", 4, 123, 0)
+    assert splat_count(raw) == splat_count(gzip.compress(raw)) == 123
+    for bad in (
+        b"bad",
+        gzip.compress(b"not a splat" * 5000),
+        struct.pack("<4sIII", b"NGSP", 2, 0, 0),
+    ):
+        with pytest.raises(ValueError):
+            splat_count(bad)
+
+
+def test_video_plan_requires_supported_ranges_and_merges_repeat_views():
+    from app.services.tour_ai.metric_plan import video_plan
+
+    cam = {"x": 2.0, "z": 3.0, "key": "hall", "title": "Hall"}
+    assert video_plan([cam], [[0] * 72]) is None
+    result = video_plan([cam, cam], [[2000] * 72, [2000] * 72])
+    assert result and len(result.rooms) == 1 and 11 < result.rooms[0].area_m2 < 13
+    assert result.rooms[0].polygon[0] == result.rooms[0].polygon[-1]
+    with pytest.raises(ValueError):
+        video_plan([cam], [[-200] * 72])
+
+
+def test_plan_score_counts_missing_invalid_extra_and_duplicate_rooms(tmp_path):
+    from scripts.eval_floor_plans import evaluate
+
+    seeds = tmp_path / "seed"
+    predictions = tmp_path / "predicted"
+    predictions.mkdir()
+    with pytest.raises(ValueError, match="did not run"):
+        evaluate(seeds, predictions)
+    for name in ("first", "missing", "bad"):
+        folder = seeds / name
+        folder.mkdir(parents=True)
+        (folder / "floor_plan.png").touch()
+        (folder / "floor_plan.truth.json").write_text(
+            json.dumps({"room_types": ["bedroom", "kitchen"], "area_m2": 12})
+        )
+    (predictions / "first.json").write_text(
+        json.dumps(
+            {
+                "schema": "tours360.plan-model/1",
+                "units": "m",
+                "walls": [{"id": "w", "a": [0, 0], "b": [0, 4], "thickness_m": 0.1}],
+                "rooms": [
+                    {
+                        "id": str(i),
+                        "room_type": "bedroom",
+                        "polygon": [[i, 0], [i + 1, 0], [i + 1, 4], [i, 4]],
+                    }
+                    for i in range(3)
+                ],
+            }
+        )
+    )
+    (predictions / "bad.json").write_text("{}")
+    assert evaluate(seeds, predictions) == {
+        "properties": 3,
+        "invalid_or_missing": 2,
+        "exact_room_count": 0,
+        "area_within_10_percent": 1 / 3,
+        "room_type_multiset_accuracy": 1 / 7,
+        "passes": False,
+    }
+
+
+def test_door_connects_rooms_separated_by_wall_thickness():
+    plan = validate_plan(
+        PlanModelData.model_validate(
+            {
+                "schema": "tours360.plan-model/1",
+                "units": "m",
+                "walls": [{"id": "middle", "a": [4, 0], "b": [4, 4], "thickness_m": 0.2}],
+                "rooms": [
+                    {"id": "a", "polygon": [[0, 0], [3.9, 0], [3.9, 4], [0, 4]]},
+                    {"id": "b", "polygon": [[4.1, 0], [8, 0], [8, 4], [4.1, 4]]},
+                ],
+                "openings": [
+                    {
+                        "id": "door",
+                        "wall_id": "middle",
+                        "kind": "door",
+                        "offset_m": 1.5,
+                        "width_m": 1,
+                    }
+                ],
+            }
+        )
+    )
+    assert layout(plan)[1] == [(0, 1, (4, 2))]

@@ -233,6 +233,7 @@ class TestSettings:
             SUPABASE_SECRET_KEY="supabase-secret",
             SECRET_KEY="jwt-secret",
             GOOGLE_API_KEY="google-secret",
+            ATLAS_API_KEY="atlas-secret",
         )
 
         rendered = repr(settings)
@@ -247,6 +248,7 @@ class TestSettings:
             "supabase-secret",
             "jwt-secret",
             "google-secret",
+            "atlas-secret",
         ):
             assert secret not in rendered
             assert secret not in str(dumped)
@@ -259,6 +261,7 @@ class TestSettings:
         assert dumped["SUPABASE_SECRET_KEY"] == Settings.REDACTED_SECRET_VALUE
         assert dumped["SECRET_KEY"] == Settings.REDACTED_SECRET_VALUE
         assert dumped["GOOGLE_API_KEY"] == Settings.REDACTED_SECRET_VALUE
+        assert dumped["ATLAS_API_KEY"] == Settings.REDACTED_SECRET_VALUE
         assert dumped["SUPABASE_PUBLISHABLE_KEY"] == "sb_publishable_test"
         assert safe_dumped == dumped
         assert redacted_dumped == dumped

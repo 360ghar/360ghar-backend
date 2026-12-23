@@ -51,6 +51,10 @@ class ObjectStoreError(Exception):
     """An object store call failed. Not an HTTP error: callers map it."""
 
 
+class ObjectChangedError(ObjectStoreError):
+    """The storage version no longer matches the approved upload."""
+
+
 class ObjectNotFoundError(ObjectStoreError):
     """The object does not exist."""
 
@@ -134,7 +138,9 @@ class ObjectStore(Protocol):
         cache_control: str | None = None,
     ) -> None: ...
 
-    async def get_bytes(self, bucket: str, key: str, *, max_bytes: int) -> bytes: ...
+    async def get_bytes(
+        self, bucket: str, key: str, *, max_bytes: int, if_match: str | None = None
+    ) -> bytes: ...
 
     async def get_range(self, bucket: str, key: str, *, start: int, length: int) -> bytes: ...
 
@@ -344,18 +350,25 @@ class S3ObjectStore:
             await asyncio.gather(upload, return_exceptions=True)
             raise
 
-    async def get_bytes(self, bucket: str, key: str, *, max_bytes: int) -> bytes:
+    async def get_bytes(
+        self, bucket: str, key: str, *, max_bytes: int, if_match: str | None = None
+    ) -> bytes:
         from botocore.exceptions import ClientError
 
         def _read() -> bytes:
             try:
-                response = self.client.get_object(Bucket=bucket, Key=key)
+                options = {"IfMatch": if_match} if if_match is not None else {}
+                response = self.client.get_object(Bucket=bucket, Key=key, **options)
             except ClientError as exc:
+                if _error_code(exc) in {"412", "PreconditionFailed"}:
+                    raise ObjectChangedError("Upload version changed") from None
                 if _error_code(exc) in _MISSING_CODES:
                     raise ObjectNotFoundError(key) from exc
                 raise
             body = response["Body"]
             try:
+                if if_match is not None and response.get("ETag") != if_match:
+                    raise ObjectChangedError("Upload version changed")
                 if int(response.get("ContentLength") or 0) > max_bytes:
                     raise ObjectTooLargeError(f"{key} is larger than {max_bytes} bytes")
                 data = cast(bytes, body.read(max_bytes + 1))

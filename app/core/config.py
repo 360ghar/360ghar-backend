@@ -45,6 +45,7 @@ class Settings(BaseSettings):
             "AGNES_AI_API_KEY",
             "CRON_SECRET",
             "DAYTONA_API_KEY",
+            "ATLAS_API_KEY",
             "CLOUDINARY_API_KEY",
             "CLOUDINARY_API_SECRET",
             "DATABASE_URL",
@@ -392,6 +393,9 @@ class Settings(BaseSettings):
     GPU_CALLBACK_BASE_URL: str = ""
     # Provider of 3D world builds (app/services/tour_ai/world_providers/).
     WORLD_PROVIDER: Literal["self_hosted", "atlas"] = "self_hosted"
+    ATLAS_API_KEY: str = ""
+    ATLAS_PAID_NO_TRAINING: bool = False
+    ATLAS_DOWNLOAD_HOSTS: str = ""
 
     # ── AI Providers ─────────────────────────────────────────────────────────────
     # Agnes AI (OpenAI-compatible) — chat, vision, agent and image generation

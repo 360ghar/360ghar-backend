@@ -29,7 +29,13 @@ from typing import Any
 from app.models.enums import AIJobQueue, AIJobType
 from app.models.tours import AIJob
 from app.services.compute import gpu as compute_gpu
-from app.services.tour_ai import background, hotspot_suggestions, scene_analysis, stitch
+from app.services.tour_ai import (
+    background,
+    construction_jobs,
+    hotspot_suggestions,
+    scene_analysis,
+    stitch,
+)
 from app.services.tour_ai.job_registry import (
     HandlerResult,
     JobContext,
@@ -110,6 +116,11 @@ def runner_handler(owner: object, runner_name: str) -> JobHandler:
     """
 
     async def handle(ctx: JobContext) -> HandlerResult:
+        if ctx.job_type == AIJobType.analyze_scenes and "video_parent" in ctx.payload:
+            from app.services.tour_ai.video_labels import process
+
+            await process(ctx)
+            return None
         runner = getattr(owner, runner_name)
         try:
             inspect.signature(runner).bind(ctx.job_id, **ctx.payload)
@@ -227,3 +238,55 @@ def _register_gpu_specs() -> None:
 _register_runner_specs()
 _register_media_specs()
 _register_gpu_specs()
+
+register_job(
+    JobSpec(
+        job_type=AIJobType.floorplan_parse,
+        queue=AIJobQueue.cpu,
+        handler=construction_jobs.floorplan_parse,
+        timeout_s=240,
+        max_attempts=1,
+    )
+)
+register_job(
+    JobSpec(
+        job_type=AIJobType.building_massing,
+        queue=AIJobQueue.cpu,
+        handler=construction_jobs.building_massing,
+        timeout_s=90,
+    )
+)
+
+
+async def handle_atlas(ctx: JobContext) -> None:
+    from app.services.tour_ai.world_providers.atlas import run_atlas
+
+    await run_atlas(ctx)
+
+
+register_job(
+    JobSpec(
+        job_type=AIJobType.atlas_draft,
+        queue=AIJobQueue.cpu,
+        handler=handle_atlas,
+        max_attempts=1,
+        timeout_s=1200,
+    )
+)
+
+
+async def handle_stage_room(ctx: JobContext) -> None:
+    from app.services.tour_ai.staging import process
+
+    await process(ctx)
+
+
+register_job(
+    JobSpec(
+        job_type=AIJobType.stage_room,
+        queue=AIJobQueue.cpu,
+        handler=handle_stage_room,
+        max_attempts=1,
+        timeout_s=1800,
+    )
+)
