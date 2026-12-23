@@ -109,6 +109,15 @@ def _parse_stay_date(value: str, field: str) -> datetime:
         raise ValidationException(detail=f"{field} must be a date in YYYY-MM-DD format") from exc
 
 
+def public_listing_moderation() -> Any:
+    """Public reads share the PG/flatmate moderation rule, including legacy listings."""
+    return or_(
+        Property.property_type.notin_(PG_FLATMATE_TYPES),
+        func.coalesce(Property.listing_preferences["moderation_status"].as_string(), "live")
+        == "live",
+    )
+
+
 class PropertyQueryBuilder:
     """Builds SQLAlchemy where-clauses and order-by expressions from a UnifiedPropertyFilter.
 
@@ -160,16 +169,7 @@ class PropertyQueryBuilder:
             # listings, whatever status it asks for.
             if f.status is None or not viewer_is_admin:
                 conditions.append(Property.is_available)
-            conditions.append(
-                or_(
-                    Property.property_type.notin_(PG_FLATMATE_TYPES),
-                    func.coalesce(
-                        Property.listing_preferences["moderation_status"].as_string(),
-                        "live",
-                    )
-                    == "live",
-                )
-            )
+            conditions.append(public_listing_moderation())
 
         # --- location / geo ---
         distance_expr = self._build_geo_conditions(f, conditions)

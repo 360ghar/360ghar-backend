@@ -118,6 +118,14 @@ def _ensure_safe_migration_start(
         )
 
 
+def _verify_tour_contract(cur) -> None:
+    """Reject incompatible pre-deploys even when history marks the migration applied."""
+    cur.execute(
+        "SELECT source_mode, storage_prefix, moderation_status, moderation_note, "
+        "moderated_by, moderated_at FROM public.tours LIMIT 0"
+    )
+
+
 def run_migrations(
     *, dry_run: bool = False, target_file: str | None = None, env_file: str | None = None
 ) -> None:
@@ -183,6 +191,8 @@ def run_migrations(
             pending = [f for f in sql_files if f.stem not in applied]
 
             if not pending:
+                if not dry_run and target_file is None:
+                    _verify_tour_contract(cur)
                 print(f"All {len(sql_files)} migration(s) already applied. Nothing to do.")
                 return
 
@@ -211,6 +221,8 @@ def run_migrations(
                     print(f"\nThe migration {f.name} failed. Remaining migrations were skipped.")
                     sys.exit(1)
 
+            if target_file is None:
+                _verify_tour_contract(cur)
             print(f"\nAll {len(pending)} migration(s) applied successfully.")
 
 

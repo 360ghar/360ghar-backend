@@ -77,6 +77,21 @@ def test_selected_target_uses_the_complete_migration_list_for_baseline() -> None
     )
 
 
+def test_tour_predeploy_contract_propagates_schema_failure() -> None:
+    from scripts.run_supabase_migrations import _verify_tour_contract
+
+    class MissingColumn:
+        def execute(self, sql: str) -> None:
+            assert sql == (
+                "SELECT source_mode, storage_prefix, moderation_status, moderation_note, "
+                "moderated_by, moderated_at FROM public.tours LIMIT 0"
+            )
+            raise RuntimeError("missing column")
+
+    with pytest.raises(RuntimeError, match="missing column"):
+        _verify_tour_contract(MissingColumn())
+
+
 @pytest.mark.parametrize(("history", "users"), [(True, True), (False, False), (False, True)])
 def test_preview_is_read_only_even_without_history(monkeypatch, capsys, history, users) -> None:
     baseline = Path("20260621000000_bootstrap.sql")

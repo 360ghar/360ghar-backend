@@ -253,3 +253,7 @@ New scrapers extend `BaseScraper`, implement `_scrape()` (returning a list or st
 ## Auction-alert matching bounds
 
 AlertMatcherService checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.
+
+### Neighbourhood score selection
+
+Scheduled scoring selects up to 100 available non-seed listings that pass public moderation and have coordinates and no fresh score for that listing ID. Scores with a null listing ID cannot suppress unrelated listings. A manual refresh still targets the requested IDs. The public endpoint returns 404 for unavailable listings, moderated PG or flatmate listings that are not live, and missing scores. A savepoint per score keeps a failed write from rolling back other scores in the batch. Generation requires a configured Google Places key.

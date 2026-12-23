@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.data_hub import NeighbourhoodScore
+from app.repositories.property_query_builder import public_listing_moderation
 from app.services.data_hub.base_scraper import BaseScraper
 
 logger = logging.getLogger(__name__)
@@ -87,25 +88,23 @@ class NeighbourhoodScraper(BaseScraper):
             )
             return [(row.id, row.latitude, row.longitude) for row in result]
 
-        # IDs with a stale score
-        stale_result = await db.execute(
-            select(NeighbourhoodScore.listing_id).where(
-                NeighbourhoodScore.stale_after < now
-            )
-        )
-        stale_ids = {row.listing_id for row in stale_result}
-
-        # All currently scored IDs
-        scored_result = await db.execute(select(NeighbourhoodScore.listing_id))
-        all_scored_ids = {row.listing_id for row in scored_result}
-
-        # Fresh (non-stale) scored IDs — skip these
-        fresh_scored_ids = all_scored_ids - stale_ids
-
-        # Fetch properties that are either unscored or stale
+        # Unlinked scores have a NULL listing_id. NOT IN with even one NULL
+        # excludes every listing, so test freshness per property instead.
+        fresh_score = select(NeighbourhoodScore.id).where(
+            NeighbourhoodScore.listing_id == Property.id,
+            NeighbourhoodScore.stale_after >= now,
+        ).exists()
         unscored_result = await db.execute(
             select(Property.id, Property.latitude, Property.longitude)
-            .where(Property.id.notin_(fresh_scored_ids))
+            .where(
+                ~fresh_score,
+                public_listing_moderation(),
+                Property.is_available.is_(True),
+                Property.latitude.is_not(None),
+                Property.longitude.is_not(None),
+                Property.is_seed_data.is_(False),
+            )
+            .order_by(Property.id)
             .limit(100)
         )
         return [(row.id, row.latitude, row.longitude) for row in unscored_result]
@@ -186,6 +185,7 @@ class NeighbourhoodScraper(BaseScraper):
         upserted = 0
         failed = 0
         for rec in records:
+            rec["_upsert_succeeded"] = False
             try:
                 values = {
                     k: v
@@ -211,11 +211,13 @@ class NeighbourhoodScraper(BaseScraper):
                         "longitude": stmt.excluded.longitude,
                     },
                 )
-                await db.execute(stmt)
+                # A listing can disappear during the remote requests.
+                async with db.begin_nested():
+                    await db.execute(stmt)
+                rec["_upsert_succeeded"] = True
                 upserted += 1
             except Exception as e:
                 logger.warning("Failed to upsert neighbourhood score: %s", e)
-                await db.rollback()
                 failed += 1
         await db.commit()
         return {"found": found, "upserted": upserted, "failed": failed}

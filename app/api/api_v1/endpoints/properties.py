@@ -40,6 +40,7 @@ from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.property import (
     BASE_PRICE_MAX,
     Property,
+    PropertyCard,
     PropertyCreate,
     PropertyDetail,
     PropertyUpdate,
@@ -378,6 +379,28 @@ async def get_properties_list(
     - Optional user authentication
     - Auth-aware filter: exclude swiped properties when `exclude_swiped=true`
     """
+    return await _listing_page(filters, page, current_user, db, cards=False)
+
+
+@router.get("/cards", response_model=CursorPage[PropertyCard], summary="List property cards")
+async def get_property_cards(
+    filters: UnifiedPropertyFilter = Depends(build_property_filters),
+    page: CursorParams = Depends(),
+    current_user: UserSchema | None = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_db),
+):
+    """Same filters, viewer masking and cursors as the full list, without detail fields."""
+    return await _listing_page(filters, page, current_user, db, cards=True)
+
+
+async def _listing_page(
+    filters: UnifiedPropertyFilter,
+    page: CursorParams,
+    current_user: UserSchema | None,
+    db: AsyncSession,
+    *,
+    cards: bool,
+) -> dict[str, Any]:
     user_id = current_user.id if current_user else None
 
     binding = _filter_binding(filters)
@@ -399,10 +422,17 @@ async def get_properties_list(
         cursor_payload,
         page.limit,
         with_total=page.include_total,
-        endpoint_name="get_properties_list",
+        endpoint_name="get_property_cards" if cards else "get_properties_list",
         unavailable_detail="Property search is temporarily unavailable. Please retry shortly.",
     )
-    await attach_tour_links(db, rows)
+    # Cards read virtual_tour_url, not the separate linked-tour id or cover.
+    if not cards:
+        await attach_tour_links(db, rows)
+    visible = mask_owner_contacts(rows, await load_viewer(db, current_user))
+    if cards:
+        # Apply full-list normalization (prices, legacy enums and floor plans)
+        # before narrowing the serialized fields.
+        visible = [Property.model_validate(row) for row in visible]
 
     logger.debug(
         "Property search completed — found %s properties",
@@ -410,7 +440,7 @@ async def get_properties_list(
     )
 
     return build_cursor_page(
-        mask_owner_contacts(rows, await load_viewer(db, current_user)),
+        visible,
         limit=page.limit,
         next_payload=next_payload,
         total=total,

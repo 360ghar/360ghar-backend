@@ -39,6 +39,14 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
+          # Use the production web service's own HTTPS domain for long jobs.
+          # The public proxy times out at 120s, but a single image call can
+          # take 300s. Keep other environments on their configured backend.
+          if [ "${BACKEND_BASE_URL%/}" = "https://api.360ghar.com" ]; then
+            echo "BACKEND_BASE_URL=https://web-production-ebe56.up.railway.app" >> "$GITHUB_ENV"
+          fi
+
+      # Keep the full 240s content budget so both locales can finish before advancing the cursor.
       - name: Generate content in batches
         if: steps.gate.outputs.skip != 'true'
         run: |
@@ -49,11 +57,11 @@ jobs:
             for round in $(seq 1 120); do
               payload=$(jq -nc --arg e "$entity" --arg a "$after" --argjson f "$FORCE" \
                 '{entity_type: $e, max_entities: 10, force: $f} + (if $a == "" then {} else {after: $a} end)')
-              status=$(curl -sS -o resp.json -w '%{http_code}' --max-time 330 -X POST \
+              status=$(curl -sS -o resp.json -w '%{http_code}' --max-time 420 -X POST \
                 -H "X-Cron-Secret: $CRON_SECRET" -H 'Content-Type: application/json' \
                 -d "$payload" "$BACKEND_BASE_URL/api/v1/admin/content/run")
               if [ "$status" != "200" ]; then
-                echo "::error::content run failed for $entity with HTTP $status: $(jq -c '.error // .' resp.json)"
+                echo "::error::content run failed for $entity with HTTP $status: $(jq -c '.error // .' resp.json 2>/dev/null || echo non-JSON)"
                 exit 1
               fi
               jq -r --arg e "$entity" --argjson r "$round" \
@@ -77,20 +85,21 @@ jobs:
           set -euo pipefail
           finished=false
           for round in $(seq 1 150); do
-            status=$(curl -sS -o resp.json -w '%{http_code}' --max-time 330 -X POST \
+            status=$(curl -sS -o resp.json -w '%{http_code}' --max-time 420 -X POST \
               -H "X-Cron-Secret: $CRON_SECRET" -H 'Content-Type: application/json' \
-              -d '{"max_items": 8}' "$BACKEND_BASE_URL/api/v1/admin/imagery/run")
+              -d '{"max_items": 8, "max_seconds": 45}' "$BACKEND_BASE_URL/api/v1/admin/imagery/run")
             if [ "$status" = "429" ]; then
               echo "::notice::Image provider is rate limited (retry after $(jq -r '.retry_after // "unknown"' resp.json) s). The next nightly run resumes."
               break
             fi
             if [ "$status" != "200" ]; then
-              echo "::error::imagery run failed with HTTP $status: $(jq -c '.error // .' resp.json)"
+              echo "::error::imagery run failed with HTTP $status: $(jq -c '.error // .' resp.json 2>/dev/null || echo non-JSON)"
               exit 1
             fi
             jq -r --argjson r "$round" '"imagery round \($r): generated \(.generated), skipped \(.skipped), failed \(.failed), stop \(.stopped_reason // "none")"' resp.json
             if [ "$(jq -r .done resp.json)" = "true" ]; then finished=true; break; fi
-            if [ -n "$(jq -r '.stopped_reason // ""' resp.json)" ]; then
+            reason=$(jq -r '.stopped_reason // ""' resp.json)
+            if [ -n "$reason" ] && [ "$reason" != "time" ]; then
               echo "::notice::Imagery stopped early ($(jq -r .stopped_reason resp.json)). The next nightly run resumes."
               break
             fi
