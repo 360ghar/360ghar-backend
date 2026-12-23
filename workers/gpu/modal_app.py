@@ -2,7 +2,7 @@
 
 Deploy (needs a Modal account; not done in this repo):
 
-    uv run --with modal modal deploy modal_app.py
+    uv run --with modal --with fastapi modal deploy modal_app.py
 
 One web app with proxy auth serves the three calls that
 ``ModalHttpGpuBackend`` (``app/services/compute/gpu.py`` in the API) makes:
@@ -18,7 +18,7 @@ Modal proxy auth needs the headers ``Modal-Key`` and ``Modal-Secret`` (a Modal
 proxy auth token). The Modal secret ``tours360-gpu`` must hold
 ``GPU_WEBHOOK_SECRET`` (the same value as in the API).
 
-The tests only parse this file. They do not import ``modal``.
+Offline route tests substitute a fake Modal scheduler.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from typing import Any
 
 import httpx
 import modal
+from fastapi import Request
 from pydantic import ValidationError
 
 from tours360_gpu.contract import SIGNATURE_HEADER, GpuEvent, GpuJobRequest
@@ -49,6 +50,7 @@ image = modal.Image.from_dockerfile(HERE / "Dockerfile", context_dir=HERE).pip_i
 )
 app = modal.App(APP_NAME, image=image)
 secrets = [modal.Secret.from_name(SECRET_NAME)]
+submissions = modal.Dict.from_name(APP_NAME + "-submits", create_if_missing=True)
 
 
 @app.function(gpu=GPU_TYPE, timeout=RUN_TIMEOUT_S, secrets=secrets)
@@ -70,7 +72,7 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
 @app.function(secrets=secrets)
 @modal.asgi_app(requires_proxy_auth=True)
 def api() -> Any:
-    from fastapi import FastAPI, HTTPException, Request
+    from fastapi import FastAPI, HTTPException
 
     web = FastAPI(title="tours360-gpu")
 
@@ -85,7 +87,46 @@ def api() -> Any:
             job = GpuJobRequest.model_validate_json(body)
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail="invalid job") from exc
+        # Two attempts maximum (GPU_MAX_ATTEMPTS). A lost submit response,
+        # timeout or ambiguous provider state never authorizes another spend.
+        attempt = job.params.get("dispatch_attempt", 1)
+        if type(attempt) is not int or attempt not in (1, 2):
+            raise HTTPException(status_code=422, detail="invalid dispatch attempt")
+        slot = job.job_id
+        if not await submissions.put.aio(slot, "submitting", skip_if_exists=True):
+            saved = await submissions.get.aio(slot)
+            if not saved or saved == "submitting":
+                raise HTTPException(status_code=503, detail="Submission in progress")
+            # Older reservations held only the call ID.
+            prior, existing = (1, saved) if isinstance(saved, str) else saved
+            if attempt <= prior:
+                return {"external_id": existing}
+            # The second immutable reservation links to the first call. Check
+            # it before polling, even when Modal no longer retains that output.
+            slot = ("retry", job.job_id, existing)
+            retry = await submissions.get.aio(slot)
+            if not retry:
+                outcome = await status(existing)
+                raw = outcome.get("event")
+                if outcome["state"] != "failed" or not raw:
+                    return {"external_id": existing}
+                event = GpuEvent.model_validate(raw)
+                if not (
+                    event.event == "failed"
+                    and event.job_id == job.job_id
+                    and event.external_id == existing
+                    and event.error
+                    and event.error.retryable
+                ):
+                    return {"external_id": existing}
+                if not await submissions.put.aio(slot, "submitting", skip_if_exists=True):
+                    retry = await submissions.get.aio(slot) or "submitting"
+            if retry == "submitting":
+                raise HTTPException(status_code=503, detail="Submission in progress")
+            if retry:
+                return {"external_id": retry[1]}
         call = await run.spawn.aio(job.model_dump(mode="json", by_alias=True))
+        await submissions.put.aio(slot, (attempt, call.object_id))
         return {"external_id": call.object_id}
 
     @web.get("/status/{external_id}")
