@@ -1,0 +1,55 @@
+"""Stored first-party URLs are untrusted inputs, including browser host aliases."""
+
+import pytest
+
+from app.services.tour.publication import EMBED, public_gallery_url
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "https://tours.360ghar.com/embed/unlisted",
+        "https://TOURS.360ghar.com./embed/unlisted",
+        "https://tours.360ghar.com:9000/view/unlisted",
+        "https://external.invalid@tours.360ghar.com/embed/unlisted",
+        "https://%74ours.360ghar.com/embed/unlisted",
+        "https://tours。360ghar.com/embed/unlisted",
+        " https://tours.360ghar.com/embed/private?q=secret#invite ",
+        "https://tours.360ghar.com\\@example.org/embed/unlisted",
+        "https://tours.360ghar.com:65536/embed/unlisted",
+        "https://[tours.360ghar.com/embed/unlisted",
+        "https://tours.360ghar.com@other.invalid/embed/unlisted",
+        "http://tours.360ghar.com/embed/unlisted",
+        "https://api.360ghar.com/v/secret?redirect=private",
+        "https://API.360ghar.com.:443/share/tours/unlisted",
+        "https://api.360ghar.com/%76%2Fsecret",
+        "https://api.360ghar.com/a/../share/tours/unlisted",
+        "https:missing-slashes.example/view",
+        "https:///malformed.example/view",
+        "https://example.org/a\\b",
+        "https://example.org/space here",
+        "javascript:alert(1)",
+        "//tours.360ghar.com/embed/unlisted",
+    ],
+)
+def test_untrusted_url_cannot_reveal_an_ineligible_tour(raw):
+    assert public_gallery_url(raw, None) is None
+    assert public_gallery_url(raw, "bad/id") is None
+    assert public_gallery_url(raw, "live_1") == EMBED + "live_1"
+
+
+def test_linked_only_and_external_precedence():
+    assert public_gallery_url("HTTPS://Example.org/Path?Q=AB#C", "linked") == (
+        "https://Example.org/Path?Q=AB#C"
+    )
+    assert public_gallery_url(None, "linked") is None
+    assert public_gallery_url("", "linked") is None
+    for url in (
+        "https://example.org/view?theme=light#360",
+        "https://example.org/share/tours/external",
+        "https://api.360ghar.com/share/property/1",
+        "https://api.360ghar.com/vr/123",
+        "https://tours.360ghar.com.example.org:9443/embed/external",
+    ):
+        assert public_gallery_url(url, None) == url
+        assert public_gallery_url(url, "linked") == url

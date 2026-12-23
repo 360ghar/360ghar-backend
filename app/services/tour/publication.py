@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlsplit
+import re
+from urllib.parse import unquote, urlsplit
 
+from pydantic import AnyHttpUrl, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +20,43 @@ from app.models.properties import Property
 from app.models.tours import Tour
 
 EMBED = "https://tours.360ghar.com/embed/"
+
+
+def public_gallery_url(raw: str | None, eligible_id: str | None) -> str | None:
+    """Project the stored link using the freshly joined public winner, never a cached ID."""
+    value = (raw or "").strip()
+    if not value:
+        # Legacy full responses use tour_id alone when no explicit URL was stored.
+        return None
+    # Parse like a browser, including escaped hostnames and Unicode dot separators.
+    # Never copy a managed path, credentials, query or fragment into the response.
+    try:
+        url = AnyHttpUrl(value)
+    except ValidationError:
+        pass
+    else:
+        host = (url.host or "").rstrip(".")
+        # The API's short links and share previews also accept unlisted tours.
+        share = host == "api.360ghar.com" and unquote(url.path or "").lstrip("/").startswith(
+            ("v/", "share/tours/")
+        )
+        if (
+            url.scheme == "https"
+            and value[:8].lower() == "https://"
+            and not value[8:].startswith("/")
+            and "\\" not in value
+            and not any(c.isspace() or ord(c) < 32 for c in value)
+            and host
+            and host != "tours.360ghar.com"
+            and not share
+            and url.username is None
+            and url.password is None
+        ):
+            # Property's legacy absolute URL validator requires a lowercase scheme.
+            return "https://" + value[8:]
+    if eligible_id and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", eligible_id):
+        return EMBED + eligible_id
+    return None
 
 
 def managed(url: str | None) -> bool:
