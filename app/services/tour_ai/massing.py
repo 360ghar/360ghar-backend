@@ -42,8 +42,9 @@ def glb(
     nearby: list[tuple[list[Point], float]],
     *,
     osm: bool = False,
+    roads: list[list[Point]] | None = None,
 ) -> bytes:
-    groups: list[list[tuple[float, float, float]]] = [[], [], []]
+    groups: list[list[tuple[float, float, float]]] = [[], [], [], []]
 
     def shell(points: list[Point], bottom: float, top: float, material: int) -> None:
         if top <= bottom:
@@ -61,6 +62,8 @@ def glb(
     shell(p, step * (unit + 1), height, 0)
     for points, h in nearby:
         shell(points, 0, h, 2)
+    for a, b, c, d in roads or ():
+        groups[3].extend((x, 0.015, z) for x, z in (a, b, c, a, c, d))
     buf = bytearray()
     primitives = []
     views: list[dict[str, int]] = []
@@ -85,7 +88,12 @@ def glb(
         )
         for vertex in vertices:
             buf.extend(struct.pack("<fff", *vertex))
-    colors = [[0.67, 0.69, 0.72, 1], [1, 0.32, 0.05, 1], [0.32, 0.39, 0.46, 1]]
+    colors = [
+        [0.67, 0.69, 0.72, 1],
+        [1, 0.32, 0.05, 1],
+        [0.32, 0.39, 0.46, 1],
+        [0.16, 0.19, 0.21, 1],
+    ]
     materials = [
         {
             "doubleSided": True,
@@ -104,7 +112,24 @@ def glb(
         },
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0}],
+        "nodes": [
+            {
+                "mesh": 0,
+                # Keep the selected storey independent of the surrounding buildings.
+                # Local axes are east, up and south, all in metres.
+                "extras": {
+                    "tours360Building": {
+                        "version": 1,
+                        "footprint": p,
+                        "floor": unit,
+                        "base_m": step * unit,
+                        "level_m": step,
+                        "height_m": height,
+                        "source": "osm" if osm else "owner",
+                    }
+                },
+            }
+        ],
         "meshes": [{"primitives": primitives}],
         "materials": materials,
         "buffers": [{"byteLength": len(buf)}],
@@ -121,30 +146,102 @@ def glb(
     )
 
 
+# Half-widths in metres for the context mesh. These are illustrative classes,
+# not a survey of lanes, setbacks or access rights.
+_ROADS = {
+    "motorway": 5.0,
+    "trunk": 5.0,
+    "primary": 4.5,
+    "secondary": 4.0,
+    "tertiary": 3.5,
+    "residential": 2.75,
+    "unclassified": 2.5,
+    "service": 1.8,
+}
+
+
+def _local(point: dict[str, Any], body: Massing) -> Point:
+    lng, lat = float(point["lon"]), float(point["lat"])
+    if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+        raise ValueError("Invalid map coordinates")
+    return (
+        (lng - body.lng) * 111320 * math.cos(math.radians(body.lat)),
+        (body.lat - lat) * 111320,
+    )
+
+
+def _strip(a: Point, b: Point, radius: float) -> list[Point] | None:
+    """Clip the centre line to the context circle before expanding its width."""
+    dx, dz = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dz)
+    if length < 0.1 or length > 10000:
+        return None
+    ux, uz = dx / length, dz / length
+    # Project the origin onto the segment's infinite line. Even a road whose
+    # endpoints are outside the query radius can cross the neighbourhood.
+    centre = -(a[0] * ux + a[1] * uz)
+    reach_sq = (300 - radius) ** 2 - (a[0] * uz - a[1] * ux) ** 2
+    if reach_sq <= 0:
+        return None
+    reach = math.sqrt(reach_sq)
+    start, end = max(0.0, centre - reach), min(length, centre + reach)
+    if end - start < 0.1:
+        return None
+    return [
+        (a[0] + t * ux - w * uz, a[1] + t * uz + w * ux)
+        for t, w in ((start, radius), (end, radius), (end, -radius), (start, -radius))
+    ]
+
+
+def road_strips(data: dict[str, Any], body: Massing) -> list[list[Point]]:
+    strips: list[list[Point]] = []
+    for way in data.get("elements", [])[:320]:
+        if not isinstance(way, dict) or not isinstance(way.get("tags"), dict):
+            continue
+        tags = way["tags"]
+        radius = _ROADS.get(str(tags.get("highway")))
+        if not radius or tags.get("tunnel") not in (None, "no") or tags.get("area") == "yes":
+            continue
+        geometry = way.get("geometry")
+        if not isinstance(geometry, list) or len(geometry) > 500:
+            continue
+        try:
+            points = [_local(p, body) for p in geometry]
+        except (TypeError, KeyError, IndexError, ValueError, OverflowError):
+            continue
+        for a, b in zip(points, points[1:], strict=False):
+            strip = _strip(a, b, radius)
+            if strip is not None:
+                strips.append(strip)
+                if len(strips) >= 2048:
+                    return strips
+    return strips
+
+
 def footprints(data: dict[str, Any], body: Massing) -> list[tuple[list[Point], float | None]]:
     buildings: list[tuple[list[Point], float | None]] = []
     for way in data.get("elements", [])[:200]:
+        if not isinstance(way, dict):
+            continue
+        tags = way.get("tags", {})
+        if not isinstance(tags, dict) or "highway" in tags:
+            continue
         try:
             geometry = way["geometry"]
-            if len(geometry) > 150 or geometry[0] != geometry[-1]:
+            if (
+                not isinstance(geometry, list)
+                or not 4 <= len(geometry) <= 150
+                or geometry[0] != geometry[-1]
+            ):
                 continue
-            points = simple(
-                [
-                    (
-                        (pt["lon"] - body.lng) * 111320 * math.cos(math.radians(body.lat)),
-                        (body.lat - pt["lat"]) * 111320,
-                    )
-                    for pt in geometry
-                ]
-            )
+            points = simple([_local(pt, body) for pt in geometry])
             if any(math.hypot(*p) > 600 for p in points):
                 continue
-            tags = way.get("tags", {})
             height = float(str(tags.get("height", "0")).removesuffix("m")) or 3 * float(
                 tags.get("building:levels", 0)
             )
             buildings.append((points, height if 1 < height < 1000 else None))
-        except (TypeError, KeyError, IndexError, ValueError):
+        except (TypeError, KeyError, IndexError, ValueError, OverflowError):
             continue
 
     def dist(item: tuple[list[Point], float | None]) -> float:
@@ -163,14 +260,20 @@ def footprints(data: dict[str, Any], body: Massing) -> list[tuple[list[Point], f
 async def build(body: Massing) -> bytes:
     if body.footprint:
         return glb(body.footprint, body.floors, body.unit_floor, body.floors * 3.0, [])
-    query = f'[out:json][timeout:12][maxsize:4000000];way["building"](around:300,{body.lat:.7f},{body.lng:.7f});out geom 200;'
+    around = f"(around:300,{body.lat:.7f},{body.lng:.7f})"
+    highway = "|".join(_ROADS)
+    query = (
+        f'[out:json][timeout:12][maxsize:4000000];way["building"]{around};out geom 200;'
+        f'way["highway"~"^({highway})$"]{around};out geom 120;'
+    )
     response = await get_general_client().post(
         "https://overpass-api.de/api/interpreter", data={"data": query}, timeout=18.0
     )
     response.raise_for_status()
     if len(response.content) > 8 * 1024**2:
         raise ValueError("Map data too large")
-    ways = footprints(response.json(), body)
+    data = response.json()
+    ways = footprints(data, body)
     if not ways:
         raise ValueError("Draw the outline. No mapped building was found.")
     selected, height = ways[0]
@@ -181,4 +284,5 @@ async def build(body: Massing) -> bytes:
         height or body.floors * 3.0,
         [(p, h or 9.0) for p, h in ways[1:101]],
         osm=True,
+        roads=road_strips(data, body),
     )
