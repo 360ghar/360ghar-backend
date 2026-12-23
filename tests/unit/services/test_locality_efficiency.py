@@ -152,14 +152,20 @@ async def test_cancelled_manifest_owner_releases_waiters() -> None:
     read.assert_awaited_once()
 
 
-async def test_independent_commits_invalidate_manifest() -> None:
+@pytest.mark.parametrize("status", ["auto", "approved", "rejected", "failed", "needs_review"])
+async def test_only_public_commits_invalidate_manifest(status: str) -> None:
     db = AsyncMock()
     read = AsyncMock(return_value=ContentManifest(items=[], truncated=False))
     await served.default_manifest(read)
-    await runner._store(db, {"entity_type": "property", "slug": "1", "locale": "en"})
+    await runner._store(
+        db, {"entity_type": "property", "slug": "1", "locale": "en", "review_status": status}
+    )
     db.commit.assert_awaited_once()
     await served.default_manifest(read)
-    assert read.await_count == 2
+    public = status in ("auto", "approved")
+    assert read.await_count == (2 if public else 1)
+    sql = str(db.execute.await_args.args[0].compile(dialect=postgresql.dialect()))
+    assert ("review_status NOT IN" in sql) is not public
 
 
 async def test_counts_reapply_timeout_after_transient_failure(monkeypatch: pytest.MonkeyPatch) -> None:

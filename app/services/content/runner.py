@@ -203,12 +203,20 @@ async def _store(db: AsyncSession, values: dict[str, Any]) -> None:
     now = func.now()
     changes = {k: v for k, v in values.items() if k not in ("entity_type", "slug", "locale")}
     changes |= {"generated_at": now, "updated_at": now}
+    publishes = values["review_status"] in SERVED_STATUSES
     await db.execute(
-        stmt.on_conflict_do_update(index_elements=["entity_type", "slug", "locale"], set_=changes)
+        stmt.on_conflict_do_update(
+            index_elements=["entity_type", "slug", "locale"],
+            set_=changes,
+            # An approval can race the prior snapshot in run_batch. A failed
+            # generation must never hide that newly public block.
+            where=None if publishes else ContentBlock.review_status.not_in(SERVED_STATUSES),
+        )
     )
     await db.commit()
     # A later locale can fail after this block is already visible.
-    invalidate_served_keys()
+    if publishes:
+        invalidate_served_keys()
 
 
 async def _note_failure(db: AsyncSession, entity_type: str, slug: str, locale: str, notes: list[str]) -> None:
