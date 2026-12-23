@@ -39,6 +39,8 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Leave time for the final provider call before the 120s edge timeout.
+      # The server checks this budget between calls and returns a resume cursor.
       - name: Generate content in batches
         if: steps.gate.outputs.skip != 'true'
         run: |
@@ -48,12 +50,12 @@ jobs:
             finished=false
             for round in $(seq 1 120); do
               payload=$(jq -nc --arg e "$entity" --arg a "$after" --argjson f "$FORCE" \
-                '{entity_type: $e, max_entities: 10, force: $f} + (if $a == "" then {} else {after: $a} end)')
+                '{entity_type: $e, max_entities: 10, max_seconds: 45, force: $f} + (if $a == "" then {} else {after: $a} end)')
               status=$(curl -sS -o resp.json -w '%{http_code}' --max-time 330 -X POST \
                 -H "X-Cron-Secret: $CRON_SECRET" -H 'Content-Type: application/json' \
                 -d "$payload" "$BACKEND_BASE_URL/api/v1/admin/content/run")
               if [ "$status" != "200" ]; then
-                echo "::error::content run failed for $entity with HTTP $status: $(jq -c '.error // .' resp.json)"
+                echo "::error::content run failed for $entity with HTTP $status: $(jq -c '.error // .' resp.json 2>/dev/null || echo non-JSON)"
                 exit 1
               fi
               jq -r --arg e "$entity" --argjson r "$round" \
@@ -79,13 +81,13 @@ jobs:
           for round in $(seq 1 150); do
             status=$(curl -sS -o resp.json -w '%{http_code}' --max-time 330 -X POST \
               -H "X-Cron-Secret: $CRON_SECRET" -H 'Content-Type: application/json' \
-              -d '{"max_items": 8}' "$BACKEND_BASE_URL/api/v1/admin/imagery/run")
+              -d '{"max_items": 8, "max_seconds": 45}' "$BACKEND_BASE_URL/api/v1/admin/imagery/run")
             if [ "$status" = "429" ]; then
               echo "::notice::Image provider is rate limited (retry after $(jq -r '.retry_after // "unknown"' resp.json) s). The next nightly run resumes."
               break
             fi
             if [ "$status" != "200" ]; then
-              echo "::error::imagery run failed with HTTP $status: $(jq -c '.error // .' resp.json)"
+              echo "::error::imagery run failed with HTTP $status: $(jq -c '.error // .' resp.json 2>/dev/null || echo non-JSON)"
               exit 1
             fi
             jq -r --argjson r "$round" '"imagery round \($r): generated \(.generated), skipped \(.skipped), failed \(.failed), stop \(.stopped_reason // "none")"' resp.json
