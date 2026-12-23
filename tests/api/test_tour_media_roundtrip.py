@@ -19,29 +19,29 @@ pytestmark = pytest.mark.asyncio
 async def ready(user_client, db_session, test_user, store):
     tour = await fixture_tour(db_session, test_user, store)
 
-    def image(name):
-        return delivery.register_generated(
-            tour, keys.job_key(tour.storage_prefix, "edit", name + ".jpg")
-        )
+    async def image(name):
+        key = keys.job_key(tour.storage_prefix, "edit", name + ".jpg")
+        await store.put_bytes(store.private_bucket, key, name.encode(), content_type="image/jpeg")
+        return delivery.register_generated(tour, key)
 
     scene = (
         await db_session.scalars(
             select(Scene).where(Scene.tour_id == tour.id).order_by(Scene.order_index)
         )
     ).first()
-    scene.thumbnail_url = image("thumb")
+    scene.thumbnail_url = await image("thumb")
     scene.assets = {"web": {"url": scene.image_url, "width": 4096, "height": 2048}}
-    tour.thumbnail_url = image("cover")
-    tour.settings = {"branding": {"logo_url": image("logo")}}
+    tour.thumbnail_url = await image("cover")
+    tour.settings = {"branding": {"logo_url": await image("logo")}}
     spot = Hotspot(
         id=str(uuid4()),
         scene_id=scene.id,
         type="info",
-        content={"image_url": image("info")},
+        content={"image_url": await image("info")},
         position={"yaw": 0, "pitch": 0},
         order_index=0,
     )
-    floor = FloorPlan(tour_id=tour.id, name="Ground", image_url=image("floor"))
+    floor = FloorPlan(tour_id=tour.id, name="Ground", image_url=await image("floor"))
     db_session.add_all([spot, floor])
     await db_session.commit()
     path = f"/api/v1/tours/{tour.id}"
@@ -190,6 +190,13 @@ async def test_scene_edits_keep_usable_owner_media(user_client, db_session, test
     spot = scene["hotspots"][0]
     hotspot_path = f"/api/v1/hotspots/{spot['id']}"
 
+    async def check_media(url, expected):
+        assert "/preview/media/" in url
+        response = await user_client.get(url)
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.content == expected
+
     edit = await user_client.patch(scene_path, json={"title": "Bedroom"})
     assert edit.status_code == 200, edit.text
     assert edit.json()["title"] == "Bedroom"
@@ -202,14 +209,19 @@ async def test_scene_edits_keep_usable_owner_media(user_client, db_session, test
         assert result["thumbnail_url"] == scene["thumbnail_url"]
         assert result["assets"]["web"]["url"] == scene["image_url"]
         assert result["hotspots"][0]["content"] == spot["content"]
-        assert (await user_client.get(result["image_url"])).content == b"0123456789"
+        await check_media(result["image_url"], b"0123456789")
+        await check_media(result["assets"]["web"]["url"], b"0123456789")
+        await check_media(result["thumbnail_url"], b"thumb")
+        await check_media(result["hotspots"][0]["content"]["image_url"], b"info")
 
     listing = await user_client.get(scene_path + "/hotspots")
     assert listing.status_code == 200, listing.text
     assert listing.json()["items"][0]["content"] == spot["content"]
+    await check_media(listing.json()["items"][0]["content"]["image_url"], b"info")
     for response in (
         await user_client.patch(hotspot_path, json={"title": "Window"}),
         await user_client.put(hotspot_path + "/position", json={"yaw": 5, "pitch": 6}),
     ):
         assert response.status_code == 200, response.text
         assert response.json()["content"] == spot["content"]
+        await check_media(response.json()["content"]["image_url"], b"info")

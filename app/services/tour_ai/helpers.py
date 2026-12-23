@@ -237,6 +237,8 @@ Respond in JSON format:
 async def _ensure_navigation_hotspots(
     db: AsyncSession,
     tour: Tour,
+    *,
+    commit: bool = True,
 ) -> list[Hotspot]:
     """Create basic navigation hotspots for ready scenes lacking them.
 
@@ -283,7 +285,7 @@ async def _ensure_navigation_hotspots(
         db.add(hotspot)
         created.append(hotspot)
 
-    if created:
+    if created and commit:
         await db.commit()
         for hotspot in created:
             await db.refresh(hotspot)

@@ -230,6 +230,7 @@ async def run_assembly_v2(
     checked = options.get("checked_images")
     if checked is not None and (
         skipped
+        or list(snapshot) != list(checked)
         or {sid: fields[:2] for sid, fields in snapshot.items()}
         != {sid: (url, url) for sid, url in checked.items()}
     ):
@@ -284,7 +285,14 @@ async def run_assembly_v2(
 
     if job_id:
         await lock_runner_output(db, job_id, owner, tour_id)
-    locked = await get_owned_live_tour(db, tour_id, owner, lock=True)
+    if checked is not None:
+        from app.services.tour_media.form_intake import locked_form_tour
+
+        locked, _ = await locked_form_tour(
+            db, tour_id, owner, options["preprocess_ids"], expected=checked
+        )
+    else:
+        locked = await get_owned_live_tour(db, tour_id, owner, lock=True)
     if media.generated:
         await db.refresh(locked, attribute_names=["generated_media"])
         current_keys = locked.generated_media or {}

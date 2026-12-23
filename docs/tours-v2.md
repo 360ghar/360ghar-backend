@@ -888,9 +888,12 @@ removes this purge. A normal upload failure triggers immediate cleanup.
 
 Each image runs the default privacy checks before publication. The
 generation job waits for all of these jobs without spending attempts.
-Before vision starts, it checks the original keys and processed web URLs.
-If an input failed, was removed or changed, generation fails and refunds
-the 10 credits. The draft stays available to the owner for repair.
+Both algorithms lock the tour and reload the scenes, original keys and
+processed web URLs before vision starts. They release the locks before
+storage and AI calls, then recheck the same inputs under lock before
+saving output. A failed, added, removed, replaced or reordered input
+stops generation and refunds the 10 credits. The draft stays available
+to the owner for repair.
 Cancelling generation leaves the separate image jobs in the draft.
 Use the presigned uploader for larger batches or resumable transfers.
 On the v2 form, set `spatial=false` to disable doorway detection. Then

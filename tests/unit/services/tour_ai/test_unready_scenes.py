@@ -168,9 +168,13 @@ async def test_generate_and_optimize_runners_skip_unready_scenes(db_session, tes
     # The runner expires the session objects: read the ids first.
     tour_id, user_id = tour.id, test_user.id
 
-    await background._run_tour_generation(
-        "job-7", tour_id, user_id, {"generate_titles": True, "suggest_hotspots": True}
-    )
+    # A provider cannot relabel a result as belonging to a different scene.
+    with patch.object(
+        background, "_complete_json_with_retry", AsyncMock(return_value={"scene_id": "wrong"})
+    ):
+        await background._run_tour_generation(
+            "job-7", tour_id, user_id, {"generate_titles": True, "suggest_hotspots": True}
+        )
     assert recorder.urls == [READY_A, READY_C]
     result = background.update_job_status.await_args.kwargs["result"]  # type: ignore[attr-defined]
     assert [g["scene_id"] for g in result["generated"]] == [

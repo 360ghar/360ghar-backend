@@ -220,9 +220,9 @@ async def generate_from_private_images(
 async def checked_web_images(
     db: AsyncSession, tour_id: str, user_id: int, job_ids: list[str]
 ) -> dict[str, str]:
-    """Require the exact successful preprocessing results before initializing vision."""
-    # Read fresh columns without expiring the worker's loaded Scene.hotspots.
-    # Refreshing ORM scenes would trigger implicit async I/O in spatial v1.
+    """Lock and verify the exact successful preprocessing results."""
+    # Lock the parent before the children, like the owner mutation endpoints.
+    await get_owned_live_tour(db, tour_id, user_id, lock=True)
     rows = await db.execute(
         select(AIJob.input_ref, AIJob.result, Scene.id, Scene.image_url, Scene.assets)
         .join(Scene, Scene.id == AIJob.scene_id)
@@ -234,6 +234,8 @@ async def checked_web_images(
             AIJob.status == "completed",
             Scene.tour_id == tour_id,
         )
+        .order_by(Scene.order_index, Scene.id)
+        .with_for_update(of=Scene)
     )
     checked = {}
     for original, stored_result, scene_id, image_url, assets in rows:
@@ -254,3 +256,33 @@ async def checked_web_images(
             error_code="FORM_IMAGES_CHANGED",
         )
     return checked
+
+
+async def locked_form_tour(
+    db: AsyncSession,
+    tour_id: str,
+    user_id: int,
+    job_ids: list[str],
+    *,
+    expected: dict[str, str] | None = None,
+) -> tuple[Tour, dict[str, str]]:
+    """Reload the exact approved gallery under parent and scene locks.
+
+    The caller must release the locks before contacting storage or vision.
+    """
+    from app.services.tour import get_tour
+
+    checked = await checked_web_images(db, tour_id, user_id, job_ids)
+    # populate_existing also refreshes eager scenes and hotspots, including
+    # additions absent from the child job join and any cached ORM objects.
+    tour = await get_tour(db, tour_id, user_id, include_scenes=True, lock=True)
+    current = {s.id: s.image_url for s in tour.scenes}
+    # Navigation depends on order. Dict equality alone misses a reorder.
+    if current != checked or (
+        expected is not None and list(current.items()) != list(expected.items())
+    ):
+        raise ConflictException(
+            "The uploaded scenes changed. Start assembly again.",
+            error_code="FORM_IMAGES_CHANGED",
+        )
+    return tour, current

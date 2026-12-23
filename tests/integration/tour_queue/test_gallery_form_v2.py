@@ -291,12 +291,21 @@ async def test_locked_gallery_assembles_managed_images_without_external_download
         tour = await get_tour(db, data["tour_id"], job.user_id)
         media = await delivery.snapshot(db, tour)
         assert media
+        summaries = {s["id"]: s for s in job.result["scenes"]}
+        assert set(summaries) == set(data["scene_ids"])
+        base = delivery.preview_base(tour, "owner")
+        assert job.result["tour"]["thumbnail_url"] == delivery.owner_cover(tour)
         for sid in data["scene_ids"]:
             scene = await db.get(Scene, sid)
             assert scene.image_url == scene.assets["web"]["url"]
             assert scene.image_url.startswith(store.public_url("t/"))
             assert scene.image_url.endswith("/web.jpg")
-            assert delivery.token_for(scene.image_url) in media
+            for field in ("image_url", "thumbnail_url"):
+                raw = getattr(scene, field)
+                assert raw
+                token = delivery.token_for(raw)
+                assert summaries[sid][field] == f"{base}/{token}"
+                assert media[token]["key"] in store.keys(store.public_bucket)
     assert provider.calls >= 2
     reader.assert_not_awaited()
     cloudinary.upload_file.assert_not_called()
@@ -313,3 +322,110 @@ async def test_default_form_replays_for_explicit_v1_and_rejects_changed_algorith
     conflict = await post(image, headers=key, assembly="v2")
     assert conflict.status_code == 409
     assert len(store.keys(store.private_bucket)) == 1
+
+
+async def test_form_reloads_cached_gallery_after_an_intervening_insert(
+    gallery,
+    store,
+    cloudinary,
+    privacy_checks,
+    committed_session_factory,
+    committed_user,
+    monkeypatch,
+):
+    from app.services.tour_media import form_intake
+
+    post, _, provider = gallery
+    factory = committed_session_factory
+    data = (await post(panorama(), assembly=None)).json()
+    worker = _worker(factory)
+    assert await worker.run_once()
+    lock_tour = form_intake.get_owned_live_tour
+    cached = []
+
+    async def insert_before_lock(db, tid, uid, *, lock):
+        assert lock
+        cached.append(await get_tour(db, tid, uid))
+        assert len(cached[0].scenes) == 1
+        async with factory() as editor:
+            editor.add(Scene(tour_id=tid, image_url="", order_index=1))
+            await editor.commit()
+        return await lock_tour(db, tid, uid, lock=lock)
+
+    monkeypatch.setattr(form_intake, "get_owned_live_tour", insert_before_lock)
+    assert await worker.run_once()
+    assert cached and not provider.calls
+    background._get_ai_provider_safe.assert_not_awaited()
+    async with factory() as db:
+        assert (await db.get(AIJob, data["job"]["id"])).status == "failed"
+    assert (await _summary(factory, committed_user.id)).refunded == 10
+
+
+@pytest.mark.parametrize(
+    "algorithm,change",
+    [(None, "replace"), (None, "insert"), ("v2", "insert"), (None, "reorder"), ("v2", "reorder")],
+)
+async def test_form_rechecks_concurrent_edits_after_unlocked_vision(
+    algorithm,
+    change,
+    gallery,
+    store,
+    cloudinary,
+    privacy_checks,
+    committed_session_factory,
+    committed_user,
+    monkeypatch,
+):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    monkeypatch.setattr(settings, "USE_DAYTONA_SANDBOX", False)
+    post, _, provider = gallery
+    factory = committed_session_factory
+    spatial = change != "replace"
+    images = [panorama(), panorama()] if spatial else [panorama()]
+    data = (await post(*images, assembly=algorithm, spatial=str(spatial).lower())).json()
+    worker = _worker(factory)
+    for _ in images:
+        assert await worker.run_once()
+    started = edited = False
+    complete = provider.complete_json
+
+    async def edit_during_vision(*args, **kwargs):
+        nonlocal started, edited
+        # The spatial runner analyzes multiple scenes concurrently. Only
+        # the first provider call edits the gallery, even while awaiting SQL.
+        if not started:
+            started = True
+            async with factory() as editor:
+                # No worker lock may span the provider call.
+                tid = data["tour_id"]
+                await editor.scalar(select(Tour).where(Tour.id == tid).with_for_update(nowait=True))
+                scene = await editor.scalar(
+                    select(Scene)
+                    .where(Scene.id == data["scene_ids"][0])
+                    .with_for_update(nowait=True)
+                )
+                if change == "reorder":
+                    other = await editor.get(Scene, data["scene_ids"][1])
+                    scene.order_index, other.order_index = other.order_index, scene.order_index
+                elif change == "insert":
+                    editor.add(Scene(tour_id=tid, image_url="", order_index=2))
+                else:
+                    scene.image_url = "https://res.cloudinary.com/test/replaced.jpg"
+                    scene.assets = None
+                await editor.commit()
+                edited = True
+        return {**await complete(*args, **kwargs), "title": "Stale AI title"}
+
+    monkeypatch.setattr(provider, "complete_json", edit_during_vision)
+    assert await worker.run_once()
+    assert edited
+    async with factory() as db:
+        job = await db.get(AIJob, data["job"]["id"])
+        assert job.status == "failed"
+        assert "changed" in job.error_message
+        scene = await db.get(Scene, data["scene_ids"][0])
+        assert scene.title != "Stale AI title"
+        assert not scene.scene_metadata or not scene.scene_metadata.get("room_type")
+    assert (await _summary(factory, committed_user.id)).refunded == 10
