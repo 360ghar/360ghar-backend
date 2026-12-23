@@ -70,3 +70,17 @@ def test_selected_target_uses_the_complete_migration_list_for_baseline() -> None
     _ensure_safe_migration_start(
         _UsersTableCursor(), {baseline.stem}, [selected], baseline_files=[baseline, selected]
     )
+
+
+def test_tour_predeploy_contract_propagates_schema_failure() -> None:
+    from scripts.run_supabase_migrations import _verify_tour_contract
+
+    class MissingColumn:
+        def execute(self, sql: str) -> None:
+            assert sql.startswith("SELECT source_mode")
+            assert "moderation_status" in sql
+            assert sql.endswith("FROM public.tours LIMIT 0")
+            raise RuntimeError("missing column")
+
+    with pytest.raises(RuntimeError, match="missing column"):
+        _verify_tour_contract(MissingColumn())
