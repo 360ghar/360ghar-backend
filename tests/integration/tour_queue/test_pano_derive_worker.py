@@ -459,3 +459,38 @@ async def test_nested_copy_does_not_restore_a_stale_reference_after_purge(
         child = await db.scalar(select(AIJob).where(AIJob.scene_id == target.id))
         assert child and child.input_ref is None
         assert "original_key" not in child.payload and target.assets is None
+
+
+async def test_reprocess_ready_duplicate_writes_under_its_own_prefix(
+    committed_session_factory, committed_user, store, cloudinary, bg_sessions, privacy_checks
+):
+    from app.services.tour.tours import duplicate_tour
+    from app.services.tour_media.preprocess import request_preprocess
+
+    factory = committed_session_factory
+    uid = committed_user.id
+    scene_id, job_id = await _queued_scene(
+        factory, committed_user, store, 1024, 512, default_steps=True
+    )
+    worker = _worker(factory)
+    assert await worker.run_once()
+    ready, parent = await _rows(factory, scene_id, job_id)
+    assert parent.status == "completed", parent.error_message
+    async with factory() as db:
+        copy = await duplicate_tour(db, parent.tour_id, uid)
+        [target] = copy.scenes
+        assert target.image_url == ready.image_url and copy.storage_prefix is None
+        job = await request_preprocess(
+            db, scene_id=target.id, user_id=uid, options=ScenePreprocessOptions()
+        )
+        assert job.payload["copy_source_tour_id"] == parent.tour_id
+        assert job.input_ref == parent.input_ref
+    async with factory() as db:
+        prefix = (await db.get(Tour, copy.id)).storage_prefix
+        assert prefix and prefix != PREFIX
+    assert await worker.run_once()
+    updated, finished = await _rows(factory, target.id, job.id)
+    assert finished.status == "completed", finished.error_message
+    assert prefix in updated.vr_url
+    original, _ = await _rows(factory, scene_id, job_id)
+    assert original.vr_url == ready.vr_url

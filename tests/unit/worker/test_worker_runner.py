@@ -451,3 +451,21 @@ def test_build_worker_accepts_the_default_lease_settings(monkeypatch):
     worker = build_worker()
 
     assert (worker.lease_s, worker.heartbeat_s) == (120, 60)
+
+
+@pytest.mark.asyncio
+async def test_worker_closes_shared_http_clients_on_exit(monkeypatch):
+    worker = AsyncMock()
+    worker.run_forever.side_effect = RuntimeError("worker stopped")
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", MagicMock())
+    monkeypatch.setattr(runner, "close_all_clients", AsyncMock())
+    monkeypatch.setattr(runner, "mark_engines_disposing", MagicMock())
+    monkeypatch.setattr(runner, "engine", AsyncMock())
+    monkeypatch.setattr(runner, "bg_engine", AsyncMock())
+
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        await runner._serve(worker)
+
+    runner.close_all_clients.assert_awaited_once()
+    runner.engine.dispose.assert_awaited_once()
+    runner.bg_engine.dispose.assert_awaited_once()

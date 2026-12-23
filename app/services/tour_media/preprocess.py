@@ -206,6 +206,10 @@ async def request_preprocess(
     )
     if not info.etag or info.etag.startswith("W/") or (approved and approved != info.etag):
         raise ConflictException("The panorama original changed.", error_code="SCENE_IMAGE_REPLACED")
+    # Ready copies share the original until the first new rendition. Allocate
+    # their destination under the existing tour lock in the enqueue transaction.
+    if source.id != tour.id:
+        await keys.ensure_tour_storage_prefix(db, tour)
     return await enqueue_preprocess(
         db,
         user_id=user_id,

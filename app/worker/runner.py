@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.database import AsyncSessionLocal, bg_engine, engine, mark_engines_disposing
+from app.core.http import close_all_clients
 from app.core.logging import get_logger, setup_logging
 from app.models.enums import AIJobQueue, AIJobStatus
 from app.models.tours import AIJob
@@ -543,9 +544,12 @@ async def _serve(worker: Worker) -> None:
     try:
         await worker.run_forever(stop)
     finally:
-        mark_engines_disposing()
-        await engine.dispose()
-        await bg_engine.dispose()
+        try:
+            await close_all_clients()
+        finally:
+            mark_engines_disposing()
+            await engine.dispose()
+            await bg_engine.dispose()
 
 
 def run_worker_process() -> None:

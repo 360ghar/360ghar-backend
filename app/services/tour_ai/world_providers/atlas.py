@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.core.exceptions import ConflictException
+from app.core.http import get_atlas_client
 from app.models.enums import (
     AIJobType,
     TourStatus,
@@ -420,11 +421,8 @@ async def run_atlas(ctx: JobContext) -> None:
                     raise NonRetryableJobError("Draft is no longer active")
                 await db.rollback()
 
-            async with (
-                asyncio.timeout(900),
-                httpx.AsyncClient(timeout=45.0, follow_redirects=False) as client,
-            ):
-                spz = await generate(client, ctx.job_id, body, photos, guard=guard)
+            async with asyncio.timeout(900):
+                spz = await generate(get_atlas_client(), ctx.job_id, body, photos, guard=guard)
             count = await asyncio.to_thread(splat_count, spz)
         except (ValueError, KeyError, TypeError, OSError, httpx.HTTPError, IndexError) as exc:
             raise NonRetryableJobError(
