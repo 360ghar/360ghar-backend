@@ -425,9 +425,9 @@ async def _listing_page(
         endpoint_name="get_property_cards" if cards else "get_properties_list",
         unavailable_detail="Property search is temporarily unavailable. Please retry shortly.",
     )
-    # Cards read virtual_tour_url, not the separate linked-tour id or cover.
-    if not cards:
-        await attach_tour_links(db, rows)
+    # Anonymous first pages can predate a publication, withdrawal or featured change.
+    # Refresh the whole page once, before projecting away linked identifiers.
+    await attach_tour_links(db, rows, embed_linked=cards)
     visible = mask_owner_contacts(rows, await load_viewer(db, current_user))
     if cards:
         # Apply full-list normalization (prices, legacy enums and floor plans)

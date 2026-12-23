@@ -22,12 +22,19 @@ from app.models.tours import Tour
 EMBED = "https://tours.360ghar.com/embed/"
 
 
-def public_gallery_url(raw: str | None, eligible_id: str | None) -> str | None:
+def public_gallery_url(
+    raw: str | None, eligible_id: str | None, *, embed_linked: bool = False
+) -> str | None:
     """Project the stored link using the freshly joined public winner, never a cached ID."""
     value = (raw or "").strip()
+    linked = (
+        EMBED + eligible_id
+        if eligible_id and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", eligible_id)
+        else None
+    )
     if not value:
         # Legacy full responses use tour_id alone when no explicit URL was stored.
-        return None
+        return linked if embed_linked else None
     # Parse like a browser, including escaped hostnames and Unicode dot separators.
     # Never copy a managed path, credentials, query or fragment into the response.
     try:
@@ -54,9 +61,7 @@ def public_gallery_url(raw: str | None, eligible_id: str | None) -> str | None:
         ):
             # Property's legacy absolute URL validator requires a lowercase scheme.
             return "https://" + value[8:]
-    if eligible_id and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", eligible_id):
-        return EMBED + eligible_id
-    return None
+    return linked
 
 
 def managed(url: str | None) -> bool:

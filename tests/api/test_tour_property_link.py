@@ -216,3 +216,35 @@ async def test_unlisted_tour_is_not_exposed_on_property(
     row = next(item for item in listed.json()["items"] if item["id"] == test_property.id)
     assert row["tour_id"] is None
     assert row["tour_cover_pano_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_cards_refresh_cached_public_links(guest_client, db_session, test_user, test_property):
+    from app.models.enums import TourModerationStatus
+    from app.services.tour.publication import EMBED
+
+    public = await _tour(db_session, test_user, property_id=test_property.id)
+    unlisted = await _tour(
+        db_session, test_user, property_id=test_property.id, visibility=TourVisibility.unlisted
+    )
+
+    async def card_url():
+        await db_session.flush()
+        response = await guest_client.get("/api/v1/properties/cards", params={"limit": 100})
+        assert response.status_code == 200, response.text
+        row = next(r for r in response.json()["items"] if r["id"] == test_property.id)
+        assert "tour_id" not in row and "tour_cover_pano_url" not in row
+        return row["virtual_tour_url"]
+
+    test_property.virtual_tour_url = None
+    assert await card_url() == EMBED + public.id
+    test_property.virtual_tour_url = "https://example.org/tour"
+    assert await card_url() == "https://example.org/tour"
+    other = await _tour(db_session, test_user, property_id=test_property.id)
+    test_property.virtual_tour_url = EMBED + other.id
+    assert await card_url() == EMBED + other.id
+    other.moderation_status = TourModerationStatus.flagged
+    assert await card_url() == EMBED + public.id
+    public.status = TourStatus.draft
+    test_property.virtual_tour_url = EMBED + unlisted.id
+    assert await card_url() is None

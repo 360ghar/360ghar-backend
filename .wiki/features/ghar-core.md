@@ -73,7 +73,7 @@ Service functions fetch `limit + 1` rows to detect `has_more`, slice back to `li
 
 Use `GET /api/v1/properties/cards` for server-rendered results and map markers. It accepts the same filters, optional authentication, sort order, cursor and `include_total` as `GET /api/v1/properties`. Clients can use the returned cursor with the full list for later pages if they keep the same filters.
 
-Each `PropertyCard` includes the listing ID, title, type, purpose, prices, bedrooms, bathrooms, area, furnishing, locality, coordinates, distance, main image, gallery photos and `virtual_tour_url`. The same price derivation and floor-plan separation apply. The response excludes owner contacts, full descriptions, floor plans and management data. It skips the linked-tour lookup, so request the full listing for `tour_id` and `tour_cover_pano_url`.
+Each `PropertyCard` includes the listing ID, title, type, purpose, prices, bedrooms, bathrooms, area, furnishing, locality, coordinates, distance, main image, gallery photos and `virtual_tour_url`. The same price derivation and floor-plan separation apply. The response excludes owner contacts, full descriptions, floor plans and management data. One batched lookup refreshes the tour URL after cache reads. Cards prefer an external HTTPS URL and otherwise use the eligible public linked tour. Request the full listing for `tour_id` and `tour_cover_pano_url`.
 
 ### Viewer-dependent fields
 

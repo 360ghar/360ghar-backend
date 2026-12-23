@@ -461,7 +461,10 @@ async def attach_owner_agents(
 
 
 async def attach_tour_links(
-    db: AsyncSession, props: Iterable[PropertySchema | dict[str, Any] | None]
+    db: AsyncSession,
+    props: Iterable[PropertySchema | dict[str, Any] | None],
+    *,
+    embed_linked: bool = False,
 ) -> None:
     """Set ``tour_id`` and ``tour_cover_pano_url`` on each listing from its linked tour.
 
@@ -519,7 +522,7 @@ async def attach_tour_links(
     }
     for prop in found:
         tour_id, url, featured = links.get(id_of(prop), (None, None, None))
-        featured = public_gallery_url(featured, tour_id)
+        featured = public_gallery_url(featured, tour_id, embed_linked=embed_linked)
         if isinstance(prop, dict):
             prop["virtual_tour_url"] = featured
         elif hasattr(prop, "virtual_tour_url"):
