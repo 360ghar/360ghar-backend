@@ -127,29 +127,6 @@ def test_scene_response_wire_key_is_scene_metadata():
 # Request-level smoke test (routing + validation only; service layer mocked)
 # =============================================================================
 
-_TOUR_PAYLOAD = {
-    "id": "tour-123",
-    "user_id": 1,
-    "title": "Updated Title",
-    "description": None,
-    "status": "draft",
-    "is_public": False,
-    "visibility": "private",
-    "short_code": None,
-    "is_featured": False,
-    "view_count": 0,
-    "like_count": 0,
-    "share_count": 0,
-    "settings": None,
-    "thumbnail_url": None,
-    "published_at": None,
-    "archived_at": None,
-    "created_at": _NOW,
-    "updated_at": _NOW,
-    "deleted_at": None,
-    "scene_count": 0,
-}
-
 
 @pytest.fixture
 def aliased_client():
@@ -180,9 +157,23 @@ def aliased_client():
 
 def test_update_tour_partial_body_routes_and_validates(aliased_client):
     """A partial PATCH body must not 405 (method missing) or 422 (validation)."""
+    tour = TourModel(
+        id="tour-123",
+        user_id=1,
+        title="Updated Title",
+        status="draft",
+        is_public=False,
+        visibility="private",
+        is_featured=False,
+        view_count=0,
+        like_count=0,
+        share_count=0,
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
     with patch(
         "app.services.tour.update_tour",
-        new=AsyncMock(return_value=_TOUR_PAYLOAD),
+        new=AsyncMock(return_value=tour),
     ) as mock_update:
         response = aliased_client.patch(
             "/api/v1/tours/tour-123",
