@@ -24,7 +24,9 @@ from app.models.enums import HotspotAutoSource, HotspotType
 from app.models.tours import Hotspot, Scene
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 from app.schemas.tour import HotspotCreate, HotspotPositionUpdate, HotspotUpdate, content_to_storage
-from app.services.tour.helpers import _ensure_scene_ownership
+from app.services.tour.delivery import media_values, restore_owner_media
+from app.services.tour.helpers import _ensure_scene_ownership, get_owned_live_tour
+from app.services.tour.publication import invalidate_media
 from app.services.tour.scenes import get_scene
 
 logger = get_logger(__name__)
@@ -143,6 +145,10 @@ async def create_hotspot(
         auto_source=auto_source,
     )
 
+    fields = {"type": data.type, "content": stored_content, "custom_data": data.custom_data}
+    restore_owner_media(scene.tour_id, fields)
+    if media_values(fields):
+        await invalidate_media(db, scene.tour_id)
     db.add(hotspot)
     await db.commit()
     await db.refresh(hotspot)
@@ -157,6 +163,12 @@ async def update_hotspot(
     """Update a hotspot. Explicit nulls clear nullable fields."""
     hotspot = await get_hotspot(db, hotspot_id, user_id)
     scene = hotspot.scene  # Already eager-loaded by get_hotspot
+    await get_owned_live_tour(db, scene.tour_id, user_id, lock=True)
+    await db.refresh(
+        hotspot,
+        attribute_names=["content", "type", "custom_data", "is_active", "target_scene_id"],
+        with_for_update=True,
+    )
     sent = data.model_fields_set
 
     next_type: HotspotType = (
@@ -179,6 +191,17 @@ async def update_hotspot(
         # Rows written before the typed contract may carry a server-added "kind" key.
         content_source = {k: v for k, v in (hotspot.content or {}).items() if k != "kind"} or None
     stored_content = content_to_storage(next_type, content_source)
+
+    before = {"type": hotspot.type, "content": hotspot.content, "custom_data": hotspot.custom_data}
+    after = {
+        "type": next_type,
+        "content": stored_content,
+        "custom_data": data.custom_data if "custom_data" in sent else hotspot.custom_data,
+    }
+    restore_owner_media(scene.tour_id, after, before)
+    active = data.is_active if "is_active" in sent else hotspot.is_active
+    if media_values(before if hotspot.is_active else {}) != media_values(after if active else {}):
+        await invalidate_media(db, scene.tour_id)
 
     if "type" in sent:
         hotspot.type = next_type
@@ -208,6 +231,17 @@ async def delete_hotspot(db: AsyncSession, hotspot_id: str, user_id: int) -> boo
     """Delete a hotspot."""
     hotspot = await get_hotspot(db, hotspot_id, user_id)
 
+    tour_id = hotspot.scene.tour_id
+    await get_owned_live_tour(db, tour_id, user_id, lock=True)
+    await db.refresh(
+        hotspot,
+        attribute_names=["content", "custom_data", "is_active", "type"],
+        with_for_update=True,
+    )
+    if hotspot.is_active and media_values(
+        {"type": hotspot.type, "content": hotspot.content, "custom_data": hotspot.custom_data}
+    ):
+        await invalidate_media(db, tour_id)
     await db.delete(hotspot)
     await db.commit()
 

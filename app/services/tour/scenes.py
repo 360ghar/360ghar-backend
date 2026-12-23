@@ -29,12 +29,14 @@ from app.schemas.pagination import (
     trim_keyset_lookahead,
 )
 from app.schemas.tour import SceneCreate, SceneMetadata, SceneUpdate
+from app.services.tour.delivery import restore_owner_media
 from app.services.tour.helpers import (
     _ensure_scene_ownership,
     _ensure_tour_ownership,
     _register_scene_processing_task,
     _scene_processing_tasks,
     drop_keys,
+    get_owned_live_tour,
     merge_json,
 )
 from app.services.tour.publication import invalidate_media
@@ -134,6 +136,7 @@ async def create_scene(db: AsyncSession, tour_id: str, user_id: int, data: Scene
     max_order = result.scalar()
     max_order = -1 if max_order is None else max_order  # 0 is a real order, not "empty"
 
+    restore_owner_media(tour_id, {"image_url": data.image_url, "thumbnail_url": data.thumbnail_url})
     image_url = data.image_url
     thumbnail_url = data.thumbnail_url
 
@@ -191,8 +194,19 @@ async def update_scene(db: AsyncSession, scene_id: str, user_id: int, data: Scen
     _ensure_scene_ownership(scene, user_id, "update")
 
     update_data = data.model_dump(exclude_unset=True)
-    if {"image_url", "thumbnail_url"} & update_data.keys():
-        await invalidate_media(db, scene.tour_id)
+    media_fields = {"image_url", "thumbnail_url"} & update_data.keys()
+    if media_fields:
+        await get_owned_live_tour(db, scene.tour_id, user_id, lock=True)
+        await db.refresh(
+            scene, attribute_names=["image_url", "thumbnail_url"], with_for_update=True
+        )
+        existing = {field: getattr(scene, field) for field in media_fields}
+        restore_owner_media(scene.tour_id, update_data, existing)
+        for field in media_fields:
+            if update_data[field] == existing[field]:
+                update_data.pop(field)
+        if media_fields.intersection(update_data):
+            await invalidate_media(db, scene.tour_id)
     # thumbnail_url, assets and vr_url were made from the old image; a client
     # would show the old panorama. A thumbnail_url in the body is set below.
     if "image_url" in update_data and update_data["image_url"] != scene.image_url:

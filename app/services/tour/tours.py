@@ -329,6 +329,7 @@ async def create_tour(
         return await get_tour(db, identity.resource_id, user_id, include_scenes=True)
     if data.property_id is not None:
         await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
+    delivery.restore_owner_media("", _stored_settings(data.settings))
     visibility = data.visibility or TourVisibility.private
 
     tour = Tour(
@@ -363,13 +364,15 @@ async def update_tour(
     if data.property_id is not None and data.property_id != tour.property_id:
         await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
 
-    if "thumbnail_url" in data.model_fields_set:
+    old_id = tour.property_id
+    update_data = data.model_dump(exclude_unset=True)
+    existing = {"settings": tour.settings, "thumbnail_url": tour.thumbnail_url}
+    delivery.restore_owner_media(tour.id, update_data, existing)
+    if delivery.media_values(existing) != delivery.media_values(merge_json(existing, update_data)):
         from app.services.tour.publication import invalidate_media
 
         await invalidate_media(db, tour.id)
-    old_id = tour.property_id
-    update_data = data.model_dump(exclude_unset=True)
-    update_data.pop("settings", None)
+    settings_patch = update_data.pop("settings", None)
 
     # Handle visibility/is_public sync for backward compatibility
     if "visibility" in update_data:
@@ -386,7 +389,7 @@ async def update_tour(
         if data.settings is None:
             tour.settings = None
         else:
-            patch = data.settings.model_dump(exclude_unset=True)
+            patch = settings_patch or {}
             merged = merge_json(drop_keys(tour.settings, set(TourSettings.model_fields)), patch)
             try:
                 tour.settings = TourSettings.model_validate(merged).model_dump(exclude_none=True)

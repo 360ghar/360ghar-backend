@@ -18,8 +18,9 @@ from app.models.tours import FloorPlan
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 from app.schemas.tour import FloorPlanCreate, FloorPlanMarkerIn, FloorPlanUpdate
 from app.services.cloudinary import get_cloudinary_service
+from app.services.tour.delivery import restore_owner_media
 from app.services.tour.floorplan_layout import RoomInput, build_floor_plan_image
-from app.services.tour.helpers import _ensure_tour_ownership
+from app.services.tour.helpers import _ensure_tour_ownership, get_owned_live_tour
 from app.services.tour.tours import get_tour
 from app.utils.validators import ValidationUtils
 
@@ -97,6 +98,7 @@ async def create_floor_plan(
     # Convert markers to list of dicts
     markers_data = [m.model_dump() for m in data.markers] if data.markers else []
 
+    restore_owner_media(tour_id, {"image_url": data.image_url})
     image_url = data.image_url
     if not ValidationUtils.is_absolute_url(image_url):
         logger.warning("Non-absolute floor plan image URL provided: %s", image_url)
@@ -135,7 +137,11 @@ async def update_floor_plan(
     if "image_url" in update_data:
         from app.services.tour.publication import invalidate_media
 
-        await invalidate_media(db, floor_plan.tour_id)
+        await get_owned_live_tour(db, floor_plan.tour_id, user_id, lock=True)
+        await db.refresh(floor_plan, attribute_names=["image_url"], with_for_update=True)
+        restore_owner_media(floor_plan.tour_id, update_data, {"image_url": floor_plan.image_url})
+        if update_data["image_url"] != floor_plan.image_url:
+            await invalidate_media(db, floor_plan.tour_id)
     for field, value in update_data.items():
         if (
             field == "image_url"

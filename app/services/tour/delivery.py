@@ -71,7 +71,10 @@ def projection(view: View, base: str, manifest: dict[str, Any], *, owner: bool =
 
     def rewrite(value: Any, name: str = "") -> Any:
         if isinstance(value, dict):
-            return {k: rewrite(v, k) for k, v in value.items()}
+            return {
+                k: v if k == "content" and value.get("type") == "link" else rewrite(v, k)
+                for k, v in value.items()
+            }
         if isinstance(value, list):
             return [rewrite(v) for v in value]
         if isinstance(value, str) and value and name in MEDIA_FIELDS:
@@ -100,6 +103,51 @@ MEDIA_FIELDS = {
 }
 
 
+def restore_owner_media(tour_id: str, sent: Any, stored: Any = None) -> None:
+    """Only the current field can echo its own protected URL. Never resolve a bearer URL as input."""
+    if isinstance(sent, list):
+        for i, item in enumerate(sent):
+            restore_owner_media(
+                tour_id, item, stored[i] if isinstance(stored, list) and i < len(stored) else None
+            )
+    elif isinstance(sent, dict):
+        for name, value in sent.items():
+            previous = stored.get(name) if isinstance(stored, dict) else None
+            if isinstance(value, (list, dict)):
+                restore_owner_media(tour_id, value, previous)
+            elif name in MEDIA_FIELDS and isinstance(value, str):
+                if "/preview/media/" not in value and not re.search(
+                    r"/public/tours/[^/]+/media/", value
+                ):
+                    continue
+                if previous and isinstance(previous, str):
+                    owner = base_url(tour_id, "tours/{id}/preview/media")
+                    if value == f"{owner}/{token_for(previous)}":
+                        sent[name] = previous
+                        continue
+                raise ConflictException(
+                    detail="Refresh this tour before editing its media.",
+                    error_code="TOUR_MEDIA_CHANGED",
+                )
+
+
+def media_values(data: Any) -> Any:
+    """Keep field identity and nested media only. Non-media edits do not revoke a release."""
+    if isinstance(data, dict):
+        refs = {}
+        for name, value in data.items():
+            if name == "content" and data.get("type") == "link":
+                continue
+            if name in MEDIA_FIELDS and isinstance(value, str) and value:
+                refs[name] = value
+            elif isinstance(value, (dict, list)) and (nested := media_values(value)):
+                refs[name] = nested
+        return refs
+    if isinstance(data, list):
+        return [refs for value in data if (refs := media_values(value))]
+    return None
+
+
 async def snapshot(db: AsyncSession, tour: Tour, *, partial: bool = False) -> dict[str, Any]:
     """Resolve rendition URLs only within this owner's managed storage."""
     from app.services.tour.tours import public_tour_view
@@ -107,6 +155,11 @@ async def snapshot(db: AsyncSession, tour: Tour, *, partial: bool = False) -> di
 
     worlds = await list_tour_worlds(db, tour.id, ready_only=True)
     data = public_tour_view(tour, worlds).model_dump()
+    if partial:
+        # The owner also edits hidden hotspots. Their media never joins a public release.
+        data["scenes"] = [
+            PublicScene.model_validate(s).model_dump() for s in tour.scenes if s.image_url
+        ]
     # Duplicate tours can use an older same-owner storage prefix.
     prefixes = set(
         await db.scalars(
@@ -123,6 +176,8 @@ async def snapshot(db: AsyncSession, tour: Tour, *, partial: bool = False) -> di
                 collect(part)
         elif isinstance(item, dict):
             for name, value in item.items():
+                if name == "content" and item.get("type") == "link":
+                    continue
                 if name not in MEDIA_FIELDS or not isinstance(value, str) or not value:
                     collect(value)
                     continue
