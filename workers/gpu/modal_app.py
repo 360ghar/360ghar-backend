@@ -23,6 +23,7 @@ Offline route tests substitute a fake Modal scheduler.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from pathlib import Path
@@ -65,7 +66,14 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
             post_event(event, request.callback.url, secret, client=client)
 
         event = run_job(request, external_id=external_id, gpu_type=GPU_TYPE, on_progress=send)
-        send(event)
+        try:
+            send(event)
+        except httpx.TransportError:
+            # Preserve the final event for /status even after webhook retries
+            # are exhausted. Never log the callback URL or signed payload.
+            logging.getLogger(__name__).warning(
+                "GPU job %s: callback unavailable, retaining event for polling", request.job_id
+            )
     return event.model_dump(mode="json", by_alias=True)
 
 

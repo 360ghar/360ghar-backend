@@ -66,6 +66,9 @@ def gateway(monkeypatch):
     module = runpy.run_path(str(ROOT / "modal_app.py"))
     monkeypatch.setattr(module["run"], "spawn", SimpleNamespace(aio=scheduler.spawn), raising=False)
     app = module["api"]()
+    scheduler.app = app
+    scheduler.run = module["run"]
+    fake.current_function_call_id.return_value = "fc-1"
     job = json.loads((ROOT / "contract/gpu-job-v1.example.json").read_text())
 
     async def send(attempt=1, signed=True):
@@ -120,3 +123,37 @@ async def test_retry_only_matching_terminal_failure_and_deduplicate_replays(gate
     scheduler.events.clear()
     assert (await send(2)).json() == {"external_id": "fc-2"}
     assert len(scheduler.calls) == 2
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_final_transport_failure_preserves_terminal_event_for_polling(
+    gateway, monkeypatch, failed, caplog
+):
+    scheduler, send = gateway
+    assert (await send()).json() == {"external_id": "fc-1"}
+    namespace = scheduler.run.__globals__
+    sample = json.loads((ROOT / "contract/gpu-event-v1.example.json").read_text())
+    sample["external_id"] = "fc-1"
+    if failed:
+        sample.update(
+            event="failed",
+            result=None,
+            error={"code": "internal", "message": "failed", "retryable": False},
+        )
+    event = namespace["GpuEvent"].model_validate(sample)
+    monkeypatch.setitem(namespace, "run_job", MagicMock(return_value=event))
+    missed = MagicMock(side_effect=httpx.ConnectError("sensitive-callback-error"))
+    monkeypatch.setitem(namespace, "post_event", missed)
+    scheduler.events["fc-1"] = scheduler.run(scheduler.calls[0])
+    missed.assert_called_once()
+    assert "sensitive-callback-error" not in caplog.text
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=scheduler.app), base_url="http://test"
+    ) as client:
+        status = await client.get("/status/fc-1")
+    assert status.json() == {
+        "state": event.event,
+        "event": event.model_dump(mode="json", by_alias=True),
+    }
+    assert (await send(2)).json() == {"external_id": "fc-1"}
+    assert len(scheduler.calls) == 1
