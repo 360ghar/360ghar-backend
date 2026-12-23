@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
-from app.api.api_v1.endpoints.customer import private
+from app.api.api_v1.endpoints.customer import encode_read, private
 from app.core.database import get_db
 from app.models.users import User
 from app.schemas import customer_reads as reads
@@ -16,7 +16,7 @@ from app.services import operations
 router = APIRouter(dependencies=[Depends(private)])
 
 
-@router.get("/{section}", response_model=None, responses={200: {"model": reads.OperationsRead}})
+@router.get("/{section}", response_model=reads.OperationsRead)
 async def read_operations(
     section: str,
     user: User = Depends(get_current_active_user),
@@ -34,31 +34,33 @@ async def read_operations(
     offset: int = Query(0, ge=0, le=1000000),
     limit: int = Query(25, ge=1, le=100),
 ) -> dict:
-    return await operations.read(
-        db,
-        user,
-        section,
-        {
-            "q": q,
-            "city": city,
-            "agent": agent,
-            "product": product,
-            "state": state,
-            "source": source,
-            "platform": platform,
-            "start": start,
-            "end": end,
-            "target": target,
-            "offset": offset,
-            "limit": limit,
-        },
+    return encode_read(
+        await operations.read(
+            db,
+            user,
+            section,
+            {
+                "q": q,
+                "city": city,
+                "agent": agent,
+                "product": product,
+                "state": state,
+                "source": source,
+                "platform": platform,
+                "start": start,
+                "end": end,
+                "target": target,
+                "offset": offset,
+                "limit": limit,
+            },
+        )
     )
 
 
-@router.post("", response_model=None, responses={200: {"model": reads.OperationsResult}})
+@router.post("", response_model=reads.OperationsResult)
 async def change_operations(
     body: Operation,
     user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    return await operations.change(db, user, body)
+    return encode_read(await operations.change(db, user, body))

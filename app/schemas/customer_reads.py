@@ -151,6 +151,13 @@ class OperationsRow(TypedDict, total=False):
     visits: int | None
     bookings: int | None
     enquiries: int | None
+    bedrooms: int | None
+    interests: int | None
+    latitude: float | None
+    longitude: float | None
+    created_by: int | None
+    approved_by: int | None
+    claimed_at: str | None
     area_sqft: float | None
     is_managed: bool | None
     kind: str | None
