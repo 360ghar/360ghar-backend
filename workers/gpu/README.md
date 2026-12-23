@@ -10,25 +10,20 @@ The API image does not include it (`.dockerignore` excludes `workers/`).
 
 ## Status
 
-No GPU job type is built yet. Each of the 8 job types has a handler slot in
-`src/tours360_gpu/handlers.py`. Every slot fails with the contract error
-`not_implemented` (`retryable: false`). The API then fails the job and refunds
-its credits.
+Jobs with `params.build_version=1` run the plan or video pipeline. A plan
+build includes rendering. A video world build includes keyframe extraction.
+Other handler slots and unversioned requests fail with `not_implemented`.
+Keep capture stitching and panorama preprocessing on the CPU queue.
 
-| Job type | Planned work |
-|---|---|
-| `pano_stitch_v3` | Panorama stitch from capture frames. Phase 1 runs it on the CPU queue. The GPU contract reserves this name. |
-| `floorplan_build` | Metric plan and dollhouse from a floor plan |
-| `floorplan_render` | Rendered panoramas from a plan |
-| `video_to_tour` | Panorama tour from a walk-through video |
-| `video_to_world` | Gaussian splat from a walk-through video |
-| `depth` | Depth map of a panorama |
-| `blur` | Face and plate blur |
-| `inpaint` | Object removal |
+The API sends one signed dispatch attempt per job. Modal reserves the job
+before it spawns a function. A duplicate returns the existing call ID.
+An uncertain dispatch stays blocked. Check the provider dashboard before
+recovering it. Only a new signed attempt after a verified retryable failure
+may reserve a replacement. Never log signed URLs or the callback secret.
 
-The tools of each job type (for example COLMAP, gsplat, Blender, LaMa) come
-into the image with that job type. Use only tools with a commercial-OK
-licence. GPL tools run only as separate processes.
+The image contains Blender, FFmpeg, COLMAP, CUDA, gsplat and the export
+tools. Blender runs as a separate process. The 8K production render and
+GPU training need a provisioned runner. Local previews use smaller output.
 
 ## Contract
 
@@ -114,7 +109,7 @@ Set up (not done here; there is no Modal account for this project yet):
 1. Create the Modal secret `tours360-gpu` with `GPU_WEBHOOK_SECRET`.
 2. Create a Modal proxy auth token. Put its id and secret in the API settings
    `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`.
-3. Deploy: `uv run --with modal modal deploy modal_app.py`.
+3. Deploy: `uv run --with modal --with fastapi modal deploy modal_app.py`.
 4. Set the API settings `GPU_BACKEND=modal`, `MODAL_GPU_BASE_URL=<url of the api function>`,
    `GPU_WEBHOOK_SECRET` and `GPU_CALLBACK_BASE_URL` (or `PUBLIC_BASE_URL`).
 

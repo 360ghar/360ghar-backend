@@ -4,10 +4,8 @@ Each job type has one slot in ``HANDLERS``. A handler gets the request and a
 ``report`` function for progress (0 to 100), and returns a ``GpuResult``. It
 raises ``JobFailure`` for an expected failure with a contract error code.
 
-No job type is built yet. Every slot raises ``NotImplementedJob``, and the
-runner sends a ``failed`` event with code ``not_implemented`` and
-``retryable: false``. The heavy tools of each job type (COLMAP, gsplat,
-Blender, LaMa) come into the image with the job type.
+Versioned builds run in the isolated worker. Unknown payload versions and
+unconfigured job families do not execute tools.
 """
 
 from __future__ import annotations
@@ -44,6 +42,15 @@ class NotImplementedJob(JobFailure):
 
 def _not_implemented(job_type: str) -> Handler:
     def handle(request: GpuJobRequest, report: ProgressReporter) -> GpuResult:
+        if request.params.get("build_version") == 1 and job_type in {
+            "floorplan_build",
+            "floorplan_render",
+            "video_to_tour",
+            "video_to_world",
+        }:
+            from tours360_gpu.pipeline import execute
+
+            return execute(request, report)
         raise NotImplementedJob(job_type)
 
     handle.__name__ = f"handle_{job_type}"
