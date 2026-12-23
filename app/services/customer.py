@@ -6,6 +6,7 @@ from app.core.exceptions import BadRequestException, ForbiddenException, NotFoun
 from app.schemas.customer import CustomerAction, Touch
 from app.services.auth import revoke_all_user_sessions
 from app.services.auth_user_cache import invalidate_auth_user
+from app.services.notification_config import NOTIFICATION_TYPES
 from app.services.notification_dispatcher import dispatch_notification_to_users
 
 WORKFLOW = {"Note", "Task", "Complete", "Tag", "Untag", "Stage", "Intent"}
@@ -188,7 +189,7 @@ async def profile(db, uid) -> dict:
     touches = await rows(
         db,
         """(select * from customer_events where user_id=:uid and source is not null order by created_at,id limit 1)
-    union all (select * from customer_events where user_id=:uid and source is not null order by created_at desc,id desc limit 1)""",
+    union (select * from customer_events where user_id=:uid and source is not null order by created_at desc,id desc limit 1)""",
         uid=uid,
     )
     actions = await audit(db, uid, 0)
@@ -239,6 +240,29 @@ async def audit(db, uid, offset) -> list[dict]:
     )
 
 
+async def promotion_slots(db, ids: list[int]) -> list[int]:
+    """Reserve against the same user locks held through the Notify audit insert."""
+    if not ids:
+        return []
+    cap = NOTIFICATION_TYPES["promotion_generic"].frequency_cap
+    if not cap:
+        return ids
+    await db.execute(
+        text("select id from users where id=any(:ids) order by id for update"), {"ids": ids}
+    )
+    available = await rows(
+        db,
+        """select u.id from users u left join customer_actions a on
+        a.user_id=u.id and a.kind='Notify' and a.created_at>now()-interval '7 days'
+        where u.id=any(:ids) and u.is_active group by u.id
+        having count(a.id) < :weekly and count(a.id) filter(where a.created_at>now()-interval '24 hours') < :daily""",
+        ids=ids,
+        weekly=cap.per_week or 2147483647,
+        daily=cap.per_day or 2147483647,
+    )
+    return [r["id"] for r in available]
+
+
 async def act(db, actor, action: CustomerAction) -> dict:
     require_permission(actor, action.kind)
     targets = await rows(
@@ -249,6 +273,8 @@ async def act(db, actor, action: CustomerAction) -> dict:
     if len(targets) != len(action.ids):
         raise NotFoundException(detail="Invalid customer selection")
     kind = action.kind
+    if kind == "Notify" and len(await promotion_slots(db, action.ids)) != len(action.ids):
+        raise BadRequestException(detail="Recipient inactive or promotion limit reached")
     for target in targets:
         uid = target["id"]
         value = action.value

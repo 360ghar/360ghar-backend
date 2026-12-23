@@ -20,7 +20,7 @@ async def read_operations(
     db: AsyncSession = Depends(get_db),
     q: str = Query("", max_length=100),
     city: str = "",
-    agent: int | None = None,
+    agent: int | None = Query(None, ge=1, le=9223372036854775807),
     product: str = "",
     state: str = "",
     source: str = "",

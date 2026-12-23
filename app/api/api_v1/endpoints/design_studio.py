@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from typing import NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
@@ -51,6 +51,7 @@ def raise_image_failure(result: ImageGenResponse) -> NoReturn:
 @router.post("/generate", response_model=DesignImageOut, summary="Generate design image")
 async def generate_design_image(
     request: ImageGenRequest,
+    background_tasks: BackgroundTasks,
     _rate_limit: None = Depends(_generate_limit),
 ) -> DesignImageOut:
     """
@@ -94,7 +95,7 @@ async def generate_design_image(
     result = await generate_image(request)
     from app.services.operations import design_event
 
-    await design_event("Design generation", result.success)
+    background_tasks.add_task(design_event, "Design generation", result.success)
 
     if not result.success:
         raise_image_failure(result)
@@ -116,7 +117,7 @@ _stage_limit = ai_limit("design-studio:stage", per_minute=5)
     summary="Virtually stage a room photo",
     dependencies=[Depends(_stage_limit)],
 )
-async def stage_room(request: StageRequest) -> StageResponse:
+async def stage_room(request: StageRequest, background_tasks: BackgroundTasks) -> StageResponse:
     """Add furniture to an empty-room photo. Free, no login required. Powered by 360Ghar AI.
 
     **Rate limit:** 5 requests per minute per IP address.
@@ -137,7 +138,7 @@ async def stage_room(request: StageRequest) -> StageResponse:
     result = await stage_photo(photo, request.room_type, request.style)
     from app.services.operations import design_event
 
-    await design_event("Design staging", result.success)
+    background_tasks.add_task(design_event, "Design staging", result.success)
     if not result.success:
         raise_image_failure(result)
     return StageResponse(image=result.image or "")

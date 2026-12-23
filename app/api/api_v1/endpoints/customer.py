@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.api_v1.dependencies.auth import get_current_active_user, get_current_admin
 from app.core.database import get_db
 from app.models.users import User
-from app.schemas.customer import CustomerAction, Touch
+from app.schemas.customer import CustomerAction, CustomerId, Touch
 from app.services import customer as service
 
 
@@ -48,7 +48,7 @@ async def customer_directory(
     queue: str = "",
     stage: str = "",
     sort: str = "score",
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1000000),
     source: str = "",
     platform: str = "",
     city: str = "",
@@ -85,11 +85,11 @@ async def customer_directory(
 
 @admin.get("/activity")
 async def customer_activity(
-    uid: int | None = None,
+    uid: CustomerId | None = None,
     product: str = "",
     kind: str = "",
     days: int = Query(0, ge=0, le=365),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1000000),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     return await service.timeline(db, uid, product, kind, days, offset)
@@ -97,19 +97,21 @@ async def customer_activity(
 
 @admin.get("/audit")
 async def customer_audit(
-    uid: int | None = None, offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_db)
+    uid: CustomerId | None = None,
+    offset: int = Query(0, ge=0, le=1000000),
+    db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     return await service.audit(db, uid, offset)
 
 
 @admin.get("/profile/{uid}")
-async def customer_profile(uid: int, db: AsyncSession = Depends(get_db)) -> dict:
+async def customer_profile(uid: CustomerId, db: AsyncSession = Depends(get_db)) -> dict:
     return await service.profile(db, uid)
 
 
 @admin.post("/brief/{uid}")
 async def customer_brief(
-    uid: int, user: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)
+    uid: CustomerId, user: User = Depends(get_current_admin), db: AsyncSession = Depends(get_db)
 ) -> dict:
     service.require_permission(user.id, "Brief")
     return await service.brief(db, uid)

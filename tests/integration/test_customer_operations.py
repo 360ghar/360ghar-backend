@@ -69,6 +69,16 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     ).json()
     assert people[0]["source"] == "Campaign"
     profile = (await client.get(BASE + f"/profile/{uid}")).json()
+    assert len(profile["touches"]) == 1
+    assert (await client.get(BASE + "/audit", params={"uid": 2**63})).status_code == 422
+    send = AsyncMock(return_value={"succeeded": 1})
+    monkeypatch.setattr("app.services.customer.dispatch_notification_to_users", send)
+    for expected in [200, 200, 400]:
+        attempt = await client.post(
+            BASE + "/actions", json={**action, "kind": "Notify", "value": "Test"}
+        )
+        assert attempt.status_code == expected, attempt.text
+    assert send.await_count == 2
     task = profile["tasks"][0]
     complete = {**action, "kind": "Complete", "value": str(task["id"])}
     assert (await client.post(BASE + "/actions", json=complete)).status_code == 200

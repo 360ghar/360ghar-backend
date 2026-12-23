@@ -12,7 +12,7 @@ from app.core.logging import get_logger
 from app.models.enums import UserRole
 from app.schemas.operations import Capability, Operation
 from app.services.customer import access as crm_access
-from app.services.customer import rows
+from app.services.customer import promotion_slots, rows
 from app.services.notification_dispatcher import dispatch_notification_to_users
 
 logger = get_logger(__name__)
@@ -472,7 +472,9 @@ async def finance(db, f, result, page) -> dict:
     count(*) filter(where payment_status='failed') failures,
     (select sum(amount_paid) from rent_payments where status='settled' and {where(f, {}, "paid_at")}) rent,
     (select sum(amount) from expenses where {where(f, {}, "expense_date")}) expenses,
-    (select sum(amount_due) from rent_charges where status='overdue' and {where(f, {}, "due_date")}) overdue
+    (select sum(greatest(0, r.amount_due+coalesce(r.late_fee_assessed,0)-
+      coalesce((select sum(p.amount_paid) from rent_payments p where p.charge_id=r.id and p.status='settled'),0)))
+      from rent_charges r where r.status='overdue' and {where(f, {}, "due_date")}) overdue
     from bookings where {bookings}""",
         **f,
     )
@@ -538,9 +540,7 @@ async def change(db, user, b: Operation) -> dict:
             )
         )
     if aid:
-        check(
-            await rows(db, "select id from agents where id=:aid and is_active", aid=aid)
-        )
+        check(await rows(db, "select id from agents where id=:aid and is_active", aid=aid))
     if action == "Create":
         if uid and aid:
             validate(
@@ -741,15 +741,19 @@ async def change(db, user, b: Operation) -> dict:
     return {**response, "id": work or target}
 
 
+async def claim_campaign(db):
+    return await rows(
+        db,
+        "select * from ops_campaign where status='Scheduled' and due<=now() order by due,id limit 1 for update skip locked",
+    )
+
+
 async def send_campaign():
     """Claim one due run at a time. Never replay a partially delivered batch."""
     if not settings.OPS_CAMPAIGNS_ENABLED or settings.SERVERLESS_ENABLED:
         return
     async with get_bg_session_factory()() as db:
-        due = await rows(
-            db,
-            "select * from ops_campaign where status='Scheduled' and due<=now() order by due,id limit 1 for update skip locked",
-        )
+        due = await claim_campaign(db)
         if not due:
             return
         job = due[0]
@@ -776,21 +780,33 @@ async def send_campaign():
             if len(eligible) == 2
             else []
         )
+        ids = await promotion_slots(db, [r["id"] for r in recipients])
+        if ids:
+            await db.execute(
+                text("""insert into customer_actions(user_id,actor,kind,value,reason)
+              select id,:actor,'Notify',:title,:reason from users where id=any(:ids)"""),
+                {
+                    "ids": ids,
+                    "actor": job["approved_by"],
+                    "title": job["title"],
+                    "reason": f"Scheduled campaign #{job['id']}",
+                },
+            )
         await db.execute(
             text("update ops_campaign set status=:status,requested=:n where id=:id"),
             {
-                "status": "Dispatching" if recipients else "Skipped",
-                "n": len(recipients),
+                "status": "Dispatching" if ids else "Skipped",
+                "n": len(ids),
                 "id": job["id"],
             },
         )
         await db.commit()
-        if not recipients:
+        if not ids:
             return
         try:
             sent = await dispatch_notification_to_users(
                 db,
-                user_db_ids=[r["id"] for r in recipients],
+                user_db_ids=ids,
                 type_key="promotion_generic",
                 title=job["title"],
                 body=job["body"],

@@ -10,6 +10,7 @@ from app.core.exceptions import PropertyNotFoundException
 from app.core.logging import get_logger
 from app.models.leads import Lead
 from app.models.properties import Property
+from app.models.users import User
 from app.schemas.lead import LeadCreate
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead, validate_keyset_payload
 from app.services.auth_user_cache import invalidate_auth_user
@@ -51,6 +52,10 @@ async def create_lead(db: AsyncSession, data: LeadCreate, user_id: int | None) -
         not 0 < data.property_id < 2**63 or await db.get(Property, data.property_id) is None
     ):
         raise PropertyNotFoundException(property_id=data.property_id)
+    automate = user_id and (settings.CRM_BALANCE_CALLBACKS or settings.CRM_CALLBACK_HOURS)
+    if automate:
+        # Lock before the lead FK takes a shared lock and avoid concurrent upgrades.
+        await db.execute(select(User.id).where(User.id == user_id).with_for_update())
     lead = Lead(
         property_id=data.property_id,
         user_id=user_id,
@@ -63,7 +68,7 @@ async def create_lead(db: AsyncSession, data: LeadCreate, user_id: int | None) -
     await db.flush()
     lead_id = lead.id
     changed = None
-    if user_id and (settings.CRM_BALANCE_CALLBACKS or settings.CRM_CALLBACK_HOURS):
+    if automate:
         changed = await callback_workflow(db, user_id, lead_id)
     await db.commit()
     if changed:

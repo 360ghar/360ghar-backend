@@ -129,4 +129,4 @@ Tour AI and tour media jobs do not run in the API process. The API writes a row 
 
 ### Campaign dispatch
 
-When enabled, the shared scheduler runs `operations.send_campaign` once a minute. A worker claims a single due campaign with a row lock and skips locked rows. It rechecks staff authorization and commits Dispatching before calling the consent-aware notification dispatcher. Investigate interrupted Dispatching records manually before planning another send.
+With `OPS_CAMPAIGNS_ENABLED=true` and `SERVERLESS_ENABLED=false`, the shared scheduler runs `operations.send_campaign` once a minute. A worker claims a single due campaign with a row lock and skips locked rows. It rechecks staff authorization and commits Dispatching before calling the consent-aware notification dispatcher. Investigate interrupted Dispatching records manually before planning another send.

@@ -163,3 +163,33 @@ async def test_ops(db_session, client, test_app, monkeypatch):
     assert (await client.get(BASE + "/properties", params={"state": "Price changes"})).json()[
         "items"
     ][0]["id"] == pid
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_claim_skips_locked_campaign(test_engine):
+    """Exercise two real transactions in an isolated test schema."""
+    from uuid import uuid4
+
+    from app.services.operations import claim_campaign
+
+    schema = "claim_" + uuid4().hex
+    async with test_engine.begin() as db:
+        await db.execute(text(f"create schema {schema}"))
+        await db.execute(
+            text(f"create table {schema}.ops_campaign (id integer, status text, due timestamptz)")
+        )
+        await db.execute(text(f"insert into {schema}.ops_campaign values (1,'Scheduled',now())"))
+    try:
+        async with test_engine.begin() as first, test_engine.begin() as second:
+            for conn in (first, second):
+                await conn.execute(text(f"set local search_path to {schema}"))
+            assert (await claim_campaign(first))[0]["id"] == 1
+            assert await claim_campaign(second) == []
+            await first.execute(text("update ops_campaign set status='Dispatching' where id=1"))
+        async with test_engine.begin() as third:
+            await third.execute(text(f"set local search_path to {schema}"))
+            assert await claim_campaign(third) == []
+    finally:
+        async with test_engine.begin() as conn:
+            await conn.execute(text(f"drop schema {schema} cascade"))
