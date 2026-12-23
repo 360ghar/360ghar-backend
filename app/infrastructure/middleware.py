@@ -26,6 +26,7 @@ ALLOWED_CORS_HEADERS = [
     "Content-Type",
     "Authorization",
     "Idempotency-Key",
+    "X-Google-Access-Token",
     "X-Requested-With",
     "X-CSRF-Token",
     "X-API-Key",

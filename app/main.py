@@ -44,6 +44,29 @@ _SENTRY_DROP_SUBSTRINGS = (
 )
 
 
+def _scrub_sentry_credentials(event, hint):
+    """Remove credentials from exceptions and performance traces before transport."""
+    request = event.get("request") or {}
+    headers = request.get("headers")
+    street_view = "/street-view" in str(request.get("url", ""))
+    if isinstance(headers, dict):
+        for name in list(headers):
+            normalized = name.lower()
+            if normalized == "x-google-access-token":
+                street_view = True
+            if normalized in {"authorization", "x-api-key", "x-google-access-token"}:
+                headers.pop(name)
+    if street_view:
+        # The Google upload URL is a short-lived capability. Trace spans and
+        # breadcrumbs can also contain provider URL parameters and frame locals.
+        event.pop("breadcrumbs", None)
+        event.pop("spans", None)
+        for entry in (event.get("exception") or {}).get("values") or []:
+            for frame in (entry.get("stacktrace") or {}).get("frames") or []:
+                frame.pop("vars", None)
+    return event
+
+
 def _sentry_before_send(event, hint):
     """Filter test noise and strip sensitive headers from Sentry payloads.
 
@@ -51,11 +74,7 @@ def _sentry_before_send(event, hint):
     here — capacity issues must stay visible. Test isolation is enforced by
     blanking ``SENTRY_DSN`` in ``tests/conftest.py`` and ``.env.test``.
     """
-    if "request" in event and "headers" in event["request"]:
-        headers = event["request"]["headers"]
-        if isinstance(headers, dict):
-            headers.pop("authorization", None)
-            headers.pop("x-api-key", None)
+    _scrub_sentry_credentials(event, hint)
 
     user = event.get("user") or {}
     for field in ("email", "id", "username", "ip_address"):
@@ -112,6 +131,7 @@ if settings.SENTRY_DSN:
         send_default_pii=False,
         release=f"360ghar-backend@{settings.APP_VERSION}",
         before_send=_sentry_before_send,
+        before_send_transaction=_scrub_sentry_credentials,
         integrations=sentry_integrations,
     )
     logger.info(
