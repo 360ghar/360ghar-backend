@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -177,11 +177,19 @@ async def confirm_plan_model(
     expected_updated_at: AwareDatetime | None = Query(
         None, description="Exact updated_at of the reviewed plan, including its UTC offset."
     ),
+    idempotency_key: str | None = Header(
+        None, alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[!-~]+$"
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: UserSchema = Depends(get_current_active_user),
 ):
     """Mark the plan of one floor as checked by the caller (verified = true)."""
     plan = await plan_service.confirm_plan_model(
-        db, tour_id, current_user.id, floor_index, expected_updated_at=expected_updated_at
+        db,
+        tour_id,
+        current_user.id,
+        floor_index,
+        expected_updated_at=expected_updated_at,
+        idempotency_key=idempotency_key,
     )
     return PlanModelResponse.model_validate(plan)

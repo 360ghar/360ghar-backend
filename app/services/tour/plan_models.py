@@ -10,10 +10,13 @@ The plan JSON keeps the wire key ``schema`` (``PlanModelData`` dumps by alias).
 
 from __future__ import annotations
 
-from datetime import datetime
+import json
+from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Literal
 from uuid import uuid4
 
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,9 +27,10 @@ from app.core.utils import utc_now
 from app.models.enums import PlanSource
 from app.models.tour_v2 import PlanModel
 from app.models.tours import FloorPlan
-from app.schemas.tour import PlanModelPut
+from app.schemas.tour import PlanModelPut, PlanModelResponse
 from app.schemas.tour_assets import PlanModelData
 from app.services.tour.helpers import get_owned_live_tour
+from app.services.tour.request_keys import identify_request
 
 logger = get_logger(__name__)
 
@@ -60,14 +64,14 @@ async def get_plan_model(
 
 
 async def put_plan_model(
-    db: AsyncSession, tour_id: str, user_id: int, data: PlanModelPut
+    db: AsyncSession, tour_id: str, user_id: int, data: PlanModelPut, *, commit: bool = True
 ) -> PlanModel:
     """Insert or replace the plan of one floor as unverified, and commit.
 
     ``floor_plan_id`` must name a floor plan of the same tour, else 422
     ``FLOOR_PLAN_NOT_IN_TOUR``.
     """
-    await get_owned_live_tour(db, tour_id, user_id)
+    await get_owned_live_tour(db, tour_id, user_id, lock=True)
     if data.floor_plan_id is not None:
         plan_tour = (
             await db.execute(select(FloorPlan.tour_id).where(FloorPlan.id == data.floor_plan_id))
@@ -97,9 +101,22 @@ async def put_plan_model(
             set_={**changes, "updated_at": func.now()},
         )
     )
-    await db.commit()
+    if commit:
+        await db.commit()
     logger.info("Plan model of tour %s floor %s stored", tour_id, data.floor_index)
     return await _load(db, tour_id, data.floor_index)
+
+
+class _Confirmation(BaseModel):
+    floor_index: int
+    expected_updated_at: datetime | None
+
+
+def _confirmation_revision(plan: PlanModel) -> str:
+    # resource_id is varchar(36). Bind the actual saved revision, including
+    # verified_at, so replacing the contents in a single transaction is detectable.
+    snapshot = PlanModelResponse.model_validate(plan).model_dump(mode="json")
+    return sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[:36]
 
 
 async def confirm_plan_model(
@@ -109,10 +126,40 @@ async def confirm_plan_model(
     floor_index: int = 0,
     *,
     expected_updated_at: datetime | None = None,
+    idempotency_key: str | None = None,
 ) -> PlanModel:
     """Mark the plan of one floor as verified by the caller, and commit."""
-    await get_owned_live_tour(db, tour_id, user_id)
-    plan = await _load(db, tour_id, floor_index, lock=True)
+    identity = await identify_request(
+        db,
+        user_id,
+        f"plan-confirm/{tour_id}",
+        idempotency_key,
+        _Confirmation(
+            floor_index=floor_index,
+            expected_updated_at=expected_updated_at.astimezone(UTC)
+            if expected_updated_at
+            else None,
+        ),
+    )
+    await get_owned_live_tour(db, tour_id, user_id, lock=idempotency_key is not None)
+    try:
+        plan = await _load(db, tour_id, floor_index, lock=True)
+    except NotFoundException:
+        if not identity.resource_id:
+            raise
+        raise ConflictException(
+            detail="This plan has been removed.", error_code="PLAN_MODEL_CHANGED"
+        ) from None
+    if identity.resource_id:
+        if (
+            plan.verified
+            and plan.verified_by == user_id
+            and identity.resource_id == _confirmation_revision(plan)
+        ):
+            return plan
+        raise ConflictException(
+            detail="This plan has changed since confirmation.", error_code="PLAN_MODEL_CHANGED"
+        )
     if expected_updated_at is not None and plan.updated_at != expected_updated_at:
         raise ConflictException(
             detail="The plan has changed. Review the latest plan before confirming.",
@@ -121,8 +168,13 @@ async def confirm_plan_model(
     plan.verified = True
     plan.verified_by = user_id
     plan.verified_at = utc_now()
+    if identity.row is not None:
+        await db.flush()
+        await db.refresh(plan)
+        identity.bind(db, _confirmation_revision(plan))
     await db.commit()
-    await db.refresh(plan)
+    if identity.row is None:
+        await db.refresh(plan)
     logger.info("Plan model of tour %s floor %s confirmed by %s", tour_id, floor_index, user_id)
     return plan
 
