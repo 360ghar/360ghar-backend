@@ -99,7 +99,7 @@ def _tour_row(tour: Tour, scene_count: int) -> dict[str, Any]:
         "like_count": tour.like_count,
         "share_count": tour.share_count,
         "settings": tour.settings,
-        "thumbnail_url": tour.thumbnail_url,
+        "thumbnail_url": delivery.owner_cover(tour),
         "published_at": tour.published_at,
         "archived_at": tour.archived_at,
         "created_at": tour.created_at,

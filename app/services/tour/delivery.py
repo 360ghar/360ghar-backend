@@ -27,8 +27,8 @@ from app.core.exceptions import (
 from app.models.enums import TourModerationStatus
 from app.models.tour_v2 import PlanModel
 from app.models.tours import Tour
-from app.schemas.tour import PublicPlanModel, PublicPlanRoom, PublicPlanWall
-from app.schemas.tour_assets import PlanModelData
+from app.schemas.tour import PublicPlanModel, PublicPlanRoom, PublicPlanWall, PublicScene
+from app.schemas.tour_assets import PlanModelData, PublicSceneAssets
 from app.services.r2 import get_object_store, keys
 
 
@@ -144,6 +144,12 @@ async def snapshot(db: AsyncSession, tour: Tour, *, partial: bool = False) -> di
                 }
 
     collect(data)
+    # Bind each alternate treatment to this scene as part of the approval.
+    for scene in data["scenes"]:
+        for variant in (scene.get("assets") or {}).get("variants", []):
+            item = media.get(token_for(variant["url"]))
+            if item:
+                item.setdefault("variants", []).append([scene["id"], variant["key"]])
     # A web panorama cannot attest to what a model contains. Include the role
     # and world revision even if an object was also referenced in a scene.
     for world in worlds:
@@ -243,7 +249,17 @@ async def review(db: AsyncSession, tour: Tour) -> tuple[Tour, dict[str, Any]]:
     if tour.moderation_status == TourModerationStatus.approved and tour.reviewed_digest == digest:
         return tour, media
     needs_human = any(source.get("worlds") for source in media.values())
-    urls = [] if needs_human else [vision_image_url(s) for s in tour.scenes if s.image_url]
+    urls: list[str] = []
+    if not needs_human:
+        for scene in tour.scenes:
+            if not scene.image_url:
+                continue
+            urls.extend([scene.image_url, vision_image_url(scene)])
+            urls.extend(
+                v.url
+                for v in (PublicScene.model_validate(scene).assets or PublicSceneAssets()).variants
+            )
+        urls = list(dict.fromkeys(urls))
     start = (tour.id, tour.user_id, tour.updated_at, tour.moderation_status)
     await db.commit()
     try:
@@ -273,6 +289,20 @@ async def review(db: AsyncSession, tour: Tour) -> tuple[Tour, dict[str, Any]]:
 
 def release_base(tour: Tour) -> str:
     return base_url(tour.id, "public/tours/{id}/media/" + str(tour.release_generation))
+
+
+def owner_cover(tour: Tour) -> str | None:
+    """Compute owner list URLs without loading a tour's entire scene graph."""
+    url = tour.thumbnail_url
+    if url and (
+        url in (tour.generated_media or {})
+        or (
+            settings.TOUR_MEDIA_ORIGIN_LOCKED
+            and keys.public_key_from_url(url, settings.R2_PUBLIC_BASE_URL)
+        )
+    ):
+        return f"{preview_base(tour, 'owner')}/{token_for(url)}"
+    return url
 
 
 def preview_base(tour: Tour, scope: str) -> str:

@@ -310,3 +310,54 @@ async def test_ready_world_cannot_borrow_panorama_review(
     assert "/public/" in released and (await admin_client.get(released)).content == b"private model"
     await unpublish_tour(db_session, tid, uid)
     assert (await admin_client.get(released)).status_code == 404
+
+
+async def test_vision_includes_all_staged_and_decluttered_variants(
+    user_client, db_session, test_user, store, monkeypatch
+):
+    tour = await fixture_tour(db_session, test_user, store)
+    scene = (await db_session.scalars(select(Scene).where(Scene.tour_id == tour.id))).first()
+    variants = []
+    for name in ("stage", "declutter"):
+        key = keys.job_key(tour.storage_prefix, name, "edited.jpg")
+        url = delivery.register_generated(tour, key)
+        variants.append({"key": name, "url": url, "label": name, "provenance": "ai_edited"})
+    scene.assets = {"variants": variants}
+    await db_session.commit()
+    inspected = []
+
+    async def review(media, urls):
+        inspected.extend(urls)
+        return variants[-1]["url"] not in urls
+
+    monkeypatch.setattr(delivery, "inspect_images", review)
+    response = await user_client.post(f"/api/v1/tours/{tour.id}/publish")
+    assert response.status_code == 409, response.text
+    assert {scene.image_url, *(v["url"] for v in variants)} <= set(inspected)
+    assert len(inspected) == len(set(inspected))
+    assert (await user_client.get(f"/api/v1/public/tours/{tour.id}")).status_code == 404
+
+
+async def test_owner_lists_project_managed_thumbnail_and_floor_plan(
+    user_client, db_session, test_user, store
+):
+    from app.models.tours import FloorPlan
+
+    t = await fixture_tour(db_session, test_user, store)
+    key = keys.scene_public_base(t.storage_prefix, "image", "rev") + "/thumb.jpg"
+    t.thumbnail_url = store.public_url(key)
+    await store.put_bytes(store.public_bucket, key, b"thumbnail", content_type="image/jpeg")
+    floor = keys.job_key(t.storage_prefix, "plans", "floor.jpg")
+    db_session.add(
+        FloorPlan(tour_id=t.id, name="Ground", image_url=delivery.register_generated(t, floor))
+    )
+    await store.put_bytes(store.private_bucket, floor, b"floor", content_type="image/jpeg")
+    await db_session.commit()
+    tours = await user_client.get("/api/v1/tours")
+    plans = await user_client.get(f"/api/v1/tours/{t.id}/floor-plans")
+    assert tours.status_code == plans.status_code == 200, (tours.text, plans.text)
+    thumbnail = tours.json()["items"][0]["thumbnail_url"]
+    drawing = plans.json()["items"][0]["image_url"]
+    assert "/preview/media/" in thumbnail and "/preview/media/" in drawing
+    assert (await user_client.get(thumbnail)).content == b"thumbnail"
+    assert (await user_client.get(drawing)).content == b"floor"
