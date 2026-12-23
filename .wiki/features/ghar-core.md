@@ -115,3 +115,7 @@ The staff portal's Customer CRM connects signed-in activity, callback requests, 
 ## Staff Operations
 
 The portal reads recent listings, customer accounts and queue counts from the Operations API. Agents see assigned records. A listing follows its owner's agent. The service combines records from marketplace, stays, property management, Flatmates, Tours, Data Hub, support, publishing, Design Studio and AI. See [rollout and scope](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md#staff-operations).
+
+### Sample bug reports
+
+Development and test databases on loopback can receive example tickets tagged `seed`. The loader checks for a matching report with no reporter before inserting, including legacy examples without a tag. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md) for the host and environment checks.

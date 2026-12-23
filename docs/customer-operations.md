@@ -57,3 +57,7 @@ Set `CRM_EVENTS_ENABLED=false` to discard incoming client telemetry without affe
 Set `DESIGN_EVENTS_ENABLED=false` to disable Design Studio outcome logging. It defaults to true.
 Assigned work follows the current customer or listing owner’s agent. If those assignments disagree, an admin must reconcile them. A callback leaves the inbox when staff log contact from that callback. Unrelated contacts remain separate.
 The worker marks dispatches interrupted for at least one hour as Needs review. Reconcile the campaign ID against reserved customer actions and provider logs before any manual follow-up. A reservation alone does not confirm delivery. The worker never automatically replays uncertain sends.
+
+## Sample support tickets
+
+The Category 2 loader reads three examples from `31_bug_reports.json`. It inserts them only in development or test with a loopback database URL (`localhost`, `127.0.0.1` or `::1`). A skipped count on hosted databases is expected. The loader tags new examples with `seed` and skips any existing unowned report with the same source, title and description. Reruns preserve previous triage and leave historical duplicates untouched. This restriction applies only to the example tickets. Never run seed scripts against production.

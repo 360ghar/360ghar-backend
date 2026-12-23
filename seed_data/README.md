@@ -16,6 +16,8 @@ Team accounts, real property listings, amenity catalog, FAQs, pages, blog taxono
 ### Category 2: Seed
 Synthetic but realistic data across ALL modules: users, properties, tours, PM leases/rent/maintenance, bookings, blog posts, data hub (circle rates, RERA, auctions, zoning, bank rates), and more. Generated once, committed, editable.
 
+Example bug reports load only on loopback databases in development or test. New examples carry the `seed` tag and repeated loads skip matching examples. See [customer operations](../docs/customer-operations.md).
+
 ### Category 3: Generated
 Simulated user activity: swipes, matches, conversations, messages, visits, analytics, AI conversations, search history. Generated fresh each run from IDs in categories 1 & 2.
 
