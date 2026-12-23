@@ -22,7 +22,9 @@ pytestmark = pytest.mark.asyncio
 
 
 class Socket:
-    query_params = {}
+    @property
+    def query_params(self):
+        raise AssertionError("Co-view must ignore all URL credentials")
 
     def __init__(self):
         self.inbox = asyncio.Queue()

@@ -188,7 +188,7 @@ async def serve(ws: WebSocket, tour_id: str, client_ip: str) -> None:
     await ws.accept()
     code = 1000
     try:
-        if ws.query_params or len(tour_id) > 36:
+        if len(tour_id) > 36:
             raise Denied
         if not settings.REDIS_URL:
             await ws.close(code=1013)
