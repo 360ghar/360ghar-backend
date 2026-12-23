@@ -42,6 +42,24 @@ uses the reconstruction scale. Do not report keyframe distances in metres
 or infer a metric plan from an unscaled video. The viewer uses SOG. SPZ and
 GLB exports stay in the private job folder.
 
+### Mapper model selection
+
+A mapper run can produce several components. For untracked phones, drones
+and 360° videos the worker checks each numeric component for a complete
+single PINHOLE camera model, registered views and a nonempty point cloud.
+At least three distinct forward frame IDs are needed by the trainer.
+It prefers the most forward frames, then most views including cube faces,
+most points and lowest component number. Timestamps keep their original
+frame IDs. Neither registration nor selected frame counts establish
+camera accuracy or full coverage. A fragment can still be reconstructed.
+
+Binary checks are bounded to 128 directory entries, 1 GiB total inventory,
+512 MiB per file, 65,536 features per view and two million sparse points
+per component. A very dense, long 360° recording can exceed these limits.
+Without a supported component the worker reports a non-retryable coverage
+failure. Try a shorter capture with overlapping, well-lit views. Measured
+phone paths bypass the mapper and this selection entirely.
+
 ### Measured phone video
 
 Only phone uploads with a pose sidecar use measured triangulation. Each

@@ -62,9 +62,15 @@ def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked, monkey
     (tmp_path / "clean.ply").write_bytes(b"ply\nelement vertex 20\nend_header\n")
     (tmp_path / "frame_times.json").write_text(json.dumps([0, 0.5, 1]))
     commands = []
-    tools = SimpleNamespace(
-        root=tmp_path, extract=lambda *_, **kw: 3, run=lambda *cmd: commands.append(cmd)
-    )
+    from .test_sparse import mapped
+
+    def record(*cmd):
+        commands.append(cmd)
+        if cmd[1] == "mapper":
+            mapped(tmp_path / "sparse", 0, 3, 0)
+            mapped(tmp_path / "sparse", 1, 3, 2)
+
+    tools = SimpleNamespace(root=tmp_path, extract=lambda *_, **kw: 3, run=record)
     request = SimpleNamespace(
         params={"duration_s": 1, "video_mode": mode, "poses": poses if tracked else []},
         limits=SimpleNamespace(max_video_s=5),
@@ -81,11 +87,13 @@ def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked, monkey
     if tracked and mode == "phone":
         assert result["layout"] == {"rooms": []}
         triangulate.assert_called_once_with(tools, poses, [0, 0.5, 1])
-        assert all(cmd[1] != "mapper" for cmd in commands)
+        assert all(cmd[1] not in ("mapper", "model_converter") for cmd in commands)
     else:
         assert "layout" not in result
         triangulate.assert_not_called()
         assert any(cmd[1] == "mapper" for cmd in commands)
+        converter = next(cmd for cmd in commands if cmd[1] == "model_converter")
+        assert converter[converter.index("--input_path") + 1] == "sparse/1"
     features = next(cmd for cmd in commands if cmd[1] == "feature_extractor")
     if mode == "360":
         assert features[features.index("--ImageReader.camera_params") + 1] == "319.5,319.5,320,320"

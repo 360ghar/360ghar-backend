@@ -14,6 +14,7 @@ from typing import Any
 from tours360_gpu.contract import GpuJobRequest
 from tours360_gpu.handlers import JobFailure
 from tours360_gpu.pipeline import Tools, select_frames
+from tours360_gpu.sparse import best_sparse
 
 
 def horizon_ranges(
@@ -209,7 +210,7 @@ def reconstruct(
             "colmap",
             "model_converter",
             "--input_path",
-            "sparse/0",
+            best_sparse(root / "sparse", count, mode),
             "--output_path",
             ".",
             "--output_type",
