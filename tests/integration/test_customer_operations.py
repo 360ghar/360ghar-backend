@@ -41,7 +41,16 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     principal = SimpleNamespace(id=uid, role=UserRole.user, is_active=True)
     test_app.dependency_overrides[get_current_active_user] = lambda: principal
     monkeypatch.setattr(settings, "CRM_ROLES", {admin: "super"})
-    event = {"product": "Ghar", "kind": "Session", "platform": "web", "source": "Campaign"}
+    event = {
+        "product": "Ghar",
+        "kind": "Session",
+        "platform": "web",
+        "source": "Campaign",
+        "campaign": "launch-2026-12-23",
+        "referral": "555-1234",
+        "content": "Alice Smith needs a room",
+        "term": "private",
+    }
     assert (
         await client.post(BASE + "/events", json={**event, "user_id": admin})
     ).status_code == 422
@@ -88,6 +97,9 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     assert people[0]["source"] == "Campaign"
     profile = (await client.get(BASE + f"/profile/{uid}")).json()
     assert len(profile["touches"]) == 1
+    touch = profile["touches"][0]
+    assert touch["campaign"] == "launch-2026-12-23"
+    assert touch["referral"] is touch["content"] is touch["term"] is None
     TypeAdapter(list[reads.DirectoryCustomer]).validate_python(people, strict=True)
     TypeAdapter(reads.CustomerProfile).validate_python(profile, strict=True)
     assert (await client.get(BASE + "/audit", params={"uid": 2**63})).status_code == 422

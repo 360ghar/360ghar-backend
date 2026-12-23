@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from datetime import date
 from typing import Annotated, Literal, get_args
 
 from pydantic import AwareDatetime, Field, PositiveInt, StringConstraints, model_validator
@@ -41,6 +43,40 @@ class Touch(WriteModel):
             and not self.intent
         ):
             raise ValueError("Missing event subject")
+        # Older clients may still send free text. Drop unsafe attribution without
+        # losing the valid event or echoing rejected labels in validation errors.
+        self.term = None
+        for field in ("source", "medium", "campaign", "content", "referral", "landing"):
+            value = getattr(self, field)
+            if value is None:
+                continue
+            if field == "source" and value in {
+                "Deep link",
+                "Google Ads",
+                "google.com",
+                "google.co.in",
+                "bing.com",
+                "instagram.com",
+                "facebook.com",
+                "whatsapp.com",
+                "t.co",
+            }:
+                continue
+            if field == "landing" and value in {"Create tour", "Tour viewer", "Shared tour"}:
+                continue
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", value):
+                if sum(char.isdigit() for char in value) < 7:
+                    continue
+                if field == "campaign" and re.fullmatch(
+                    r"[A-Za-z_-]+20[0-9]{2}-[0-9]{2}-[0-9]{2}", value
+                ):
+                    try:
+                        date.fromisoformat(value[-10:])
+                    except ValueError:
+                        pass
+                    else:
+                        continue
+            setattr(self, field, None)
         return self
 
 
