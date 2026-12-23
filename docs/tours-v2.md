@@ -1063,8 +1063,11 @@ output key must be `t/{prefix}/jobs/{job_id}/{name}`. The job stores
    - success gives 200 `GpuEventAck {job_id, status, applied}`. A duplicate
      event, an event for a final job and an event for a retried (`pending`)
      job change nothing (`applied=false`);
-   - `completed` stores `gpu_seconds` and `gpu_cost_usd` and completes the
-     job; `failed` fails it, with retry when `error.retryable` is true;
+   - `completed` stores the reported GPU time and optional provider cost.
+     A versioned job checks the output keys, sizes and content types. It locks
+     the draft and corresponding world, checks the plan revision if present,
+     then commits the world, scenes and completed job together. A failed
+     event can trigger one retry when `error.retryable` is true.
    - rate limit 600 calls a minute per IP.
 3. The worker sweep (every recovery tick, when the worker claims `gpu`) polls
    rows past `lease_until` or unchanged for 600 s. Past the deadline it
@@ -1083,24 +1086,33 @@ output key must be `t/{prefix}/jobs/{job_id}/{name}`. The job stores
   `GPU_WEBHOOK_SECRET`, else 503 `GPU_NOT_CONFIGURED`. The callback base URL is
   `GPU_CALLBACK_BASE_URL` or `PUBLIC_BASE_URL`. The live check is NOT-RUN.
 
-No GPU job type does work yet. Every slot of the GPU worker returns
-`not_implemented` (`retryable: false`), the job fails and the credits come
-back. No route enqueues a GPU job yet.
+The owner route `POST /api/v1/tours/{tour_id}/builds` creates a pending
+world and an AI job in one transaction. A versioned `floorplan_build`
+includes rendering. A versioned `video_to_world` includes keyframe
+extraction for indoor tours. Massing runs on the CPU queue. The other
+GPU handler slots remain unavailable unless the worker explicitly
+supports the job family and payload version.
+
+The API signs the dispatch attempt. Modal reserves each call before it
+starts work. A second paid call requires a newer attempt and a matching
+terminal failure marked retryable. Check an ambiguous reservation before
+resubmitting. If the final webhook fails, the Modal function still returns
+the event for the worker sweep to recover. See the
+[GPU worker guide](../workers/gpu/README.md) for image checks, device
+requirements and output formats. Live GPU compatibility and cost remain
+unverified.
 
 ### World providers
 
-[`app/services/tour_ai/world_providers/`](../app/services/tour_ai/world_providers/)
-has the `WorldProvider` protocol, `SelfHostedProvider` and `AtlasProvider`.
-`WORLD_PROVIDER` selects one (`self_hosted` default).
-
-- `SelfHostedProvider` maps (video, splat) and (video, mesh) to
-  `video_to_world`, and (floor_plan, dollhouse or massing) to
-  `floorplan_build`. It creates a `pending` world and its gpu job in one
-  transaction. The world row has `job_id` in that commit, so a worker that
-  ends the job at once still finds the world.
-- `AtlasProvider` raises 503 `WORLD_PROVIDER_NOT_CONFIGURED`.
-- When the job ends `failed` or `cancelled`, the world becomes `failed`.
-- No route starts a world build yet.
+The versioned builds route selects its own CPU or GPU job. The
+[world provider interface](../app/services/tour_ai/world_providers/)
+also exposes `SelfHostedProvider` and `AtlasProvider`. The separate
+`POST /api/v1/tours/{tour_id}/atlas` route accepts perspective stills.
+It returns 503 `WORLD_PROVIDER_NOT_CONFIGURED` without the Atlas
+selection, key and paid training opt-out. Configure the download host
+allowlist before enabling paid calls. The worker checks it before a
+remote asset download. A failed or cancelled build marks its pending
+world failed.
 
 ## Schema v2
 
@@ -1372,7 +1384,7 @@ The routes below use the authenticated owner and the `/api/v1/tours/{tour_id}` p
 
 The video worker checks the stored version and reads with If-Match. It exports a self-contained SOG for playback plus SPZ and GLB archives. Generated scenes stay in the draft. The room label job uses the existing scene analysis queue and preserves edits. Only scale-aligned captures with sufficient horizon returns can add an estimated plan. An existing plan takes priority. Camera motion and dimensions need human review. Rendering, staging and generation must retain their provenance labels.
 
-The new credit costs in `app/services/tour_credits/costs.py` are provisional. The release owner must confirm pricing before live use. Atlas stays disabled unless `WORLD_PROVIDER=atlas`, `ATLAS_PAID_NO_TRAINING=true`, `ATLAS_API_KEY` and `ATLAS_DOWNLOAD_HOSTS` are configured. A flag alone does not change a provider agreement. The worker must have access to the approved privacy detector. Keep the direct media origin locked.
+The new credit costs in `app/services/tour_credits/costs.py` are provisional. The release owner must confirm pricing before live use. Before enabling Atlas, configure `WORLD_PROVIDER=atlas`, `ATLAS_PAID_NO_TRAINING=true`, `ATLAS_API_KEY` and `ATLAS_DOWNLOAD_HOSTS`. A flag alone does not change a provider agreement. The worker must have access to the approved privacy detector. Keep the direct media origin locked.
 
 ## Capture review and remote viewing
 

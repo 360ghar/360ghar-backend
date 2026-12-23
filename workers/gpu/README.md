@@ -15,15 +15,32 @@ build includes rendering. A video world build includes keyframe extraction.
 Other handler slots and unversioned requests fail with `not_implemented`.
 Keep capture stitching and panorama preprocessing on the CPU queue.
 
-The API sends one signed dispatch attempt per job. Modal reserves the job
+The API signs each dispatch attempt. Modal reserves the job
 before it spawns a function. A duplicate returns the existing call ID.
 An uncertain dispatch stays blocked. Check the provider dashboard before
 recovering it. Only a new signed attempt after a verified retryable failure
-may reserve a replacement. Never log signed URLs or the callback secret.
+may reserve a replacement. This requires a matching job ID and external call
+ID. Versioned builds allow at most two attempts. Never log signed URLs or
+the callback secret.
 
 The image contains Blender, FFmpeg, COLMAP, CUDA, gsplat and the export
 tools. Blender runs as a separate process. The 8K production render and
 GPU training need a provisioned runner. Local previews use smaller output.
+
+Each production plan camera renders a full sphere at 1.5 m. Keep the
+8192×4096 VR JPEG and the 4096×2048 web JPEG. Before upload, the worker
+samples the 8192×4096 Cycles range pass at one pixel per 4×4 cell to
+produce a 2048×1024 single-channel, 16-bit PNG. Values are radial
+millimetres. Zero means no measurement. Do not interpolate across invalid
+pixels or object boundaries. The viewer rejects maps above 4096×2048 or
+12 MiB. Preview mode retains the smaller native depth map.
+
+The video pipeline uses FFmpeg at 2 fps and COLMAP sequential matching.
+For 360° input, the worker extracts six overlapping perspective views per
+frame. A matching pose track supplies metric scale. Without it, the output
+uses the reconstruction scale. Do not report keyframe distances in metres
+or infer a metric plan from an unscaled video. The viewer uses SOG. SPZ and
+GLB exports stay in the private job folder.
 
 ## Contract
 
@@ -59,9 +76,12 @@ body (API to worker) and the event body (worker to API). The secret is
 fixed vector; its `expected` value was computed with `openssl dgst`.
 
 `runner.post_event` signs the exact bytes that it sends. It retries after 2,
-4 and 8 s on HTTP 409, on 5xx and on a transport error. A 409 can come when the
+4 and 8 s on HTTP 409, 500, 502, 503, 504 and on a transport error. A 409 can come when the
 event arrives before the API has stored the external id of the job. When all
-tries fail, the API sweep polls the backend for the job.
+tries fail, the Modal function still returns the final event. The API sweep
+can recover that result from the authenticated status endpoint. This
+works for completed and failed jobs while the provider retains the result.
+A terminated worker with no final event requires separate investigation.
 
 ## Run a job locally
 
@@ -71,6 +91,8 @@ uv sync
 uv run python -m tours360_gpu run contract/gpu-job-v1.example.json --no-callback
 ```
 
+The golden request omits `build_version`. It exercises contract handling
+and returns `not_implemented` with exit code 1. It cannot validate rendering.
 The command prints the final event. Without `--no-callback` it also sends the
 event to `callback.url`; set `GPU_WEBHOOK_SECRET` first. Exit codes: 0
 completed, 1 failed, 2 bad job file or no secret, 3 callback refused.
@@ -84,7 +106,15 @@ uv run ruff check src tests
 ```
 
 The tests do not call the network or Modal. `tests/test_modal_app_static.py`
-only parses `modal_app.py`.
+only parses `modal_app.py`. From the backend root, also run the FastAPI
+gateway and PNG tests with the backend environment.
+
+```bash
+uv run --extra dev pytest -q tests/unit/services/compute/test_modal_gateway.py tests/unit/services/compute/test_render_depth.py
+```
+
+The gateway tests use a fake scheduler. The depth tests use OpenCV and
+synthetic 8K data. Neither test needs a graphics device.
 
 ## Image
 
@@ -92,7 +122,36 @@ only parses `modal_app.py`.
 docker build -t tours360-gpu:local workers/gpu
 ```
 
-The image is `python:3.13-slim` with `ffmpeg` and the locked dependencies.
+The Dockerfile uses `nvidia/cuda:12.8.1-devel-ubuntu24.04` and Python
+3.13. The Node 22 stage supplies the glTF and PlayCanvas CLIs. Ubuntu
+supplies Blender, FFmpeg and COLMAP. The image installs PyTorch 2.8.0
+for CUDA 12.8, gsplat 1.5.3 and OpenCV separately from the worker lock.
+The distro packages can change between builds. Record their versions
+with the image digest. The build checks pip in the worker environment, the CUDA toolchain,
+compiled PyTorch version, Blender features and COLMAP option names.
+It does not require a GPU. The COLMAP path uses sequential matching with
+CPU SIFT. A specific COLMAP 4.2 build is not pinned.
+
+Before enabling paid builds, run local checks in the built image. Check
+the actual command flags as well as the version banners.
+
+```bash
+docker run --rm tours360-gpu:local blender --version
+docker run --rm tours360-gpu:local ffmpeg -version
+docker run --rm tours360-gpu:local colmap feature_extractor -h
+docker run --rm tours360-gpu:local colmap sequential_matcher -h
+docker run --rm --gpus all tours360-gpu:local python -c 'import cv2, gsplat, torch; assert torch.cuda.is_available()'
+docker run --rm --gpus all tours360-gpu:local blender -b -t 1 --factory-startup --python-exit-code 1 --python-expr 'import bpy; p=bpy.context.preferences.addons["cycles"].preferences; p.compute_device_type="CUDA"; p.refresh_devices(); assert any(d.type=="CUDA" for d in p.devices)'
+```
+
+Check for `--SiftExtraction.use_gpu` and `--SiftMatching.use_gpu` in
+the help output. Blender can fall back to CPU rendering when no compatible
+device is visible. A working PyTorch GPU alone does not verify Cycles.
+Confirm that the job completes a real 8K render and Draco export, and
+that a known camera path completes COLMAP, gsplat CUDA compilation,
+training and conversion. Check the final event and private outputs.
+Measure elapsed time and provider cost separately. A preview render
+or a successful import does not establish the 2BHK time or cost target.
 
 ## Modal (NOT-RUN)
 
@@ -104,7 +163,7 @@ The image is `python:3.13-slim` with `ffmpeg` and the locked dependencies.
   `GET /status/{external_id}` and `POST /cancel/{external_id}`, the calls of
   `ModalHttpGpuBackend` in the API.
 
-Set up (not done here; there is no Modal account for this project yet):
+Set up only on an authorized account with a spending limit.
 
 1. Create the Modal secret `tours360-gpu` with `GPU_WEBHOOK_SECRET`.
 2. Create a Modal proxy auth token. Put its id and secret in the API settings

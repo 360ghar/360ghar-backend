@@ -19,6 +19,16 @@ COPY contract ./contract
 RUN uv sync --frozen --no-dev \
     && uv pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128 \
     && uv pip install 'opencv-python-headless>=4.10,<5' 'numpy>=2,<3' \
-         'gsplat==1.5.3' 'setuptools<81' ninja packaging \
-    && gltf-transform --version && splat-transform --version
+         'gsplat==1.5.3' 'setuptools<81' ninja packaging pip
+# Modal installs its ASGI dependencies into this interpreter. uv does not
+# seed pip by default. Keep the build probes independent of the NVIDIA driver.
+RUN python -m pip --version \
+    && python -c 'import cv2, torch, tours360_gpu; from importlib.util import find_spec; assert find_spec("gsplat") and torch.version.cuda == "12.8"' \
+    && nvcc --version && ninja --version \
+    && ffmpeg -version && ffprobe -version \
+    && gltf-transform --version && splat-transform --version \
+    && blender -b -t 1 --factory-startup --disable-autoexec --python-exit-code 1 \
+         --python-expr 'import bpy, _cycles; assert bpy.context.preferences.addons.get("cycles"); assert bpy.ops.export_scene.gltf.get_rna_type(); bpy.context.scene.render.engine="CYCLES"' \
+    && colmap feature_extractor -h 2>&1 | grep -F -- '--SiftExtraction.use_gpu' \
+    && colmap sequential_matcher -h 2>&1 | grep -F -- '--SiftMatching.use_gpu'
 CMD ["python", "-m", "tours360_gpu", "--help"]
