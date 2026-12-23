@@ -213,7 +213,32 @@ async def snapshot(db: AsyncSession, tour: Tour, *, partial: bool = False) -> di
         item = media.get(token_for(world.url or ""))
         if item:
             item.setdefault("worlds", {})[world.id] = str(world.updated_at)
+    if media and not partial:
+        # Keep revision metadata on a genuine asset. It must participate in
+        # approval without creating any new media token or downloadable key.
+        plans = await db.scalars(
+            select(PlanModel)
+            .where(PlanModel.tour_id == tour.id)
+            .execution_options(populate_existing=True)
+        )
+        revisions = {str(p.floor_index): _layout_digest(p) for p in plans}
+        if revisions:
+            media[min(media)]["plan_revisions"] = revisions
     return media
+
+
+def _layout_digest(plan: PlanModel) -> str:
+    return fingerprint(
+        {
+            "id": plan.id,
+            "floor": plan.floor_index,
+            "plan": plan.plan,
+            "verified": plan.verified,
+            "updated": plan.updated_at.isoformat(),
+            "source": plan.source,
+            "link": plan.floor_plan_id,
+        }
+    )
 
 
 def fingerprint(media: dict[str, Any]) -> str:
@@ -462,36 +487,93 @@ async def serve(
     return StreamingResponse(chunks(), status_code=status, headers=headers)
 
 
-async def public_plans(db: AsyncSession, tour: Tour, view: Any) -> list[PublicPlanModel]:
-    floors = {s.floor_index or 0 for s in view.scenes}
-    if not floors:
+_ROOM_TYPES = {
+    "bedroom",
+    "living",
+    "kitchen",
+    "bathroom",
+    "hall",
+    "corridor",
+    "dining",
+    "balcony",
+    "office",
+    "other",
+}
+
+
+def _layout_view(plan: PlanModelData, row: PlanModel, scope: str) -> PublicPlanModel:
+    def opaque(kind: str, key: str) -> str:
+        return token_for(f"{scope}/{row.floor_index}/{kind}/{key}")
+
+    return PublicPlanModel(
+        floor_index=row.floor_index,
+        verified=row.verified,
+        north_deg=plan.north_deg,
+        ceiling_height_m=plan.ceiling_height_m,
+        rooms=[
+            PublicPlanRoom.model_validate(
+                {
+                    "id": opaque("room", r.id),
+                    "room_type": r.room_type
+                    if row.verified and r.room_type in _ROOM_TYPES
+                    else None,
+                    "polygon": r.polygon,
+                }
+            )
+            for r in plan.rooms
+        ],
+        walls=[
+            PublicPlanWall(id=opaque("wall", w.id), a=w.a, b=w.b, thickness_m=w.thickness_m)
+            for w in plan.walls
+        ],
+        openings=[
+            o.model_copy(
+                update={"id": opaque("opening", o.id), "wall_id": opaque("wall", o.wall_id)}
+            )
+            for o in plan.openings
+        ]
+        if row.verified
+        else [],
+        furniture=[
+            item.model_copy(
+                update={"id": opaque("item", item.id), "room_id": opaque("room", item.room_id)}
+            )
+            for item in plan.furniture
+        ]
+        if row.verified and plan.furniture is not None
+        else None,
+    )
+
+
+async def public_plans(
+    db: AsyncSession, tour: Tour, view: Any, *, reviewed_media: dict[str, Any] | None = None
+) -> list[PublicPlanModel]:
+    """Never render a live draft row under an older release or admin review."""
+    manifest = reviewed_media if reviewed_media is not None else tour.release_manifest
+    if not manifest or (reviewed_media is None and not tour.release_generation):
+        return []
+    revisions = manifest[min(manifest)].get("plan_revisions", {})
+    if not revisions:
         return []
     rows = await db.scalars(
         select(PlanModel)
-        .where(PlanModel.tour_id == tour.id, PlanModel.floor_index.in_(floors))
+        .where(PlanModel.tour_id == tour.id)
         .order_by(PlanModel.floor_index)
+        .execution_options(populate_existing=True)
     )
     result = []
+    floors = {s.floor_index or 0 for s in view.scenes}
+    scope = f"{tour.id}/{tour.release_generation or 'preview'}"
     for row in rows:
+        if row.floor_index not in floors and not row.verified:
+            continue
+        if revisions.get(str(row.floor_index)) != _layout_digest(row):
+            continue
         try:
             plan = PlanModelData.model_validate(row.plan)
         except ValidationError:
             continue
-        result.append(
-            PublicPlanModel(
-                floor_index=row.floor_index,
-                verified=row.verified,
-                north_deg=plan.north_deg,
-                rooms=[
-                    PublicPlanRoom(
-                        id=token_for(f"{tour.id}/{tour.release_generation}/{row.floor_index}/{i}"),
-                        polygon=room.polygon,
-                    )
-                    for i, room in enumerate(plan.rooms)
-                ],
-                walls=[PublicPlanWall(a=w.a, b=w.b) for w in plan.walls],
-            )
-        )
+        result.append(_layout_view(plan, row, scope))
     return result
 
 

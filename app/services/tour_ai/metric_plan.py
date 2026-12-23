@@ -56,14 +56,72 @@ def centre(poly: list[Point]) -> Point:
     return best[1], best[2]
 
 
-def validate_plan(plan: PlanModelData, area: float | None = None) -> PlanModelData:
-    if not plan.rooms or not plan.walls or plan.ceiling_height_m < 1.8:
-        raise ValueError("A plan needs rooms, walls and headroom")
+def _crosses_box(a: Point, b: Point, half: Point) -> bool:
+    """Clip a room edge against the open footprint. Touching its boundary is fine."""
+    lo, hi = 0.0, 1.0
+    for axis in (0, 1):
+        radius = half[axis] - 1e-5
+        delta = b[axis] - a[axis]
+        if abs(delta) < 1e-9:
+            if abs(a[axis]) >= radius:
+                return False
+            continue
+        ends = ((-radius - a[axis]) / delta, (radius - a[axis]) / delta)
+        lo = max(lo, min(ends))
+        hi = min(hi, max(ends))
+    return lo < hi
+
+
+def validate_layout(plan: PlanModelData) -> None:
+    """Check editable contents, including concave rooms and rotated furniture."""
     if any(
         len({i.id for i in items}) != len(items)
         for items in (plan.rooms, plan.walls, plan.openings)
     ):
         raise ValueError("Repeated room, wall or opening identifier")
+    rooms = {r.id: r.polygon for r in plan.rooms}
+    for item in plan.furniture or []:
+        angle = math.radians(item.yaw_deg)
+        c, s = math.cos(angle), math.sin(angle)
+        local = [
+            ((x - item.x) * c - (z - item.z) * s, (x - item.x) * s + (z - item.z) * c)
+            for x, z in rooms[item.room_id]
+        ]
+        boundary = edges(local)
+        inside = (
+            sum(
+                1
+                for (x, z), (u, v) in boundary
+                if (z > 0) != (v > 0) and x - z * (u - x) / (v - z) > 0
+            )
+            % 2
+        )
+        if not inside or any(
+            _crosses_box(a, b, (item.width_m / 2, item.depth_m / 2)) for a, b in boundary
+        ):
+            raise ValueError("Furniture must fit inside its room")
+    for wall in plan.walls:
+        length = math.dist(wall.a, wall.b)
+        if length < 0.01:
+            raise ValueError("Empty wall")
+        end = 0.0
+        for op in sorted(
+            (o for o in plan.openings if o.wall_id == wall.id), key=lambda o: o.offset_m
+        ):
+            if (
+                op.offset_m < end - 0.001
+                or op.offset_m + op.width_m > length + 0.001
+                or (op.height_m or 0) + (op.sill_m or 0) > plan.ceiling_height_m + 0.001
+                or (op.sill_m or 0) >= plan.ceiling_height_m
+            ):
+                raise ValueError("An opening is outside its wall or overlaps another")
+            end = op.offset_m + op.width_m
+
+
+def validate_plan(plan: PlanModelData, area: float | None = None) -> PlanModelData:
+    if not plan.rooms or not plan.walls or plan.ceiling_height_m < 1.8:
+        raise ValueError("A plan needs rooms, walls and headroom")
+    validate_layout(plan)
     total = 0.0
     boundaries = set()
     for room in plan.rooms:
@@ -82,21 +140,6 @@ def validate_plan(plan: PlanModelData, area: float | None = None) -> PlanModelDa
     if expected and abs(total - expected) > 0.10 * expected:
         raise ValueError("The rooms differ from the declared area by more than 10%")
     plan.declared_carpet_area_m2 = expected
-    for wall in plan.walls:
-        length = math.dist(wall.a, wall.b)
-        if length < 0.01:
-            raise ValueError("Empty wall")
-        end = 0.0
-        for o in sorted(
-            (o for o in plan.openings if o.wall_id == wall.id), key=lambda o: o.offset_m
-        ):
-            if (
-                o.offset_m < end - 0.001
-                or o.offset_m + o.width_m > length + 0.001
-                or (o.height_m or 0) + (o.sill_m or 0) > plan.ceiling_height_m + 0.001
-            ):
-                raise ValueError("An opening is outside its wall or overlaps another")
-            end = o.offset_m + o.width_m
     return plan
 
 

@@ -30,6 +30,7 @@ from app.models.tours import FloorPlan
 from app.schemas.tour import PlanModelPut, PlanModelResponse
 from app.schemas.tour_assets import PlanModelData
 from app.services.tour.helpers import get_owned_live_tour
+from app.services.tour.publication import invalidate_media
 from app.services.tour.request_keys import identify_request
 
 logger = get_logger(__name__)
@@ -72,6 +73,18 @@ async def put_plan_model(
     ``FLOOR_PLAN_NOT_IN_TOUR``.
     """
     await get_owned_live_tour(db, tour_id, user_id, lock=True)
+    if "expected_updated_at" in data.model_fields_set:
+        # Lock the parent first, including creates where there is no child row
+        # to lock yet. All writes and confirmation share this ordering.
+        previous = await db.scalar(
+            select(PlanModel.updated_at)
+            .where(PlanModel.tour_id == tour_id, PlanModel.floor_index == data.floor_index)
+            .with_for_update()
+        )
+        if previous != data.expected_updated_at:
+            raise ConflictException(
+                detail="Reload the latest plan before saving.", error_code="PLAN_MODEL_CHANGED"
+            )
     if data.floor_plan_id is not None:
         plan_tour = (
             await db.execute(select(FloorPlan.tour_id).where(FloorPlan.id == data.floor_plan_id))
@@ -83,6 +96,13 @@ async def put_plan_model(
                 details={"floor_plan_id": data.floor_plan_id},
             )
 
+    from app.services.tour_ai.metric_plan import validate_layout
+
+    try:
+        validate_layout(data.plan)
+    except ValueError as exc:
+        raise ValidationException(detail=str(exc), error_code="PLAN_GEOMETRY_INVALID") from exc
+    await invalidate_media(db, tour_id)
     plan_json = data.plan.model_dump(mode="json")
     changes = {
         "floor_plan_id": data.floor_plan_id,
@@ -98,13 +118,16 @@ async def put_plan_model(
         .on_conflict_do_update(
             constraint="uq_plan_models_tour_floor",
             # ON CONFLICT does not run the Python onupdate of updated_at.
-            set_={**changes, "updated_at": func.now()},
+            set_={**changes, "updated_at": func.clock_timestamp()},
         )
     )
+    # Capture our own revision while the parent is still locked. Re-reading
+    # after commit could return a different editor's write.
+    saved = await _load(db, tour_id, data.floor_index)
     if commit:
         await db.commit()
     logger.info("Plan model of tour %s floor %s stored", tour_id, data.floor_index)
-    return await _load(db, tour_id, data.floor_index)
+    return saved
 
 
 class _Confirmation(BaseModel):
@@ -141,7 +164,7 @@ async def confirm_plan_model(
             else None,
         ),
     )
-    await get_owned_live_tour(db, tour_id, user_id, lock=idempotency_key is not None)
+    await get_owned_live_tour(db, tour_id, user_id, lock=True)
     try:
         plan = await _load(db, tour_id, floor_index, lock=True)
     except NotFoundException:
@@ -165,16 +188,17 @@ async def confirm_plan_model(
             detail="The plan has changed. Review the latest plan before confirming.",
             error_code="PLAN_MODEL_CHANGED",
         )
-    plan.verified = True
-    plan.verified_by = user_id
-    plan.verified_at = utc_now()
-    if identity.row is not None:
+    if not plan.verified:
+        await invalidate_media(db, tour_id)
+        plan.verified = True
+        plan.verified_by = user_id
+        plan.verified_at = utc_now()
+        plan.updated_at = plan.verified_at
         await db.flush()
         await db.refresh(plan)
+    if identity.row is not None:
         identity.bind(db, _confirmation_revision(plan))
     await db.commit()
-    if identity.row is None:
-        await db.refresh(plan)
     logger.info("Plan model of tour %s floor %s confirmed by %s", tour_id, floor_index, user_id)
     return plan
 
@@ -205,7 +229,7 @@ async def upsert_estimated_plan_model(
         )
         .on_conflict_do_update(
             constraint="uq_plan_models_tour_floor",
-            set_={"plan": value, "updated_at": func.now()},
+            set_={"plan": value, "updated_at": func.clock_timestamp()},
             where=PlanModel.verified.is_(False) & (PlanModel.source == PlanSource.panoramas),
         )
         .returning(PlanModel.id)

@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlparse
 
 import bleach  # type: ignore[import-untyped,unused-ignore]  # bleach ships no type stubs
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -67,7 +68,9 @@ from app.schemas.tour_assets import (
 from app.schemas.tour_assets import (
     CaptureMeta,
     GeoAnchor,
+    PlanFurniture,
     PlanModelData,
+    PlanOpening,
     PublicSceneAssets,
     SceneAssets,
     ScenePosition,
@@ -1021,6 +1024,10 @@ class PlanModelPut(WriteModel):
         default=None, max_length=36, description="A floor plan of the same tour, or null."
     )
     plan: PlanModelData
+    expected_updated_at: AwareDatetime | None = Field(
+        default=None,
+        description="Omit for a legacy write. Null requires a new floor. A timestamp updates only the matching revision.",
+    )
 
 
 class PlanModelResponse(BaseModel):
@@ -1067,10 +1074,27 @@ class TourWithScenes(Tour):
 
 class PublicPlanRoom(BaseModel):
     id: str
+    room_type: (
+        Literal[
+            "bedroom",
+            "living",
+            "kitchen",
+            "bathroom",
+            "hall",
+            "corridor",
+            "dining",
+            "balcony",
+            "office",
+            "other",
+        ]
+        | None
+    ) = None
     polygon: list[tuple[float, float]]
 
 
 class PublicPlanWall(BaseModel):
+    id: str | None = None
+    thickness_m: float = 0.1
     a: tuple[float, float]
     b: tuple[float, float]
 
@@ -1082,6 +1106,9 @@ class PublicPlanModel(BaseModel):
     north_deg: float | None
     rooms: list[PublicPlanRoom]
     walls: list[PublicPlanWall]
+    ceiling_height_m: float = 3.0
+    openings: list[PlanOpening] = Field(default_factory=list)
+    furniture: list[PlanFurniture] | None = None
 
 
 class PublicTourWithScenes(TourCore):
