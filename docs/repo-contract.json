@@ -1,5 +1,6 @@
 {
   "required_docs": [
+    "docs/customer-operations.md",
     "docs/architecture-contract.md",
     "docs/contribution-contract.md",
     "docs/testing-contract.md",

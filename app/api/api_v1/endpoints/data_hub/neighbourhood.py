@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.api_v1.dependencies.auth import get_current_admin
 from app.core.database import get_db
 from app.models.data_hub import NeighbourhoodScore
+from app.models.properties import Property
 from app.models.users import User
+from app.repositories.property_query_builder import public_listing_moderation
 from app.schemas.data_hub import NeighbourhoodScoreResponse, ScraperTriggerResult
 
 router = APIRouter()
@@ -30,7 +32,13 @@ def _place_list(value: object) -> list[dict[str, Any]]:
 async def get_neighbourhood_score(listing_id: int, db: AsyncSession = Depends(get_db)):
     """Get neighbourhood score for a property listing."""
     result = await db.execute(
-        select(NeighbourhoodScore).where(NeighbourhoodScore.listing_id == listing_id)
+        select(NeighbourhoodScore)
+        .join(Property, Property.id == NeighbourhoodScore.listing_id)
+        .where(
+            NeighbourhoodScore.listing_id == listing_id,
+            Property.is_available.is_(True),
+            public_listing_moderation(),
+        )
     )
     row = result.scalar_one_or_none()
     if row is None:
