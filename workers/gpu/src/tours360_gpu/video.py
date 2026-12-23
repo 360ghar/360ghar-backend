@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import math
 import sys
+import zipfile
 from collections.abc import Callable, Iterable
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +75,81 @@ def _validated_ranges(pose: dict[str, Any], metric: bool) -> list[int]:
     return row
 
 
+_TEXTURES = ("means_l.webp", "means_u.webp", "quats.webp", "scales.webp", "sh0.webp")
+_MAX_PREVIEW = 2 * 1024 * 1024
+
+
+def _canonical_sog(path: Path, count: int, preview: bytes | None = None) -> bytes:
+    """Build a flat, stored SOG v2. Accept only the fixed local exporter profile."""
+    limit = 64 * 1024 * 1024 if preview is not None else _MAX_PREVIEW
+    if path.stat().st_size > limit:
+        raise ValueError("Oversize SOG")
+    buffer = BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as output:
+        names = (*_TEXTURES, "meta.json")
+        if (
+            sorted(source.namelist()) != sorted(names)
+            or any(
+                entry.compress_type != zipfile.ZIP_STORED or entry.file_size != entry.compress_size
+                for entry in source.infolist()
+            )
+            or sum(entry.file_size for entry in source.infolist()) > limit
+        ):
+            raise ValueError("Unexpected SOG archive")
+        if source.getinfo("meta.json").file_size > 65536:
+            raise ValueError("Oversize SOG metadata")
+        meta = json.loads(source.read("meta.json"))
+        if (
+            meta["version"] != 2
+            or meta["count"] != count
+            or "shN" in meta
+            or [f for key in ("means", "quats", "scales", "sh0") for f in meta[key]["files"]]
+            != list(_TEXTURES)
+        ):
+            raise ValueError("Invalid SOG manifest")
+        if preview is not None:
+            output.writestr(zipfile.ZipInfo("preview.sog"), preview)
+        for name in names:
+            data = source.read(name)
+            if name in _TEXTURES:
+                if (
+                    len(data) < 25
+                    or data[:4] != b"RIFF"
+                    or data[8:16] != b"WEBPVP8L"
+                    or int.from_bytes(data[4:8], "little") + 8 != len(data)
+                    or data[20] != 47
+                ):
+                    raise ValueError("Unexpected SOG texture")
+                bits = int.from_bytes(data[21:25], "little")
+                pixels = ((bits & 16383) + 1) * (((bits >> 14) & 16383) + 1)
+                if not count <= pixels <= (1048576 if preview is not None else 131072):
+                    raise ValueError("Invalid SOG texture dimensions")
+            output.writestr(zipfile.ZipInfo(name), data)
+    if buffer.tell() > limit:
+        raise ValueError("Oversize SOG")
+    return buffer.getvalue()
+
+
+def export_sog(tools: Tools, splats: int) -> None:
+    """One release-gated URL. Ordinary readers ignore the optional first member."""
+    flags = ("splat-transform", "--gpu", "cpu", "--sog-version", "2")
+    tools.run(*flags, "clean.ply", "world.sog")
+    if splats < 32768:
+        return
+    target = splats // 8
+    tools.run(
+        "splat-transform", "--gpu", "cpu", "clean.ply", "--decimate", str(target), "preview.ply"
+    )
+    tools.run(*flags, "preview.ply", "preview.sog")
+    path = tools.root / "world.sog"
+    try:
+        preview = _canonical_sog(tools.root / "preview.sog", target)
+        combined = _canonical_sog(path, splats, preview)
+    except (ValueError, KeyError, TypeError, zipfile.BadZipFile):
+        raise JobFailure("internal", "Unexpected SOG export", retryable=False) from None
+    path.write_bytes(combined)
+
+
 def reconstruct(
     tools: Tools, request: GpuJobRequest, report: Callable[[int], None]
 ) -> dict[str, Any]:
@@ -136,7 +213,8 @@ def reconstruct(
     )
     if not 0 < splats <= 500000:
         raise JobFailure("limit_exceeded", "Invalid splat budget", retryable=False)
-    for ext in ("sog", "spz", "glb"):
+    export_sog(tools, splats)
+    for ext in ("spz", "glb"):
         tools.run("splat-transform", "--gpu", "cpu", "clean.ply", f"world.{ext}")
     positions = []
     headings = []

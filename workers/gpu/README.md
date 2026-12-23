@@ -117,3 +117,15 @@ Set up (not done here; there is no Modal account for this project yet):
 3. Deploy: `uv run --with modal modal deploy modal_app.py`.
 4. Set the API settings `GPU_BACKEND=modal`, `MODAL_GPU_BASE_URL=<url of the api function>`,
    `GPU_WEBHOOK_SECRET` and `GPU_CALLBACK_BASE_URL` (or `PUBLIC_BASE_URL`).
+
+### Progressive SOG export
+
+For 32,768 to 500,000 clean splats the CPU converter decimates to one
+eighth of the original count, then writes both levels as SOG v2. The
+converter needs an intermediate PLY for the reduced level. The worker
+packs that level first as a stored `preview.sog` member in `world.sog`.
+Existing clients can read the full root manifest. No extra object keys,
+public URLs or out-of-band fetches are required. The reduced level is
+limited to 2 MiB and the combined file to 64 MiB. The fixed SH0 WebP
+profile excludes nested members and external texture references. Recheck
+the profile, counts and streaming decode before changing the pinned CLI.
