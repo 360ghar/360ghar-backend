@@ -1359,7 +1359,7 @@ Run `pytest tests/api/test_publication_v2.py tests/integration/tour_queue/test_p
 
 ## Building a draft in Phases 3 to 5
 
-The routes below use the authenticated owner and the `/api/v1/tours/{tour_id}` prefix. Clients must keep the same `Idempotency-Key` for retries of the same build, Atlas or staging request. Use a new key for changed input. Refresh the job and tour before showing the result. Run the API and worker with the same contract.
+The routes below use the authenticated owner and the `/api/v1/tours/{tour_id}` prefix. Clients must keep the same `Idempotency-Key` for retries of the same build, Atlas or staging request. Plan parse and confirmation also accept this key. A replay must still match the stored upload version, owner and current plan. Retry PLAN_PARSE_RUNNING with the same key. Review the current drawing again after PLAN_MODEL_CHANGED. Use a new key for changed input. Refresh the job and tour before showing the result. Run the API and worker with the same contract.
 
 | Route | Accepted input and effect |
 | --- | --- |
