@@ -643,6 +643,10 @@ async def derive_scene_from_image(
                 content_type="image/png",
                 cache_control=PUBLIC_CACHE_CONTROL,
             )
+            # Deletion can finish while a depth map or mask is in flight.
+            # Recheck before sending another attachment or starting variants.
+            if await _load_target(ctx, scene_id, original.key) != (tour_id, prefix):
+                raise NonRetryableJobError("The panorama target changed during processing.")
         if settings.TOUR_MEDIA_ORIGIN_LOCKED:
             web = await _managed_variants(store, image, base)
         else:

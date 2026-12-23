@@ -27,7 +27,7 @@ pytestmark = [
 ]
 
 
-@pytest.mark.parametrize("stage", ["stitch", "depth", "storage_error"])
+@pytest.mark.parametrize("stage", ["stitch", "depth", "managed_depth", "storage_error"])
 async def test_delete_and_purge_before_late_write(
     stage,
     committed_session_factory,
@@ -41,6 +41,7 @@ async def test_delete_and_purge_before_late_write(
     factory = committed_session_factory
     monkeypatch.setattr(settings, "TOUR_STITCH_V3_WIDTH", 1024)
     monkeypatch.setattr(settings, "TOUR_DEPTH_PROVIDER", "fake")
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", stage == "managed_depth")
     monkeypatch.setattr(stitch_v3, "get_bg_session_factory", lambda: factory)
     if stage == "stitch":
         frames = await put_frames(store, tmp_path / "cap", media.PREFIX)
@@ -54,8 +55,10 @@ async def test_delete_and_purge_before_late_write(
         tid = job.tour_id
     paused, resume = asyncio.Event(), asyncio.Event()
     put = store.put_bytes
+    writes: list[str] = []
 
     async def paused_put(bucket, key, data, **kwargs):
+        writes.append(key)
         if not paused.is_set():
             if stage == "stitch":
                 assert "/originals/" in key
@@ -87,6 +90,9 @@ async def test_delete_and_purge_before_late_write(
             break
     assert not store.objects, store.keys(store.private_bucket) + store.keys(store.public_bucket)
     cloudinary.upload_file.assert_not_called()
+    # Only the in-flight write may finish. No more attachments, web variants
+    # or tiles may be sent after the worker observes the deletion.
+    assert len(writes) == 1
     async with factory() as db:
         remaining = list(await db.scalars(select(AIJob).where(AIJob.tour_id == tid)))
         assert not [
