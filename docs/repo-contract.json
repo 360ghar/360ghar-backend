@@ -368,6 +368,7 @@
     "tour/floor_plans.py",
     "tour/floorplan_layout.py",
     "tour/helpers.py",
+    "tour/hosted.py",
     "tour/hotspots.py",
     "tour/locations.py",
     "tour/moderation.py",
