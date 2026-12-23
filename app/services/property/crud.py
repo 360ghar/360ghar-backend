@@ -488,21 +488,41 @@ async def attach_tour_links(
         .correlate(Tour)
         .scalar_subquery()
     )
+    from app.services.tour.delivery import cover
+    from app.services.tour.publication import EMBED
+
+    preferred = Property.virtual_tour_url == EMBED + Tour.id
     result = await db.execute(
-        select(Tour.property_id, Tour.id, cover_url)
-        .where(
-            Tour.property_id.in_(property_ids),
-            Tour.deleted_at.is_(None),
-            Tour.status == TourStatus.published,
-            Tour.visibility == TourVisibility.public,
-            publicly_visible_clause(),
+        select(Property.id, Tour, cover_url, Property.virtual_tour_url)
+        .select_from(Property)
+        .outerjoin(
+            Tour,
+            (Tour.property_id == Property.id)
+            & Tour.deleted_at.is_(None)
+            & (Tour.status == TourStatus.published)
+            & (Tour.visibility == TourVisibility.public)
+            & publicly_visible_clause(),
         )
-        .distinct(Tour.property_id)
-        .order_by(Tour.property_id, Tour.published_at.desc().nulls_last(), Tour.id)
+        .where(Property.id.in_(property_ids))
+        .distinct(Property.id)
+        .order_by(
+            Property.id,
+            preferred.desc().nulls_last(),
+            Tour.published_at.desc().nulls_last(),
+            Tour.id,
+        )
+        .execution_options(populate_existing=True)
     )
-    links = {property_id: (tour_id, url) for property_id, tour_id, url in result.tuples().all()}
+    links = {
+        pid: (tour.id if tour else None, cover(tour, image) if image and tour else None, featured)
+        for pid, tour, image, featured in result.tuples().all()
+    }
     for prop in found:
-        tour_id, url = links.get(id_of(prop), (None, None))
+        tour_id, url, featured = links.get(id_of(prop), (None, None, None))
+        if isinstance(prop, dict):
+            prop["virtual_tour_url"] = featured
+        elif hasattr(prop, "virtual_tour_url"):
+            prop.virtual_tour_url = featured
         if isinstance(prop, dict):
             prop["tour_id"] = tour_id
             prop["tour_cover_pano_url"] = url

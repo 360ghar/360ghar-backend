@@ -96,7 +96,12 @@ async def create_booking(
         if existing is not None:
             return existing
 
+    if booking.tour_id is not None:
+        from app.services.tour.publication import check_conversion
+
+        await check_conversion(db, booking.tour_id, booking.property_id)
     booking_data = booking.model_dump(exclude={"user_id"})
+    booking_data.pop("tour_id", None)
     booking_data["user_id"] = user_id
     booking_data["created_by_user_id"] = creator_id
     booking_data["idempotency_key"] = idempotency_key

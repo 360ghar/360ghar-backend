@@ -108,3 +108,7 @@ writes receipts. A hard user delete removes them.
 (`TourLocationSource` with `capture`, `exif` or `owner`). Owner changes
 take precedence. `PlanSource` includes `panoramas`. The string job type
 includes `pano_preprocess`. See `docs/tours-v2.md` for all values.
+
+## Phase 2 publication and revocation
+
+Tour stores the generation, reviewed digest, server-only object maps and purge retry marker. TourShareLink records an opaque recipient code. TourShareOpen deduplicates by link and session digest.

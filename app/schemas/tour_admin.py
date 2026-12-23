@@ -139,6 +139,7 @@ class AdminTourModerationRequest(WriteModel):
     """Body of POST /admin/tours/{tour_id}/moderation. flag and reject need a note."""
 
     action: TourModerationAction
+    expected_review_revision: str | None = None
     note: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=1000)]
         | None

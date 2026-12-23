@@ -195,6 +195,14 @@ class Worker:
         """
         async with self._session_factory() as db:
             count = await recover_expired_leases(db)
+        if AIJobQueue.cpu in self.queues:
+            from app.services.tour_media.purge import reconcile_deferred_purges
+
+            try:
+                async with self._session_factory() as db:
+                    count += await reconcile_deferred_purges(db)
+            except Exception:
+                logger.warning("Deferred media purge sweep failed", exc_info=True)
         if AIJobQueue.gpu in self.queues:
             count += await self._sweep_gpu()
         if count:

@@ -1,0 +1,259 @@
+"""Publication, gallery, recipient and private delivery acceptance checks."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.config import settings
+from app.models.enums import TourStatus
+from app.models.tours import Scene, TourShareOpen
+from app.services.r2 import keys
+from app.services.r2.memory import InMemoryObjectStore
+from app.services.tour import delivery
+from tests.api.test_tour_property_link import _tour
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def store(monkeypatch):
+    storage = InMemoryObjectStore()
+    monkeypatch.setattr(settings, "TOUR_RELEASE_MODE", "review_required")
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://api.test")
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    monkeypatch.setattr(settings, "R2_PUBLIC_BASE_URL", storage.public_base_url)
+    monkeypatch.setattr(delivery, "get_object_store", lambda: storage)
+
+    async def safe(media, urls):
+        assert all(delivery.token_for(url) in media for url in urls)
+        return True
+
+    monkeypatch.setattr(delivery, "inspect_images", safe)
+    return storage
+
+
+async def fixture_tour(db, user, storage, prop=None):
+    tour = await _tour(db, user, status=TourStatus.draft, property_id=prop)
+    tour.storage_prefix = keys.new_storage_prefix()
+    for scene in await db.scalars(select(Scene).where(Scene.tour_id == tour.id)):
+        key = keys.job_key(tour.storage_prefix, "job", scene.id + ".jpg")
+        scene.image_url = delivery.register_generated(tour, key)
+        await storage.put_bytes(
+            storage.private_bucket, key, b"0123456789", content_type="image/jpeg"
+        )
+    await db.commit()
+    return tour
+
+
+async def test_revoke_restore_and_range(user_client, db_session, test_user, store):
+    t = await fixture_tour(db_session, test_user, store)
+    url = f"/api/v1/tours/{t.id}"
+    public = f"/api/v1/public/tours/{t.id}"
+    owner = (await user_client.get(url)).json()["scenes"][0]["image_url"]
+    assert "/preview/media/" in owner
+    assert (await user_client.get(owner)).content == b"0123456789"
+    result = await user_client.post(url + "/publish")
+    assert result.status_code == 200, result.text
+    visible = (await user_client.get(public)).json()
+    media = visible["scenes"][0]["image_url"]
+    assert "generated.invalid" not in str(visible)
+    resp = await user_client.get(media, headers={"range": "bytes=2-4"})
+    assert resp.status_code == 206 and resp.content == b"234"
+    assert resp.headers["content-range"] == "bytes 2-4/10"
+    assert "no-store" in resp.headers["cache-control"]
+    assert (await user_client.head(media)).headers["content-length"] == "10"
+    assert (await user_client.get(media, headers={"range": "bytes=20-"})).status_code == 416
+    assert (await user_client.post(url + "/unpublish")).status_code == 200
+    assert (await user_client.get(media)).status_code == 404
+    assert (await user_client.post(url + "/publish")).status_code == 200
+    new = (await user_client.get(public)).json()["scenes"][0]["image_url"]
+    assert new != media and (await user_client.get(media)).status_code == 404
+    assert (await user_client.get(new)).content == b"0123456789"
+
+
+async def test_gallery_fallback_selection_and_external_url(
+    user_client, db_session, test_user, test_property, store
+):
+    prop = test_property
+    prop.virtual_tour_url = None
+    a, b = [await fixture_tour(db_session, test_user, store, prop.id) for _ in range(2)]
+    path = f"/api/v1/properties/{prop.id}/featured-tour"
+    for tour in (a, b):
+        res = await user_client.post(f"/api/v1/tours/{tour.id}/publish")
+        assert res.status_code == 200, res.text
+        await db_session.refresh(prop)
+        assert prop.virtual_tour_url.endswith(tour.id)
+    assert (await user_client.put(path, json={"tour_id": a.id})).json()["tour_id"] == a.id
+    assert (await user_client.post(f"/api/v1/tours/{a.id}/unpublish")).status_code == 200
+    await db_session.refresh(prop)
+    assert prop.virtual_tour_url.endswith(b.id)
+    prop.virtual_tour_url = "https://tours.360ghar.com.attacker.test/embed/wrong"
+    await db_session.commit()
+    assert (await user_client.put(path, json={"tour_id": b.id})).status_code == 409
+    assert (await user_client.post(f"/api/v1/tours/{b.id}/unpublish")).status_code == 200
+    await db_session.refresh(prop)
+    assert "attacker.test" in prop.virtual_tour_url
+
+
+async def test_recipient_replay_open_and_revoke(user_client, db_session, test_user, store):
+    t = await fixture_tour(db_session, test_user, store)
+    path = f"/api/v1/tours/{t.id}"
+    assert (await user_client.post(path + "/publish")).status_code == 200
+    body = {"request_id": str(uuid4())}
+    links = path + "/share-links"
+    created = await user_client.post(links, json=body)
+    assert created.status_code == 201, created.text
+    data = created.json()
+    assert data == (await user_client.post(links, json=body)).json()
+    html = await user_client.get(data["url"] + "?redirect=https://bad.example")
+    assert html.status_code == 200 and "share_code=" in html.text and "bad.example" not in html.text
+    assert not await db_session.scalar(select(TourShareOpen))
+    public = "/api/v1/public/tours/" + t.id
+    generation = (await user_client.get(public)).json()["release_generation"]
+    event = {
+        "share_code": data["code"],
+        "release_generation": generation,
+        "session_id": "device",
+        "event_type": "session_start",
+    }
+    for _ in range(2):
+        res = await user_client.post(public + "/events", json=event)
+        assert res.status_code == 204, res.text
+    assert (await user_client.get(links)).json()["items"][0]["opens"] == 1
+    assert (await user_client.delete(links + "/" + data["id"])).status_code == 204
+    assert (await user_client.get(data["url"])).status_code == 404
+    assert (await user_client.post(public + "/events", json=event)).status_code == 404
+
+
+async def test_review_fails_closed_and_flags(
+    user_client, db_session, test_user, store, monkeypatch
+):
+    tour = await fixture_tour(db_session, test_user, store)
+    url = f"/api/v1/tours/{tour.id}/publish"
+
+    async def outage(*args):
+        raise TimeoutError
+
+    async def unsafe(*args):
+        return False
+
+    monkeypatch.setattr(delivery, "inspect_images", outage)
+    assert (await user_client.post(url)).status_code == 503
+    monkeypatch.setattr(delivery, "inspect_images", unsafe)
+    assert (await user_client.post(url)).status_code == 409
+    await db_session.refresh(tour)
+    assert tour.status == "draft" and tour.moderation_status == "flagged"
+    assert (await user_client.get(f"/api/v1/public/tours/{tour.id}")).status_code == 404
+
+
+async def test_review_admin_preview_has_no_original_and_no_public_url(
+    admin_client, db_session, test_user, store
+):
+    t = await fixture_tour(db_session, test_user, store)
+    t.moderation_status = "flagged"
+    await db_session.commit()
+    preview = await admin_client.get(f"/api/v1/admin/tours/{t.id}/preview")
+    assert preview.status_code == 200, preview.text
+    assert "no-store" in preview.headers["cache-control"]
+    assert "generated.invalid" not in preview.text and "jobs/" not in preview.text
+    url = preview.json()["scenes"][0]["image_url"]
+    assert (await admin_client.get(url)).content == b"0123456789"
+    assert (await admin_client.get(f"/api/v1/public/tours/{t.id}")).status_code == 404
+
+
+async def test_ledger_read_does_not_issue_grant(admin_client, test_user):
+    path = f"/api/v1/admin/tours/credits/{test_user.id}"
+    assert (await admin_client.get(path + "/ledger")).json()["items"] == []
+    adjustment = await admin_client.post(
+        path + "/adjust", json={"note": "verification", "delta": 5}
+    )
+    assert adjustment.status_code in (200, 201), adjustment.text
+    results = await admin_client.get(path + "/ledger?reason=adjust&include_total=true")
+    assert results.status_code == 200, results.text
+    assert results.json()["total"] == 1 and results.json()["items"][0]["delta"] == 5
+
+
+async def test_blocked_unmanaged_and_nonadmin(
+    user_client, db_session, test_user, store, monkeypatch
+):
+    t = await _tour(db_session, test_user, status=TourStatus.draft)
+    path = f"/api/v1/tours/{t.id}/publish"
+    assert (await user_client.post(path)).json()["error"]["code"] == "TOUR_MEDIA_UNMANAGED"
+    monkeypatch.setattr(settings, "TOUR_RELEASE_MODE", "blocked")
+    assert (await user_client.post(path)).status_code == 503
+    assert (await user_client.get(f"/api/v1/admin/tours/{t.id}/preview")).status_code == 403
+    assert (
+        await user_client.get(f"/api/v1/admin/tours/credits/{test_user.id}/ledger")
+    ).status_code == 403
+
+
+async def test_tiles_explicit_bounds_and_stale_events(user_client, db_session, test_user, store):
+    t = await fixture_tour(db_session, test_user, store)
+    scene = (await db_session.scalars(select(Scene).where(Scene.tour_id == t.id))).first()
+    root = keys.scene_public_base(t.storage_prefix, scene.id, "rev") + "/tiles"
+    await store.put_bytes(
+        store.public_bucket, root + "/0/1_0.jpg", b"tile", content_type="image/jpeg"
+    )
+    scene.assets = {
+        "tiles": {
+            "base_url": store.public_url(root),
+            "levels": [{"cols": 2, "rows": 1, "width": 1024}],
+        }
+    }
+    await db_session.commit()
+    path = f"/api/v1/tours/{t.id}"
+    public = f"/api/v1/public/tours/{t.id}"
+    assert (await user_client.post(path + "/publish")).status_code == 200
+    data = (await user_client.get(public)).json()
+    base = next(s["assets"]["tiles"]["base_url"] for s in data["scenes"] if s["assets"])
+    assert base.endswith("/tiles") and "?" not in base
+    assert (await user_client.get(base + "/0/1_0.jpg")).content == b"tile"
+    assert (await user_client.get(base + "/0/2_0.jpg")).status_code == 404
+    link = await user_client.post(path + "/share-links", json={"request_id": str(uuid4())})
+    assert (await user_client.post(path + "/unpublish")).status_code == 200
+    assert (await user_client.post(path + "/publish")).status_code == 200
+    event = {
+        "event_type": "session_start",
+        "session_id": "stale",
+        "share_code": link.json()["code"],
+        "release_generation": data["release_generation"],
+    }
+    assert (await user_client.post(public + "/events", json=event)).status_code == 404
+    assert (await user_client.get(base + "/0/1_0.jpg")).status_code == 404
+
+
+async def test_lead_rejects_changed_property(
+    user_client, db_session, test_user, test_property, store
+):
+    t = await fixture_tour(db_session, test_user, store, test_property.id)
+    assert (await user_client.post(f"/api/v1/tours/{t.id}/publish")).status_code == 200
+    body = {"tour_id": t.id, "property_id": test_property.id + 1, "phone": "9876543210"}
+    mismatch = await user_client.post("/api/v1/leads", json=body)
+    assert mismatch.status_code == 409, mismatch.text
+
+
+async def test_moderation_approval_requires_current_preview(
+    admin_client, db_session, test_user, store
+):
+    t = await fixture_tour(db_session, test_user, store)
+    t.moderation_status = "flagged"
+    await db_session.commit()
+    path = f"/api/v1/admin/tours/{t.id}"
+    prev = (await admin_client.get(path + "/preview")).json()
+    request = {"action": "approve"}
+    assert (await admin_client.post(path + "/moderation", json=request)).status_code == 409
+    first, second, *_ = list(await db_session.scalars(select(Scene).where(Scene.tour_id == t.id)))
+    first.image_url = second.image_url
+    await db_session.commit()
+    request["expected_review_revision"] = prev["review_revision"]
+    res = await admin_client.post(path + "/moderation", json=request)
+    assert res.status_code == 409, res.text
+    request["expected_review_revision"] = (await admin_client.get(path + "/preview")).json()[
+        "review_revision"
+    ]
+    res = await admin_client.post(path + "/moderation", json=request)
+    assert res.status_code == 200, res.text
+    assert res.json()["moderation_status"] == "approved"

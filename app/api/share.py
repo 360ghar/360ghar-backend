@@ -20,7 +20,7 @@ from sqlalchemy.orm import selectinload
 from app.config import settings
 from app.core.database import get_db
 from app.models.enums import TourStatus, TourVisibility
-from app.models.tours import Scene, Tour
+from app.models.tours import Scene, Tour, TourShareLink
 from app.services.tour.moderation import is_publicly_visible
 
 router = APIRouter()
@@ -51,9 +51,7 @@ def _is_safe_absolute_url(url: str, request: Request | None = None) -> bool:
     # back to matching the current request's own host so redirects still
     # work locally without allowing arbitrary external hosts.
     if request is not None:
-        return parsed.hostname.lower() == (
-            urlparse(str(request.base_url)).hostname or ""
-        ).lower()
+        return parsed.hostname.lower() == (urlparse(str(request.base_url)).hostname or "").lower()
     return False
 
 
@@ -65,7 +63,9 @@ def _get_frontend_base_url(request: Request) -> str:
     )
 
 
-def _render_tour_share(tour: Tour, request: Request, redirect: str | None) -> HTMLResponse:
+def _render_tour_share(
+    tour: Tour, request: Request, redirect: str | None, tracked: str | None = None
+) -> HTMLResponse:
     """Render the OG/Twitter share preview HTML for an already-fetched tour."""
     tour_id = tour.id
     # Ready scenes only: a scene from an uploaded original has image_url "" until it is derived.
@@ -82,12 +82,15 @@ def _render_tour_share(tour: Tour, request: Request, redirect: str | None) -> HT
         or ""
     )
 
+    from app.services.tour.delivery import cover
+
+    image_url = cover(tour, image_url)
     frontend_base = _get_frontend_base_url(request)
     viewer_url = f"{frontend_base}/view/{tour_id}"
 
-    redirect_url = (
-        redirect if redirect and _is_safe_absolute_url(redirect, request) else viewer_url
-    )
+    if tracked:
+        viewer_url += f"?share_code={tracked}"
+    redirect_url = redirect if redirect and _is_safe_absolute_url(redirect, request) else viewer_url
     share_url = str(request.url.replace(query=""))  # never echo ?redirect= into og:url
 
     title_esc = html.escape(title)
@@ -96,9 +99,7 @@ def _render_tour_share(tour: Tour, request: Request, redirect: str | None) -> HT
     viewer_url_esc = html.escape(viewer_url)
     redirect_url_esc = html.escape(redirect_url)
     image_url_esc = html.escape(image_url)
-    og_image_meta = (
-        f'<meta property="og:image" content="{image_url_esc}" />' if image_url else ""
-    )
+    og_image_meta = f'<meta property="og:image" content="{image_url_esc}" />' if image_url else ""
     twitter_image_meta = (
         f'<meta name="twitter:image" content="{image_url_esc}" />' if image_url else ""
     )
@@ -138,7 +139,10 @@ def _render_tour_share(tour: Tour, request: Request, redirect: str | None) -> HT
 </html>
 """
 
-    return HTMLResponse(content=html_doc)
+    return HTMLResponse(
+        content=html_doc,
+        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+    )
 
 
 async def _get_shareable_tour(db: AsyncSession, *criteria: ColumnElement[bool]) -> Tour:
@@ -195,5 +199,11 @@ async def tour_short_link(
     Resolves the short code and renders the same share preview as
     ``/share/tours/{tour_id}``.
     """
+    if len(code) == 32:
+        tracked = select(TourShareLink.tour_id).where(
+            TourShareLink.code == code, TourShareLink.revoked_at.is_(None)
+        )
+        tour = await _get_shareable_tour(db, Tour.id == tracked.scalar_subquery())
+        return _render_tour_share(tour, request, None, tracked=code)
     tour = await _get_shareable_tour(db, Tour.short_code == code)
     return _render_tour_share(tour, request, redirect)

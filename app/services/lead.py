@@ -47,6 +47,10 @@ async def create_lead(db: AsyncSession, data: LeadCreate, user_id: int | None) -
     if data.website:
         logger.info("Lead dropped: honeypot filled")
         return None
+    if data.tour_id is not None:
+        from app.services.tour.publication import check_conversion
+
+        data.property_id = await check_conversion(db, data.tour_id, data.property_id)
     # An id outside BIGINT cannot be bound to the primary key, so it is simply not found.
     if data.property_id is not None and (
         not 0 < data.property_id < 2**63 or await db.get(Property, data.property_id) is None

@@ -78,6 +78,7 @@ class TestGenerateShortCode:
         assert db.execute.await_count == 5
 
 
+@pytest.mark.usefixtures("reviewed_tour")
 class TestPublishAssignsShortCode:
     @pytest.mark.asyncio
     async def test_publish_assigns_short_code_when_missing(self):

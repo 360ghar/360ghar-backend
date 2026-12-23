@@ -102,6 +102,7 @@ async def test_patch_tour_status_is_rejected(user_client, db_session, test_user)
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("reviewed_tour")
 async def test_publish_keeps_unlisted_visibility(user_client, db_session, test_user):
     """be-tours-3: publish does not turn an unlisted tour public."""
     tour = await _tour(
@@ -114,6 +115,7 @@ async def test_publish_keeps_unlisted_visibility(user_client, db_session, test_u
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("reviewed_tour")
 async def test_publish_makes_a_private_tour_public(user_client, db_session, test_user):
     tour = await _tour(
         db_session, test_user, status=TourStatus.draft, visibility=TourVisibility.private

@@ -199,3 +199,7 @@ writes receipts. A hard user delete removes them.
 (`TourLocationSource` with `capture`, `exif` or `owner`). Owner changes
 take precedence. `PlanSource` includes `panoramas`. The string job type
 includes `pano_preprocess`. See `docs/tours-v2.md` for all values.
+
+## Phase 2 publication and revocation
+
+Migration `20261218000000_tour_publication.sql` adds private release state and a purge recheck index to tours. Recipient requests are unique per tour and request UUID. Share opens have a composite primary key on link and session digest. Both new tables use RLS.

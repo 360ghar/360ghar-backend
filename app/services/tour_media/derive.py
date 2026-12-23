@@ -34,6 +34,7 @@ from typing import Any, TypeVar
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select, update
 
+from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.core.logging import get_logger
 from app.models.enums import AIJobType, TourLocationSource, TourUploadKind
@@ -201,6 +202,33 @@ def _cloudinary_variants(
             work.close()
 
 
+def _preview_bytes(image: Image.Image, size: tuple[int, int]) -> bytes:
+    buffer = io.BytesIO()
+    with image.resize(size, Image.Resampling.LANCZOS) as variant:
+        variant.save(buffer, format="JPEG", quality=90)
+    return buffer.getvalue()
+
+
+async def _managed_variants(store: ObjectStore, image: Image.Image, base: str) -> dict[str, Any]:
+    """In gated deployments keep both variants behind the inaccessible origin."""
+    size = fit_within(image.width, image.height, SCENE_WEB_MAX_DIMENSION)
+    small = fit_within(image.width, image.height, 512)
+    web_key, thumb_key = f"{base}/web.jpg", f"{base}/thumb.jpg"
+    await _put_public(
+        store,
+        [
+            (web_key, await in_media_thread(_preview_bytes, image, size)),
+            (thumb_key, await in_media_thread(_preview_bytes, image, small)),
+        ],
+    )
+    return {
+        "web_url": store.public_url(web_key),
+        "thumbnail_url": store.public_url(thumb_key),
+        "web_width": size[0],
+        "web_height": size[1],
+    }
+
+
 async def _put_public(store: ObjectStore, items: list[tuple[str, bytes]]) -> None:
     """Put JPEG files in the public bucket, at most ``UPLOAD_CONCURRENCY`` at a time.
 
@@ -332,7 +360,7 @@ async def _read_original(store: ObjectStore, key: str) -> bytes:
 
 async def _discard_outputs(
     store: ObjectStore,
-    cloudinary: CloudinaryService,
+    cloudinary: CloudinaryService | None,
     *,
     tour_id: str,
     scene_id: str,
@@ -350,6 +378,8 @@ async def _discard_outputs(
         logger.warning(
             "pano_derive: could not delete %s/ in the public bucket", base, exc_info=True
         )
+    if cloudinary is None:
+        return
     folder = f"{CLOUDINARY_ROOT}/tours/{tour_id}/scenes/{scene_id}"
     for public_id in (f"{folder}/web/{rev}_web", f"{folder}/thumbnail/{rev}_thumb"):
         if not await in_media_thread(cloudinary.delete_file, public_id):
@@ -446,6 +476,9 @@ async def _write_scene(
                     if k not in ("covered_yaw_deg", "covered_pitch_deg")
                 }
             apply_scene_updates(scene, {"capture_meta": authoritative})
+        from app.services.tour.publication import invalidate_media
+
+        await invalidate_media(db, scene.tour_id)
         previous = scene.assets or {}
         old_key = (
             (previous.get("original") or {}).get("key") if isinstance(previous, dict) else None
@@ -585,9 +618,15 @@ async def derive_scene_from_image(
     tour_id, prefix = await _load_target(ctx, scene_id, original.key)
     rev = derive_revision(ctx.job_id)
     base = keys.scene_public_base(prefix, scene_id, rev)
-    cloudinary = get_cloudinary_service()
     await _report_progress(ctx, 30)
-    web = await in_media_thread(_cloudinary_variants, cloudinary, image, tour_id, scene_id, rev)
+    if settings.ENVIRONMENT == "production" and not settings.TOUR_MEDIA_ORIGIN_LOCKED:
+        raise NonRetryableJobError("Private delivery origin is not configured.")
+    if settings.TOUR_MEDIA_ORIGIN_LOCKED:
+        cloudinary = None
+        web = await _managed_variants(store, image, base)
+    else:
+        cloudinary = get_cloudinary_service()
+        web = await in_media_thread(_cloudinary_variants, cloudinary, image, tour_id, scene_id, rev)
     await _report_progress(ctx, 40)
     public = await _upload_public_files(ctx, store, image, base, intake.coverage)
     written = await _write_scene(

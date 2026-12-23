@@ -209,9 +209,9 @@ async def test_world_list_cursor_is_bound_to_its_tour(act_as, db_session, test_u
     for _ in range(3):
         response = await client.post(f"/api/v1/tours/{first_tour}/worlds", json=_body())
         assert response.status_code == 201, response.text
-    cursor = (
-        await client.get(f"/api/v1/tours/{first_tour}/worlds", params={"limit": 1})
-    ).json()["next_cursor"]
+    cursor = (await client.get(f"/api/v1/tours/{first_tour}/worlds", params={"limit": 1})).json()[
+        "next_cursor"
+    ]
 
     other = await client.get(f"/api/v1/tours/{other_tour}/worlds", params={"cursor": cursor})
 
@@ -320,6 +320,7 @@ async def test_public_tour_lists_ready_worlds_only(act_as, db_session, test_user
     assert all("job_id" in w for w in owner.json()["worlds"])
 
 
+@pytest.mark.usefixtures("reviewed_tour")
 async def test_publish_with_only_ready_world(act_as, db_session, test_user):
     client, switch = act_as
     tour_id = await _tour(db_session, test_user)

@@ -845,6 +845,7 @@ class PublicScene(BaseModel):
     room_key: str | None = None
     # No original (private bucket key) and no capture_meta for viewers.
     assets: Annotated[PublicSceneAssets | None, read_json(PublicSceneAssets)] = None
+    verified_capture: bool = False
     provenance: SceneProvenance | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime
@@ -1064,6 +1065,25 @@ class TourWithScenes(Tour):
         return _main_scene_id(self.scenes)
 
 
+class PublicPlanRoom(BaseModel):
+    id: str
+    polygon: list[tuple[float, float]]
+
+
+class PublicPlanWall(BaseModel):
+    a: tuple[float, float]
+    b: tuple[float, float]
+
+
+class PublicPlanModel(BaseModel):
+    floor_index: int
+    verified: bool
+    units: Literal["m"] = "m"
+    north_deg: float | None
+    rooms: list[PublicPlanRoom]
+    walls: list[PublicPlanWall]
+
+
 class PublicTourWithScenes(TourCore):
     """Public tour detail. Same as TourWithScenes, without the owner's user_id.
 
@@ -1072,6 +1092,8 @@ class PublicTourWithScenes(TourCore):
     worlds only, without job_id.
     """
 
+    release_generation: str | None = None
+    plan_models: list[PublicPlanModel] = Field(default_factory=list)
     scenes: list[PublicScene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
     worlds: list[PublicTourWorld] = Field(default_factory=list)
@@ -1107,6 +1129,8 @@ class DailyView(BaseModel):
 class TourEventPayload(WriteModel):
     """Body for POST /public/tours/{id}/events."""
 
+    share_code: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{32}$")
+    release_generation: str | None = Field(None, max_length=36)
     event_type: ViewerEventType
     scene_id: str | None = Field(default=None, max_length=36)
     hotspot_id: str | None = Field(default=None, max_length=36)
@@ -1593,6 +1617,8 @@ GPU_RESULT_JOB_TYPES = (
 
 
 AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
+    AIJobType.floorplan_parse.value: PlanModelResponse,
+    AIJobType.building_massing.value: GpuJobResult,
     AIJobType.generate_tour.value: TourGenerationResult,
     AIJobType.optimize_tour.value: OptimizeTourResult,
     AIJobType.analyze_floor_plan.value: FloorPlanAnalysisResult,

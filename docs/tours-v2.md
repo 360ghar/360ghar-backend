@@ -1340,3 +1340,19 @@ uploads, bucket CORS, the `media.360ghar.com` domain), live Cloudinary upload
 and delete, the Railway worker service and its deploy, hosted Supabase
 migrations, deep links on devices, live Agnes calls, and the browser render of
 the tiles. The plan lists each one with its reason.
+
+## Phase 2 publication and revocation
+
+### Cutover
+
+Apply migration `20261218000000_tour_publication.sql` before deploying web and worker. Drain old writers and cached public responses. Keep `TOUR_RELEASE_MODE=blocked` during the rollout. Set `PUBLIC_BASE_URL` to the API origin. Disable anonymous reads of both storage buckets, including custom-domain and development endpoints, invalidate previously cached renditions and test old URLs anonymously. Keep `R2_PUBLIC_BASE_URL` as the logical rendition prefix. Only then set `TOUR_MEDIA_ORIGIN_LOCKED=true` on both processes. Verify the vision provider and explicit moderation path before setting `TOUR_RELEASE_MODE=review_required`. Test publication, unpublish, rejection and republish against disposable owned media before launch. Roll back by blocking new releases and keeping origins locked.
+
+External URLs require managed re-upload. Neither app revocation nor a database migration retracts third-party assets, downloaded copies, old public CDN links or an in-flight transfer. Retire historical Cloudinary URLs at the origin and invalidate caches separately. Existing production tours lacking a release need review and republishing. A new deployment should prepare this migration before traffic moves.
+
+### Behavior
+
+Publishing a managed panorama sends only its web rendition to vision review. A timeout or malformed result blocks publication. A flagged or world-only draft requires human review. Admin clients GET `/admin/tours/{id}/preview` and submit its `review_revision` as `expected_review_revision` with approval. Refresh the preview on 409. The owner publishes the approved draft. Authenticated preview requests require a bearer token, including media requests. The public stream checks publication, visibility, moderation, manifest and generation on every request. It accepts one byte range. Unpublish retires that generation. Republish creates a new one. A copied tour has its own release even when the objects are shared. A published public tour replaces a managed gallery selection until the next explicit selection. External gallery URLs remain untouched.
+
+The recipient link API uses an opaque code and a per-tour request UUID. Count a matching session start once per link and session digest. A link is attribution, never an authorization credential. Optional tour IDs on lead, booking and visit requests are checked against the current property. The public minimap strips measurements and provenance not in the viewer allowlist. The verified capture signal stays false until there is trusted evidence.
+
+Run `pytest tests/api/test_publication_v2.py tests/integration/tour_queue/test_publication_races.py tests/unit/services/tour_media/test_purge.py` against a disposable local database. These tests simulate the provider and storage. They cannot verify deployed origin ACLs, purge propagation or provider safety.

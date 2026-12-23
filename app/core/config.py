@@ -366,6 +366,9 @@ class Settings(BaseSettings):
     TOUR_POSE_PROVIDER: Literal["disabled", "fake", "panovggt"] = "disabled"
     TOUR_DEPTH_PROVIDER: Literal["disabled", "fake", "da2"] = "disabled"
     TOUR_PRIVACY_DETECTOR: Literal["cpu", "egoblur", "fake", "disabled"] = "cpu"
+    TOUR_RELEASE_MODE: Literal["blocked", "review_required"] = "blocked"
+    TOUR_MEDIA_ORIGIN_LOCKED: bool = False
+    TOUR_PUBLISH_REVIEW_TIMEOUT_SECONDS: int = Field(default=45, ge=1, le=180)
     TOUR_FACE_DETECTOR_MODEL_PATH: str = ""
     TOUR_CAMERA_HEIGHT_M: float = Field(default=1.5, gt=0, le=20, allow_inf_nan=False)
 

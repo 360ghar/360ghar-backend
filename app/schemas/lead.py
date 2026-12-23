@@ -25,6 +25,7 @@ def normalize_mobile(value: str) -> str:
 
 
 class LeadCreate(WriteModel):
+    tour_id: str | None = Field(default=None, min_length=1, max_length=36)
     property_id: int | None = None
     name: str | None = Field(None, max_length=100)
     phone: str

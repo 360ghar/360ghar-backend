@@ -155,3 +155,7 @@ The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` template
 Set `CRM_EVENTS_ENABLED=false` to discard incoming client telemetry without affecting authentication or historical reporting. The default is true.
 
 `DESIGN_EVENTS_ENABLED` defaults to true. Disable it to stop Design Studio outcome logging.
+
+## Phase 2 publication and revocation
+
+Set `TOUR_RELEASE_MODE=review_required` only after `TOUR_MEDIA_ORIGIN_LOCKED=true`, a configured `PUBLIC_BASE_URL`, cache invalidation and verified private storage. The default blocks publication. `TOUR_PUBLISH_REVIEW_TIMEOUT_SECONDS` bounds vision review.

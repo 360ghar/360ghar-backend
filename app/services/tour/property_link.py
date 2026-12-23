@@ -6,12 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
-    PropertyNotFoundException,
-    PropertyOwnershipError,
     TourNotFoundException,
 )
-from app.models.properties import Property
 from app.models.tours import Tour
+from app.services.tour.publication import sync_gallery
 
 
 async def set_tour_property(
@@ -24,15 +22,9 @@ async def set_tour_property(
     tour = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
     if tour is None:
         raise TourNotFoundException()
-    if property_id is not None:
-        owner = await db.scalar(
-            select(Property.owner_id).where(Property.id == property_id).with_for_update()
-        )
-        if owner is None:
-            raise PropertyNotFoundException()
-        if owner != tour.user_id and not is_admin:
-            raise PropertyOwnershipError(detail="You can only link a tour to your own property")
+    old_id = tour.property_id
     tour.property_id = property_id
+    await sync_gallery(db, tour, old_id, allow_admin=is_admin, relink=True)
     await db.commit()
     await db.refresh(tour)
     return tour

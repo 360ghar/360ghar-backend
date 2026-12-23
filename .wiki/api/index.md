@@ -114,3 +114,7 @@ The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry 
 | POST | `/tours/{tour_id}/scene-positions/confirm` | Confirm positions after review |
 | POST | `/ai/tours/{tour_id}/assemble` | 202. A `generate_tour` job for assembly v2 |
 | PUT | `/tours/{tour_id}/property` | Owner or admin can link or unlink a property |
+
+## Phase 2 publication and revocation
+
+Use PUT `/properties/{id}/featured-tour` to select a public tour. Owners manage `/tours/{id}/share-links`. Admins read `/admin/tours/{id}/preview` and `/admin/tours/credits/{user_id}/ledger`. All paths use the v1 prefix.

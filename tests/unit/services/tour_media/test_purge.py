@@ -739,3 +739,34 @@ def test_tour_media_package_exports():
     import app.services.tour_media as package
 
     assert package.purge_tour_media is purge_tour_media
+
+
+async def test_last_scene_removed_requeues_source_once(
+    db_session, test_user, test_user_2, store, cloudinary
+):
+    source = await _tour(db_session, test_user, prefix=P_SOURCE, deleted=True)
+    await _fill(store, P_SOURCE)
+    shared = f"{MEDIA}/t/{P_SOURCE}/scenes/s/r/vr.jpg"
+    copies = [await _tour(db_session, test_user) for _ in range(2)]
+    copies_scenes = [await _scene(db_session, t, vr_url=shared) for t in copies]
+    foreign = await _tour(db_session, test_user_2)
+    await _scene(db_session, foreign, vr_url=shared)
+    initial = await purge_tour_media(_ctx(source.id, P_SOURCE))
+    assert initial["r2_skipped_reason"] == "referenced_by_live_tour"
+    await db_session.refresh(source)
+    assert source.purge_recheck_at is not None
+    await db_session.delete(copies_scenes[0])
+    await db_session.commit()
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+    # The copy itself remains live. Replacing the last asset releases the source.
+    copies_scenes[1].vr_url = None
+    source.purge_recheck_at = _now()
+    await db_session.commit()
+    assert await purge.reconcile_deferred_purges(db_session) == 1
+    source.purge_recheck_at = _now()
+    await db_session.commit()
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+    result = await purge_tour_media(_ctx(source.id, P_SOURCE))
+    assert result["r2_private_deleted"] == 2 and result["r2_public_deleted"] == 1
+    await db_session.refresh(source)
+    assert source.purge_recheck_at is None

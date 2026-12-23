@@ -184,6 +184,7 @@ async def test_public_scenes_list_uses_the_public_scene_shape(guest_client, db_s
 
 # Review item 8 and 9: the visibility rules hold across publish, unpublish and duplicate.
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("reviewed_tour")
 async def test_unlisted_tour_stays_unlisted_through_unpublish_and_publish(
     user_client, db_session, test_user
 ):

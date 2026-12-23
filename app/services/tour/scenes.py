@@ -37,6 +37,7 @@ from app.services.tour.helpers import (
     drop_keys,
     merge_json,
 )
+from app.services.tour.publication import invalidate_media
 from app.services.tour.tours import get_tour
 from app.utils.validators import ValidationUtils
 
@@ -163,6 +164,7 @@ async def create_scene(db: AsyncSession, tour_id: str, user_id: int, data: Scene
         capture_meta=data.capture_meta,
     )
 
+    await invalidate_media(db, tour.id)
     db.add(scene)
     await db.commit()
 
@@ -189,6 +191,8 @@ async def update_scene(db: AsyncSession, scene_id: str, user_id: int, data: Scen
     _ensure_scene_ownership(scene, user_id, "update")
 
     update_data = data.model_dump(exclude_unset=True)
+    if {"image_url", "thumbnail_url"} & update_data.keys():
+        await invalidate_media(db, scene.tour_id)
     # thumbnail_url, assets and vr_url were made from the old image; a client
     # would show the old panorama. A thumbnail_url in the body is set below.
     if "image_url" in update_data and update_data["image_url"] != scene.image_url:
@@ -231,6 +235,7 @@ async def delete_scene(db: AsyncSession, scene_id: str, user_id: int) -> bool:
     scene = await get_scene(db, scene_id, user_id)
     _ensure_scene_ownership(scene, user_id, "delete")
 
+    await invalidate_media(db, scene.tour_id)
     # Links from other scenes to this scene are dead once it is gone; remove them.
     await db.execute(delete(Hotspot).where(Hotspot.target_scene_id == scene_id))
     await db.delete(scene)

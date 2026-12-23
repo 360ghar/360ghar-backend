@@ -47,7 +47,13 @@ async def list_floor_plans(
         limit=page.limit,
         include_total=page.include_total,
     )
-    return build_cursor_page(items, limit=page.limit, next_payload=next_payload, total=total)
+    from app.services.tour.delivery import for_public
+
+    tour = await tour_service.get_tour(db, tour_id, current_user.id, include_scenes=False)
+    models = [FloorPlanResponse.model_validate(item) for item in items]
+    if tour.user_id != current_user.id:
+        models = [for_public(tour, item) for item in models]
+    return build_cursor_page(models, limit=page.limit, next_payload=next_payload, total=total)
 
 
 @router.post(

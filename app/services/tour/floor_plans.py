@@ -110,6 +110,9 @@ async def create_floor_plan(
         markers=markers_data,
     )
 
+    from app.services.tour.publication import invalidate_media
+
+    await invalidate_media(db, tour_id)
     db.add(floor_plan)
     await db.commit()
     await db.refresh(floor_plan)
@@ -129,6 +132,10 @@ async def update_floor_plan(
     floor_plan = await get_floor_plan(db, floor_plan_id, user_id, tour_id=tour_id)
 
     update_data = data.model_dump(exclude_unset=True)
+    if "image_url" in update_data:
+        from app.services.tour.publication import invalidate_media
+
+        await invalidate_media(db, floor_plan.tour_id)
     for field, value in update_data.items():
         if (
             field == "image_url"
@@ -175,6 +182,9 @@ async def delete_floor_plan(
     """Delete a floor plan."""
     floor_plan = await get_floor_plan(db, floor_plan_id, user_id, tour_id=tour_id)
 
+    from app.services.tour.publication import invalidate_media
+
+    await invalidate_media(db, floor_plan.tour_id)
     await db.delete(floor_plan)
     await db.commit()
 

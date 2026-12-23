@@ -122,9 +122,7 @@ class TestShortLink:
     async def test_evil_redirect_is_ignored(self, guest_client, db_session, test_user):
         tour = await _make_tour(db_session, test_user, short_code="safe01")
 
-        response = await guest_client.get(
-            "/v/safe01?redirect=https://evil.example.com/phish"
-        )
+        response = await guest_client.get("/v/safe01?redirect=https://evil.example.com/phish")
 
         assert response.status_code == 200
         assert "evil.example.com" not in response.text
@@ -133,6 +131,7 @@ class TestShortLink:
 
 class TestPublishAssignsShortCode:
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("reviewed_tour")
     async def test_publish_sets_short_code_and_republish_keeps_it(
         self, user_client, db_session, test_user
     ):

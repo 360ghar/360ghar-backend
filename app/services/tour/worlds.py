@@ -139,6 +139,9 @@ async def create_world(
         provenance=data.provenance,
         status=data.status,
     )
+    from app.services.tour.publication import invalidate_media
+
+    await invalidate_media(db, tour_id)
     db.add(world)
     await db.commit()
     await db.refresh(world)
@@ -173,6 +176,9 @@ async def delete_world(db: AsyncSession, tour_id: str, world_id: str, user_id: i
             except NotFoundException:
                 logger.warning("Build job %s of world %s is not the caller's", job_id[0], world_id)
 
+    from app.services.tour.publication import invalidate_media
+
+    await invalidate_media(db, tour_id)
     await db.execute(
         delete(TourWorld).where(TourWorld.id == world_id, TourWorld.tour_id == tour_id)
     )

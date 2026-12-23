@@ -1,6 +1,10 @@
 # 360 Tours v2 Phase 2 backend contract proposal
 
-**Planning only.** The source baseline is 360ghar-backend PR #68 at `c414693`. No proposed route, field, job or setting below is live. Wait for the approved Phase 1 merges and verification before starting Phase 2 changes. Refresh the baseline from main and ask for the branch decision if it is still open. Copy the reviewed plan into `docs/superpowers/plans/` in the approved branch. Assign one independent plan critic and address each finding before implementation. Use one backend writer.
+## Implementation status
+
+The local Phase 2 implementation supersedes the proposed routes below where they differ. The deployment gates remain closed. Review runs synchronously with a timeout, outside the tour lock. The service checks a fresh media snapshot under lock before release. Human approvals use the revision returned by the authenticated preview. Managed originals remain private. An authenticated or generation-scoped proxy serves the final renditions. Deletion retains a durable retry marker on the source tour until same-owner references disappear. See [rollout and verification](../../tours-v2.md#phase-2-publication-and-revocation) for operational requirements and unresolved external dependencies.
+
+## Original baseline
 
 Sources are the user brief §§4–9, the approved 2026-12-15 design WS0, WS3, WS6 and order of work, research appendix E, `AGENTS.md`, `docs/contribution-contract.md` and `docs/tours-v2.md`. This phase covers publication, viewer data, sharing, leads, visits, moderation, ledger reads, review preview and deletion. Keep guide, Vastu and other later WS6 features in their assigned phases.
 

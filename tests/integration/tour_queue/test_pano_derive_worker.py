@@ -355,6 +355,7 @@ async def test_worker_preprocesses_then_derives_by_default(
 
 
 @pytest.mark.parametrize("cleared", [True, False])
+@pytest.mark.usefixtures("reviewed_tour")
 async def test_unfinished_copy_honors_owner_location_before_deriving_exif(
     committed_session_factory,
     committed_user,

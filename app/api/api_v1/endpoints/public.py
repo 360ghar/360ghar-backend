@@ -178,6 +178,11 @@ async def get_public_tour_scenes(
     public_items = [
         tour_service.active_hotspots_only(PublicScene.model_validate(item)) for item in items
     ]
+    if public_items:
+        from app.services.tour.delivery import for_public
+
+        tour = await _get_public_tour(db, tour_id)
+        public_items = [for_public(tour, s) for s in public_items]
     return build_cursor_page(public_items, limit=page.limit, next_payload=next_payload, total=total)
 
 
@@ -217,6 +222,13 @@ async def track_tour_event(
     user_agent = request.headers.get("user-agent", "")
     session_id = _viewer_session(request, payload.session_id)
     event_type = payload.event_type.value
+    if payload.share_code and event_type == "session_start" and payload.session_id:
+        from app.services.tour.sharing import record_open
+
+        await record_open(
+            db, tour.id, payload.share_code, payload.release_generation, payload.session_id
+        )
+        event_data.pop("referrer", None)
 
     try:
         if await tour_service.is_repeat_viewer_event(

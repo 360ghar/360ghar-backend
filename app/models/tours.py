@@ -62,6 +62,11 @@ class Tour(Base):
     __tablename__ = "tours"
     __table_args__ = (
         Index("idx_tours_user_id", "user_id"),
+        Index(
+            "idx_tours_purge_recheck",
+            "purge_recheck_at",
+            postgresql_where=text("purge_recheck_at IS NOT NULL"),
+        ),
         Index("idx_tours_status", "status"),
         Index("idx_tours_user_status", "user_id", "status"),
         # Mirrors supabase/migrations/20261027000000_tour_property_link.sql.
@@ -126,6 +131,11 @@ class Tour(Base):
     )
     # Random R2 key prefix (24 hex characters). Set once on first use; never changes.
     storage_prefix: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    purge_recheck_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    generated_media: Mapped[dict | None] = mapped_column(JSONB)
+    release_generation: Mapped[str | None] = mapped_column(String(36))
+    release_manifest: Mapped[dict | None] = mapped_column(JSONB)
+    reviewed_digest: Mapped[str | None] = mapped_column(String(64))
     moderation_status: Mapped[TourModerationStatus] = mapped_column(
         db_enum(TourModerationStatus, "tour_moderation_status"),
         default=TourModerationStatus.none,
@@ -542,3 +552,27 @@ class TourLike(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class TourShareLink(Base):
+    """One opaque recipient link. No contact details are stored."""
+
+    __tablename__ = "tour_share_links"
+    __table_args__ = (Index("uq_tour_share_request", "tour_id", "request_id", unique=True),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    tour_id: Mapped[str] = mapped_column(String(36), ForeignKey("tours.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    request_id: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TourShareOpen(Base):
+    """Deduplicate opens with a per-link digest, never a raw viewer identifier."""
+
+    __tablename__ = "tour_share_opens"
+    link_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tour_share_links.id", ondelete="CASCADE"), primary_key=True
+    )
+    session_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

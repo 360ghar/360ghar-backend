@@ -58,8 +58,12 @@ async def list_tour_worlds(
         page.limit,
         include_total=page.include_total,
     )
+    from app.services.tour.delivery import owner_page
+
     return build_cursor_page(
-        [TourWorld.model_validate(world) for world in items],
+        await owner_page(
+            db, tour_id, current_user.id, [TourWorld.model_validate(world) for world in items]
+        ),
         limit=page.limit,
         next_payload=next_payload,
         total=total,

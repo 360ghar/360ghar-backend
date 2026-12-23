@@ -429,6 +429,7 @@ async def test_v2_form_hotspot_controls_are_atomic(db_session, test_user, media,
     assert result["assembly"]["hotspots"]["created"] == len(expected)
 
 
+@pytest.mark.usefixtures("reviewed_tour")
 async def test_v2_assembly_result_reflects_the_owner_tour(
     db_session, test_user, test_property, media
 ):

@@ -24,13 +24,15 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Iterable, Sequence
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Select, String, Text, cast, select
+from sqlalchemy import Select, String, Text, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_bg_session_factory
 from app.core.logging import get_logger
+from app.core.utils import utc_now
 from app.models.enums import AIJobStatus, AIJobType
 from app.models.tour_v2 import TourWorld
 from app.models.tours import AIJob, FloorPlan, Scene, Tour
@@ -89,6 +91,10 @@ async def _tour_media_refs(db: AsyncSession, tour_ids: Sequence[str]) -> list[st
             select(cast(column, String)).where(tour_column.in_(tour_ids), column.is_not(None))
         )
         refs.extend(value for value in rows.scalars() if value)
+    for registry in await db.scalars(
+        select(Tour.generated_media).where(Tour.id.in_(tour_ids), Tour.generated_media.is_not(None))
+    ):
+        refs.extend(key for url, key in (registry or {}).items() if any(url in ref for ref in refs))
     return refs
 
 
@@ -111,6 +117,19 @@ async def _live_tour_uses(
         query = query.where(Tour.deleted_at.is_(None), Tour.user_id == owner_id).limit(1)
         if (await db.execute(query)).first() is not None:
             return True
+    # Registries can outlive a removed world. Count only URLs still in use.
+    if needle.startswith("t/"):
+        matching = await db.scalars(
+            select(Tour.id).where(
+                Tour.id != tour_id,
+                Tour.user_id == owner_id,
+                Tour.deleted_at.is_(None),
+                cast(Tour.generated_media, Text).contains(needle, autoescape=True),
+            )
+        )
+        for candidate in matching:
+            if any(needle in ref for ref in await _tour_media_refs(db, [candidate])):
+                return True
     return False
 
 
@@ -179,11 +198,13 @@ async def _queue_cascade(db: AsyncSession, tour_ids: set[str], owner_id: int | N
     for other_id in sorted(tour_ids):
         row = (
             await db.execute(
-                select(Tour.user_id, Tour.storage_prefix).where(
+                select(Tour.user_id, Tour.storage_prefix)
+                .where(
                     Tour.id == other_id,
                     Tour.user_id == owner_id,
                     Tour.deleted_at.is_not(None),
                 )
+                .with_for_update()
             )
         ).one_or_none()
         if row is None or not await _needs_new_purge(db, other_id):
@@ -260,6 +281,8 @@ async def _purge(
         result.r2_skipped_reason = NO_STORAGE_PREFIX
     elif await _live_tour_uses(db, tour_id, owner_id, keys.tour_root(prefix)):
         result.r2_skipped_reason = REFERENCED_BY_LIVE_TOUR
+    if REFERENCED_BY_LIVE_TOUR in (result.cloudinary_skipped_reason, result.r2_skipped_reason):
+        await db.execute(update(Tour).where(Tour.id == tour_id).values(purge_recheck_at=utc_now()))
     # End the read transaction: the deletes below are network calls, and the
     # session must not hold a connection while they run.
     await db.commit()
@@ -279,6 +302,8 @@ async def _purge(
         result.r2_private_deleted = await store.delete_prefix(store.private_bucket, root)
         result.r2_public_deleted = await store.delete_prefix(store.public_bucket, root)
 
+    if REFERENCED_BY_LIVE_TOUR not in (result.cloudinary_skipped_reason, result.r2_skipped_reason):
+        await db.execute(update(Tour).where(Tour.id == tour_id).values(purge_recheck_at=None))
     queued = await _queue_cascade(db, others, owner_id)
     logger.info(
         "Media purge of tour %s: r2 %d+%d (%s), cloudinary %d (%s), cascade %s",
@@ -302,3 +327,44 @@ __all__ = [
     "enqueue_media_purge",
     "purge_tour_media",
 ]
+
+
+async def reconcile_deferred_purges(db: AsyncSession, *, batch: int = 8) -> int:
+    """Revisit skipped sources independently of copies' current metadata.
+
+    The marker survives concurrent removals, a crash before job finalization and
+    worker restarts. A retry rechecks both guards before any storage deletion.
+    """
+    now = utc_now()
+    sources = list(
+        await db.scalars(
+            select(Tour)
+            .where(Tour.deleted_at.is_not(None), Tour.purge_recheck_at <= now)
+            .order_by(Tour.purge_recheck_at, Tour.id)
+            .limit(batch)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    queued = 0
+    for source in sources:
+        source.purge_recheck_at = now + timedelta(minutes=5)
+        if not await _needs_new_purge(db, source.id):
+            continue
+        if await _live_tour_uses(db, source.id, source.user_id, _cloudinary_needle(source.id)):
+            continue
+        if source.storage_prefix and await _live_tour_uses(
+            db, source.id, source.user_id, keys.tour_root(source.storage_prefix)
+        ):
+            continue
+        await enqueue_job(
+            db,
+            user_id=source.user_id,
+            job_type=AIJobType.tour_media_purge,
+            tour_id=source.id,
+            payload={"tour_id": source.id, "storage_prefix": source.storage_prefix},
+            charge=False,
+            commit=False,
+        )
+        queued += 1
+    await db.commit()
+    return queued

@@ -167,3 +167,7 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 ### Staff operations
 
 `app/services/operations.py` resolves staff permissions, enforces record scope, reads the operations views and commits work changes with their audit records. It also dispatches scheduled campaigns and records Design Studio outcomes. The portal uses bounded offset pages of up to 100 rows. The service binds user filters and selects SQL fragments from fixed mappings.
+
+## Phase 2 publication and revocation
+
+`tour.publication` serializes gallery changes and validates conversion attribution. `tour.delivery` handles review and generation-scoped streaming. `tour.sharing` serializes recipient opens and revocation.

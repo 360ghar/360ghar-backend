@@ -168,3 +168,7 @@ The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry 
 - `tour_media/intake.py` and `intake_service.py` check photos. `preprocess.py`, `preprocess_ops.py` and `providers/` handle blur, level, nadir and depth before derivation.
 - `tour/locations.py`, `positions.py` and `property_link.py` apply owner edits.
 - `tour_ai/assembly.py` uses `geometry_links.py` or the doorway graph. `assembly_eval.py` scores labelled samples offline.
+
+## Phase 2 publication and revocation
+
+Publishing creates a revocable release after review. Only a public release can be featured. Unlisted tours require a direct link. Recipient links count unique session starts. The API rejects stale human approval with 409. See `docs/tours-v2.md` for the required origin lockdown.

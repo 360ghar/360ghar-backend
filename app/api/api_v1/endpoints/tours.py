@@ -298,7 +298,13 @@ async def list_scenes(
     if scenes:
         tour = await tour_service.get_tour(db, tour_id, current_user.id, include_scenes=False)
         if tour.user_id != current_user.id:
-            scenes = [tour_service.scene_for_non_owner(scene) for scene in scenes]
+            from app.services.tour.delivery import for_public
+
+            scenes = [for_public(tour, tour_service.scene_for_non_owner(scene)) for scene in scenes]
+        else:
+            from app.services.tour.delivery import owner_page
+
+            scenes = await owner_page(db, tour_id, current_user.id, scenes)
     return build_cursor_page(scenes, limit=page.limit, next_payload=next_payload, total=total)
 
 
