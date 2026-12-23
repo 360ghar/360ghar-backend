@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 import uuid as _uuid
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, WebSocket, status
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -359,3 +359,11 @@ async def unlike_tour(
 
     count = (await db.execute(select(Tour.like_count).where(Tour.id == tour_pk))).scalar_one()
     return TourLikeCount(like_count=int(count or 0))
+
+
+@router.websocket("/tours/{tour_id}/co-view")
+async def co_view(websocket: WebSocket, tour_id: str) -> None:
+    """Owner and invited viewers authenticate with the first frame only."""
+    from app.services.tour.co_view import serve
+
+    await serve(websocket, tour_id, get_client_ip(websocket))  # type: ignore[arg-type]
