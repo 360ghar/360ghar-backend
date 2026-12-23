@@ -5,6 +5,7 @@ import math
 import sys
 from pathlib import Path
 
+import _cycles
 import bpy
 
 root = Path(sys.argv[sys.argv.index("--") + 1])
@@ -24,7 +25,8 @@ scene = bpy.context.scene
 scene.render.engine = "CYCLES"
 scene.cycles.samples = 2 if preview else 24
 scene.cycles.max_bounces = 3
-scene.cycles.use_denoising = not preview
+# Distro builds can omit OIDN. Requesting it makes Cycles fail after rendering.
+scene.cycles.use_denoising = not preview and bool(getattr(_cycles, "with_openimagedenoise", False))
 scene.render.use_persistent_data = True
 scene.render.resolution_percentage = 100
 scene.render.resolution_x = 512 if preview else 8192
