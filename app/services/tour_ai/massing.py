@@ -218,6 +218,17 @@ def road_strips(data: dict[str, Any], body: Massing) -> list[list[Point]]:
     return strips
 
 
+def _pin_distance(a: Point, b: Point) -> float:
+    """Distance from the pin at the local origin to the nearest point on a wall."""
+    x, z = a
+    dx, dz = b[0] - x, b[1] - z
+    length_sq = dx * dx + dz * dz
+    if not length_sq:
+        return math.hypot(x, z)
+    t = max(0.0, min(1.0, -(x * dx + z * dz) / length_sq))
+    return math.hypot(x + t * dx, z + t * dz)
+
+
 def footprints(data: dict[str, Any], body: Massing) -> list[tuple[list[Point], float | None]]:
     buildings: list[tuple[list[Point], float | None]] = []
     for way in data.get("elements", [])[:200]:
@@ -251,7 +262,7 @@ def footprints(data: dict[str, Any], body: Massing) -> list[tuple[list[Point], f
             for (x, y), (u, v) in edges(poly)
             if (y > 0) != (v > 0) and x - y * (u - x) / (v - y) > 0
         )
-        return 0.0 if hits % 2 else min(math.hypot(*p) for p in poly)
+        return 0.0 if hits % 2 else min(_pin_distance(a, b) for a, b in edges(poly))
 
     ordered = sorted(buildings, key=dist)
     return ordered if ordered and dist(ordered[0]) <= 12 else []

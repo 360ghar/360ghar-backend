@@ -72,3 +72,22 @@ def test_road_context_clips_crossing_segments_and_bounds_output():
     assert min(x for x, z in strips[0]) < -290
     many = way([(i % 30, 0) for i in range(130)], highway="residential")
     assert len(massing.road_strips({"elements": [many] * 300}, SHAPE)) == 2048
+
+
+def test_select_nearest_wall_even_if_the_pin_is_far_from_every_corner():
+    tower = way([(1, -16), (10, -16), (10, 16), (1, 16), (1, -16)], building="yes", height=27)
+    smaller = way([(-8, -2), (-14, -2), (-14, 2), (-8, 2), (-8, -2)], building="yes", height=9)
+    inner = way([(-1, -1), (0.5, -1), (0.5, 1), (-1, 1), (-1, -1)], building="yes", height=6)
+    for ways, heights in [
+        ([tower], [27]),
+        ([smaller, tower], [27, 9]),
+        ([tower, smaller, inner], [6, 27, 9]),
+    ]:
+        assert [h for _, h in massing.footprints({"elements": ways}, SHAPE)] == heights
+
+
+def test_distance_uses_the_segment_and_not_its_extension():
+    remote = way([(1, 13), (12, 13), (12, 30), (1, 30), (1, 13)], building="yes")
+    diagonal = way([(14, -6), (-6, 14), (-4, 16), (16, -4), (14, -6)], building="yes", height=21)
+    assert massing.footprints({"elements": [remote]}, SHAPE) == []
+    assert [h for _, h in massing.footprints({"elements": [remote, diagonal]}, SHAPE)] == [21, None]
