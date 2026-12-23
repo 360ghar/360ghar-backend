@@ -19,6 +19,21 @@ from tours360_gpu.contract import GpuJobRequest, GpuResult
 from tours360_gpu.handlers import JobFailure
 
 
+def viewer_depth(path: Path) -> None:
+    """Decimate an 8K Cycles Z pass to the viewer's bounded 16-bit PNG.
+
+    Keep one centre sample per 4x4 cell. Interpolation would turn zeros
+    (invalid rays) or foreground edges into fictitious measurements.
+    """
+    import cv2
+
+    depth = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if depth is None or depth.shape != (4096, 8192) or depth.dtype.name != "uint16":
+        raise JobFailure("internal", "Unexpected radial depth map", retryable=False)
+    if not cv2.imwrite(str(path), depth[2::4, 2::4]):
+        raise JobFailure("internal", "Cannot encode radial depth map", retryable=False)
+
+
 class Tools:
     def __init__(self, root: Path, timeout_s: int):
         self.root = root
@@ -79,6 +94,8 @@ class Tools:
         if b"KHR_draco_mesh_compression" not in (self.root / "world.glb").read_bytes():
             raise JobFailure("internal", "Missing mesh compression", retryable=False)
         for i in range(len(params["cameras"])):
+            if not preview:
+                viewer_depth(self.root / f"depth-{i}.png")
             self.run(
                 "ffmpeg",
                 "-loglevel",
