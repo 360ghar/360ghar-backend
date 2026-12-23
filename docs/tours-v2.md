@@ -1386,6 +1386,10 @@ The video worker checks the stored version and reads with If-Match. It exports a
 
 The new credit costs in `app/services/tour_credits/costs.py` are provisional. The release owner must confirm pricing before live use. Before enabling Atlas, configure `WORLD_PROVIDER=atlas`, `ATLAS_PAID_NO_TRAINING=true`, `ATLAS_API_KEY` and `ATLAS_DOWNLOAD_HOSTS`. A flag alone does not change a provider agreement. The worker must have access to the approved privacy detector. Keep the direct media origin locked.
 
+The Atlas adapter requests one draft with 500,000 splats. Verify that the paid account supports this target before enabling it. Restyle requests use 1,280 × 720 frames and omit depth confidence maps for Chisel. Each operation requests provider cleanup. Confirm the provider retention policy separately. The adapter copies the result into owner storage. It accepts a single gzip member for SPZ versions 1 to 3 or a complete set of Zstandard streams for version 4. Unsupported extensions, truncated streams and results over 500,000 splats fail validation before the draft can become ready.
+
+A phone track must match the source video timestamps. Missing or repeated measurements, a difference above 10 ms, insufficient motion or poor image support stop tracked reconstruction. The worker does not silently discard a submitted track. A clip without a track follows the uncalibrated path. Do not promise metric measurements for an unscaled reconstruction.
+
 ## Capture review and remote viewing
 
 A privileged operator can check an evidence document with `uv run python -m scripts.review_tour_capture < evidence.json`. Use the `CaptureProof` fields from `app/services/tour_ai/street_view.py`. Review the original source, GPS, time, heading, edits, redaction and the SHA-256 digest of the released web rendition independently. Do not check this document into Git. The default run rolls back. Only the authorized operator can use `--apply` to store the decision. The public scene receives a boolean. The owner separately authorizes Street View. A change of release invalidates the previous proof.
