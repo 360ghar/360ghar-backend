@@ -64,7 +64,13 @@ async def test_owner_save_stale_edit_revoke_republish_and_other_account(
     act_as, db_session, test_user, test_user_2, store
 ):
     tour = await fixture_tour(db_session, test_user, store)
-    scene = await db_session.scalar(select(Scene).where(Scene.tour_id == tour.id))
+    # The fixture inserts scene 1 before the cover. SQL row order is unspecified.
+    scene = (
+        await db_session.scalars(
+            select(Scene).where(Scene.tour_id == tour.id, Scene.order_index == 0)
+        )
+    ).one()
+    scene_id = scene.id
     scene.provenance = SceneProvenance.rendered_from_plan
     scene.room_key = delivery.render_room_key("private-room")
     scene.floor_index = 0
@@ -91,12 +97,17 @@ async def test_owner_save_stale_edit_revoke_republish_and_other_account(
     projected = live["plan_models"][0]
     assert "private-" not in str(projected)
     opaque = projected["rooms"][0]["id"]
+    assert live["scenes"][0]["id"] == scene_id
     assert live["scenes"][0]["room_key"] == opaque
+    assert live["scenes"][1]["room_key"] is None
     page = (await client.get(public + "/scenes")).json()
+    assert page["items"][0]["id"] == scene_id
     assert page["items"][0]["room_key"] == opaque
-    assert (await client.get(path)).json()["scenes"][0]["room_key"] == delivery.render_room_key(
-        "private-room"
-    )
+    assert page["items"][1]["room_key"] is None
+    owner = (await client.get(path)).json()["scenes"]
+    assert owner[0]["id"] == scene_id
+    assert owner[0]["room_key"] == delivery.render_room_key("private-room")
+    assert owner[1]["room_key"] is None
     for key in ["frame-0", "frame-19"]:
         from types import SimpleNamespace
 
