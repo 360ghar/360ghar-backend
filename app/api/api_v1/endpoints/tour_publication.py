@@ -6,6 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -120,10 +121,13 @@ async def revoke_link(tour_id: str, link_id: str, db: Db, actor: Actor) -> Respo
 
 @router.get(
     "/public/tours/{tour_id}/media/{generation}/{resource:path}",
-    response_class=Response,
+    response_class=StreamingResponse,
     summary="Read a published tour rendition",
 )
-@router.head("/public/tours/{tour_id}/media/{generation}/{resource:path}", include_in_schema=False)
+@router.head(
+    "/public/tours/{tour_id}/media/{generation}/{resource:path}",
+    include_in_schema=False,
+)
 async def read_published_media(
     tour_id: str, generation: str, resource: str, request: Request, db: Db
 ) -> Response:
@@ -132,10 +136,13 @@ async def read_published_media(
 
 @router.get(
     "/tours/{tour_id}/preview/media/{resource:path}",
-    response_class=Response,
+    response_class=StreamingResponse,
     summary="Read an owner tour rendition",
 )
-@router.head("/tours/{tour_id}/preview/media/{resource:path}", include_in_schema=False)
+@router.head(
+    "/tours/{tour_id}/preview/media/{resource:path}",
+    include_in_schema=False,
+)
 async def read_owner_media(
     tour_id: str, resource: str, request: Request, db: Db, actor: Actor
 ) -> Response:
@@ -144,10 +151,13 @@ async def read_owner_media(
 
 @router.get(
     "/admin/tours/{tour_id}/preview/media/{resource:path}",
-    response_class=Response,
+    response_class=StreamingResponse,
     summary="Read a review rendition",
 )
-@router.head("/admin/tours/{tour_id}/preview/media/{resource:path}", include_in_schema=False)
+@router.head(
+    "/admin/tours/{tour_id}/preview/media/{resource:path}",
+    include_in_schema=False,
+)
 async def read_review_media(
     tour_id: str,
     resource: str,
