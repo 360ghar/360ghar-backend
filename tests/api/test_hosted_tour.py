@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import update
 
 from app.config import settings
+from app.core import http
 from app.models.enums import TourVisibility
 from app.models.tours import CustomDomain, Tour
 from app.services import custom_domain as domains
@@ -25,7 +26,7 @@ HEADERS = {"X-Tour-Host-Secret": SECRET}
 
 
 @pytest.fixture
-def provider(monkeypatch):
+async def provider(monkeypatch):
     monkeypatch.setattr(settings, "TOUR_HOST_PROVIDER", "cloudflare")
     monkeypatch.setattr(settings, "TOUR_HOST_ZONE_ID", "a" * 32)
     monkeypatch.setattr(settings, "TOUR_HOST_API_TOKEN", "fake-provider-credential")
@@ -43,13 +44,30 @@ def provider(monkeypatch):
         assert request.headers["Authorization"] == "Bearer fake-provider-credential"
         return httpx.Response(200, json={"success": True, "result": [response]})
 
+    monkeypatch.setattr(http, "_tour_host_client", None)
     original = httpx.AsyncClient
     monkeypatch.setattr(
         hosted.httpx,
         "AsyncClient",
         lambda **kw: original(transport=httpx.MockTransport(reply), **kw),
     )
-    return dns_answer, response
+    yield dns_answer, response
+    if http._tour_host_client is not None:
+        await http._tour_host_client.aclose()
+
+
+async def test_certificate_checks_reuse_a_bounded_client_until_shutdown(provider, monkeypatch):
+    for key in ("_blog_client", "_scraper_client", "_general_client", "_supabase_auth_client"):
+        monkeypatch.setattr(http, key, None)
+    assert await hosted.certificate_active(HOST)
+    pool = http.get_tour_host_client()
+    assert not pool.trust_env and not pool.follow_redirects and pool.timeout.read == 4
+    assert await hosted.certificate_active(HOST)
+    assert http.get_tour_host_client() is pool
+    await http.close_all_clients()
+    assert pool.is_closed
+    assert await hosted.certificate_active(HOST)
+    assert http.get_tour_host_client() is not pool
 
 
 async def fixture(db, owner, *, token=TOKEN):

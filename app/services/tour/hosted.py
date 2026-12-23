@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.http import get_tour_host_client
 from app.models.enums import TourVisibility
 from app.models.tours import CustomDomain, Tour
 from app.models.users import User
@@ -36,11 +37,8 @@ async def certificate_active(hostname: str) -> bool:
     if not _configured(hostname):
         return False
     try:
-        async with (
-            asyncio.timeout(5),
-            httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client,
-        ):
-            response = await client.get(
+        async with asyncio.timeout(5):
+            response = await get_tour_host_client().get(
                 f"https://api.cloudflare.com/client/v4/zones/{settings.TOUR_HOST_ZONE_ID}/custom_hostnames",
                 params={"hostname": hostname},
                 headers={"Authorization": f"Bearer {settings.TOUR_HOST_API_TOKEN}"},
