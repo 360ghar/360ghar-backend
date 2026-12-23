@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -185,6 +186,16 @@ def select_frames(poses: list[dict[str, Any]], count: int) -> list[tuple[int, di
     return selected
 
 
+def _video_etag(value: object) -> str:
+    # R2 HEAD and GET can differ in quoting. Never accept a wildcard, a weak
+    # validator, multiple tokens or any header control character.
+    if isinstance(value, str):
+        match = re.fullmatch(r'("?)([A-Za-z0-9._:+-]{1,256})\1', value)
+        if match:
+            return f'"{match[2]}"'
+    raise JobFailure("input_unavailable", "Missing video version", retryable=False)
+
+
 def execute(request: GpuJobRequest, report: Callable[[int], None]) -> GpuResult:
     with (
         tempfile.TemporaryDirectory(prefix="tour-") as folder,
@@ -203,11 +214,22 @@ def execute(request: GpuJobRequest, report: Callable[[int], None]) -> GpuResult:
                 if len(request.inputs) != 1 or request.inputs[0].name != "video":
                     raise JobFailure("input_unavailable", "Expected one video", retryable=False)
                 source = request.inputs[0]
+                expected = _video_etag(request.params.get("video_etag"))
+                headers = {"If-Match": expected, "Accept-Encoding": "identity"}
                 with (
-                    client.stream("GET", source.url) as response,
+                    client.stream("GET", source.url, headers=headers) as response,
                     (root / "video.mp4").open("wb") as dst,
                 ):
+                    if response.status_code == 412:
+                        raise JobFailure("input_unavailable", "Video changed", retryable=False)
                     response.raise_for_status()
+                    if (
+                        response.status_code != 200
+                        or _video_etag(response.headers.get("etag")) != expected
+                        or response.headers.get("content-encoding", "identity").lower()
+                        != "identity"
+                    ):
+                        raise JobFailure("input_unavailable", "Video changed", retryable=False)
                     for chunk in response.iter_bytes(1024 * 1024):
                         if dst.tell() + len(chunk) > request.limits.max_input_bytes:
                             raise JobFailure("limit_exceeded", "Video too large", retryable=False)
