@@ -133,7 +133,7 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/tour_media/derive.py` | `pano_derive`: web variant, VR texture and tiles of an uploaded panorama |
 | `app/services/tour_media/purge.py` | DPDP media purge of a deleted tour (R2 and Cloudinary) |
 | `app/services/tour/moderation.py` | Tour moderation: visibility rule, flag, admin actions, review queue |
-| `app/services/tour/worlds.py`, `app/services/tour/plan_models.py` | Tours v2 3D worlds and metric plan models |
+| `app/services/tour/worlds.py`, `app/services/tour/plan_models.py` | Tours v2 3D worlds and metric plan models. Confirmation checks the optional `expected_updated_at` under the plan row lock. |
 | `app/services/r2/service.py` | R2 object store for full-resolution tour media |
 | `app/services/compute/gpu.py` | GPU job adapter and GPU worker events |
 | `app/services/data_hub/provenance.py` | Data Hub source metadata, assertions, revisions, public-safe summaries |

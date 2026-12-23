@@ -139,6 +139,8 @@ When non-spatial title or description generation is enabled (including a single-
 
 Tours v2 adds a durable job queue and a worker process, full-resolution panorama uploads to Cloudflare R2 with a derive job (web variant, VR texture, multi-level tiles), per-user tour credits, a GPU worker contract, 3D worlds and plan models, tour moderation, an admin API and a DPDP media purge on tour delete. `docs/tours-v2.md` describes each part, and the WS0 plan in `docs/superpowers/plans/2026-12-16-tours-v2-ws0-foundations.md` holds the decisions.
 
+When confirming a floor plan, send the reviewed model’s exact `updated_at` as `expected_updated_at`. On 409 `PLAN_MODEL_CHANGED`, fetch the latest plan and let the owner review it again.
+
 ## Capture and assembly v2
 
 The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry rules.
