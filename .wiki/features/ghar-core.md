@@ -118,4 +118,4 @@ The portal reads recent listings, customer accounts and queue counts from the Op
 
 ### Sample bug reports
 
-Development and test databases on loopback can receive example tickets tagged `seed`. The loader checks for a matching report with no reporter before inserting, including legacy examples without a tag. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md) for the host and environment checks.
+Development and test databases on loopback can receive example tickets tagged `seed`. The loader requires a seed account for cleanup and checks for matching examples with a seed reporter or no reporter, including legacy examples without a tag. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md) for the host and environment checks.

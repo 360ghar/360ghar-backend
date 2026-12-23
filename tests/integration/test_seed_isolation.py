@@ -31,7 +31,7 @@ async def test_unlinked_score_does_not_exclude_unscored_listings(db_session, tes
     assert not {missing.id, fresh.id, test_properties[4].id} & selected
 
 
-async def test_example_bugs_are_local_and_repeatable(db_session, monkeypatch):
+async def test_example_bugs_are_local_and_repeatable(db_session, monkeypatch, test_user):
     loader = import_module("seed_data.loaders.03_seed_loader")
     sample = {
         "source": "mobile",
@@ -40,6 +40,8 @@ async def test_example_bugs_are_local_and_repeatable(db_session, monkeypatch):
         "severity": "medium",
         "bug_type": "functionality_bug",
     }
+    test_user.is_seed_data = True
+    await db_session.flush()
     monkeypatch.setattr(loader.settings, "ENVIRONMENT", "development")
     monkeypatch.setattr(loader.settings, "DATABASE_URL", "postgresql://hosted.example/db")
     assert (await loader.load_example_bugs(db_session, [sample]))["created"] == 0
@@ -54,3 +56,4 @@ async def test_example_bugs_are_local_and_repeatable(db_session, monkeypatch):
     ).all()
     assert len(rows) == 1
     assert rows[0].tags == ["seed"]
+    assert rows[0].user_id == test_user.id

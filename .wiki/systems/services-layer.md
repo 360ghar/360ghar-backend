@@ -136,6 +136,7 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/tour/worlds.py`, `app/services/tour/plan_models.py` | Tours v2 3D worlds and metric plan models |
 | `app/services/r2/service.py` | R2 object store for full-resolution tour media |
 | `app/services/compute/gpu.py` | GPU job adapter and GPU worker events |
+| `app/services/data_hub/neighbourhood.py` | Scheduled batches select up to 100 non-seed listings with coordinates and no fresh score linked to the same listing. Unlinked scores have no effect. |
 | `app/services/data_hub/provenance.py` | Data Hub source metadata, assertions, revisions, public-safe summaries |
 | `app/services/data_hub/developer_dossier.py` | Five-pillar developer score (delivery, regulatory, complaints, financials, market reception) |
 | `app/services/data_hub/market_pulse.py` | Daily per-city snapshot: registrations, complaints, sentiment. The mean price and the 90-day move are carried in the row but are always null — no register publishes a rate per square foot (see [data-hub](features/data-hub.md)) |

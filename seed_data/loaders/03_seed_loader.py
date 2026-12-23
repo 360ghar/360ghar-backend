@@ -68,17 +68,25 @@ async def load_example_bugs(session, records: list[dict]) -> dict[str, int]:
     # A CLI run can default to development even with a hosted DATABASE_URL.
     local = urlsplit(settings.DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
     if local and settings.ENVIRONMENT.lower() in {"development", "test"}:
+        # The cleanup tool follows the user FK. Never infer ownership from a tag.
+        owner = await session.scalar(
+            select(User.id).where(User.is_seed_data.is_(True)).order_by(User.id).limit(1)
+        )
+        if owner is None:
+            return {"created": 0, "skipped": len(records)}
         for row in records:
             existing = await session.scalar(
                 select(BugReport.id).where(
-                    BugReport.user_id.is_(None),
+                    BugReport.user_id.is_(None) | BugReport.user_id.in_(
+                        select(User.id).where(User.is_seed_data.is_(True))
+                    ),
                     BugReport.source == row["source"],
                     BugReport.title == row["title"],
                     BugReport.description == row["description"],
                 ).limit(1)
             )
             if existing is None:
-                session.add(BugReport(**{**row, "tags": ["seed"]}))
+                session.add(BugReport(**{**row, "user_id": owner, "tags": ["seed"]}))
                 await session.flush()
                 created += 1
     return {"created": created, "skipped": len(records) - created}
