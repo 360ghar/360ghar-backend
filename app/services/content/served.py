@@ -10,14 +10,20 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ServiceUnavailableException
 from app.models.content import SERVED_STATUSES, ContentBlock
+from app.schemas.content import ContentManifest
 
 SERVED_TTL_S = 300.0
+# Bound the hot, unfiltered manifest independently of the longer-lived key set.
+MANIFEST_TTL_S = 15
+_manifest: tuple[float, ContentManifest] | None = None
+_manifest_lock = asyncio.Lock()
 # After a failed refresh (for example a full pool), waiters fail fast for this long instead of
 # each waiting through another pool timeout.
 FAILED_REFRESH_HOLD_S = 5.0
@@ -29,8 +35,9 @@ _lock = asyncio.Lock()
 
 
 def invalidate_served_keys() -> None:
-    global _cache, _generation
+    global _cache, _generation, _manifest
     _cache = None
+    _manifest = None
     _generation += 1
 
 
@@ -79,3 +86,21 @@ async def served_keys(db: AsyncSession) -> frozenset[tuple[str, str, str]]:
                 _cache = (time.monotonic(), loaded)
                 break
         return loaded
+
+
+async def default_manifest(
+    load: Callable[[], Awaitable[ContentManifest]],
+) -> tuple[ContentManifest, int]:
+    """Share only complete, public default reads. Invalidation wins over an in-flight load."""
+    global _manifest
+    async with _manifest_lock:
+        if _manifest is not None:
+            at, snapshot = _manifest
+            age = time.monotonic() - at
+            if age < MANIFEST_TTL_S:
+                return snapshot, int(age)
+        generation = _generation
+        snapshot = await load()
+        if generation == _generation and not snapshot.truncated:
+            _manifest = (time.monotonic(), snapshot)
+        return snapshot, 0

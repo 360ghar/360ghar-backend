@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.exceptions import NotFoundException
 from app.models.content import SERVED_STATUSES, ContentBlock
 from app.schemas.content import ContentBlockOut, ContentManifest, EntityType, Locale
-from app.services.content.served import served_keys
+from app.services.content.served import default_manifest, served_keys
 
 router = APIRouter()
 
@@ -40,6 +40,16 @@ async def content_manifest(
     )
     if entity_type == "locality" and hrera_disabled:
         return ContentManifest(items=[], truncated=False)
+    if not hrera_disabled and entity_type is None and limit == 5000:
+        manifest, age = await default_manifest(lambda: _read_manifest(db, entity_type, limit))
+        response.headers["Age"] = str(age)
+        return manifest
+    return await _read_manifest(db, entity_type, limit)
+
+
+async def _read_manifest(
+    db: AsyncSession, entity_type: EntityType | None, limit: int
+) -> ContentManifest:
     stmt = (
         select(
             ContentBlock.entity_type, ContentBlock.slug, ContentBlock.locale,

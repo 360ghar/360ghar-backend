@@ -245,6 +245,8 @@
   "/api/v1/pm/tenants/{tenant_user_id}",
   "/api/v1/properties",
   "/api/v1/properties/cards",
+  "/api/v1/properties/landing-counts",
+  "/api/v1/properties/locality-inventory",
   "/api/v1/properties/me",
   "/api/v1/properties/nl-search",
   "/api/v1/properties/recommendations",

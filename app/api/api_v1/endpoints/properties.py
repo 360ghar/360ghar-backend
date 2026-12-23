@@ -39,6 +39,8 @@ from app.models.users import User as UserModel
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.property import (
     BASE_PRICE_MAX,
+    LandingCount,
+    LocalityHome,
     Property,
     PropertyCard,
     PropertyCreate,
@@ -64,6 +66,7 @@ from app.services.property import (
     load_viewer,
     update_property,
 )
+from app.services.property.search import landing_counts
 from app.services.property.search_orchestration import (
     build_property_search_filters,
     run_property_search,
@@ -393,6 +396,27 @@ async def get_property_cards(
     return await _listing_page(filters, page, current_user, db, cards=True)
 
 
+@router.get("/locality-inventory", response_model=CursorPage[LocalityHome])
+async def get_locality_inventory(
+    page: CursorParams = Depends(),
+    db: AsyncSession = Depends(get_db),
+):
+    """Newest public listings for locality matches, price summaries and photo selection."""
+    return await _listing_page(
+        UnifiedPropertyFilter(sort_by=SortBy.newest), page, None, db,
+        cards=True, endpoint_name="get_locality_inventory",
+    )
+
+
+@router.get("/landing-counts", response_model=list[LandingCount])
+async def get_landing_counts(
+    city: str = Query(..., min_length=1, max_length=100, pattern=r"\S"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Public totals grouped by purpose and property type, including city alias matches."""
+    return await landing_counts(db, city)
+
+
 async def _listing_page(
     filters: UnifiedPropertyFilter,
     page: CursorParams,
@@ -400,6 +424,7 @@ async def _listing_page(
     db: AsyncSession,
     *,
     cards: bool,
+    endpoint_name: str | None = None,
 ) -> dict[str, Any]:
     user_id = current_user.id if current_user else None
 
@@ -422,7 +447,7 @@ async def _listing_page(
         cursor_payload,
         page.limit,
         with_total=page.include_total,
-        endpoint_name="get_property_cards" if cards else "get_properties_list",
+        endpoint_name=endpoint_name or ("get_property_cards" if cards else "get_properties_list"),
         unavailable_detail="Property search is temporarily unavailable. Please retry shortly.",
     )
     # Cards read virtual_tour_url, not the separate linked-tour id or cover.

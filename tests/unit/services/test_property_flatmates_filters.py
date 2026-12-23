@@ -287,7 +287,11 @@ async def test_first_page_cache_round_trip_keeps_total_and_cursor(
         first = await get_unified_properties_optimized(*args, with_total=with_total)
         assert [row.id for row in first[0]] == [9, 8]
         assert first[1] == (keyset_payload([created.isoformat()], 8) if has_more else None)
-        assert first[2] == (42 if with_total else None)
+        assert first[2] == ((42 if has_more else 2) if with_total else None)
+        assert [call.kwargs["operation_name"] for call in query.await_args_list] == (
+            ["property_search_query", "property_search_count"]
+            if with_total and has_more else ["property_search_query"]
+        )
         assert read.await_args.args == write.await_args.args[:4]
         assert read.await_args.args[0]["include_total"] is with_total
         read.return_value = write.await_args.args[4]

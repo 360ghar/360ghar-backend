@@ -16,6 +16,8 @@ All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter
 | `/users` | users | `users.py` | Profile, preferences, account. |
 | `/customers` | customers | `customer.py` | Signed-in event ingestion, admin-only customer directory, activity, reporting, CRM and audit. |
 | `/operations` | operations | `operations.py` | Staff views and audited actions. Agent scope is derived from the authenticated account. |
+| `/properties/locality-inventory` | properties | `properties.py` | GET returns anonymous cursor pages of locality cards, including address matching and creation time, newest first. |
+| `/properties/landing-counts` | properties | `properties.py` | GET with a required city returns public counts by purpose and type for that city and all cities. |
 | `/properties` | properties | `properties.py` | Marketplace listings, search, recommendations. `GET /api/v1/properties/cards` returns a compact `CursorPage[PropertyCard]` for listing cards and maps. It omits contact details and linked-tour metadata. `CursorPage` with filter-bound cursors. `owner_contact` and `listing_preferences` are masked per viewer. `POST` returns 201, `DELETE` returns 204. |
 | `/visits` | visits | `visits.py` | Property tours and flatmate meetings. |
 | `/bookings` | bookings | `bookings.py` | 360 Stays short-stay reservations. |
