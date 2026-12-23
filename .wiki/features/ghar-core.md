@@ -69,6 +69,12 @@ graph TD
 
 Service functions fetch `limit + 1` rows to detect `has_more`, slice back to `limit`, and encode the sort key values of the last kept row, plus its id, into `next_payload`. Every sort (`newest`, `price_low`, `price_high`, `distance`, `popular`, `relevance`) ends with `id`, so rows with equal sort values keep a stable order. Endpoints wrap the result with `build_cursor_page` from `app/schemas/pagination.py`, and pass the same filter dict to `CursorParams.decoded()` and `build_cursor_page()`. `total` is set only when the request sends `include_total=true`.
 
+### Listing cards
+
+Use `GET /api/v1/properties/cards` for server-rendered results and map markers. It accepts the same filters, optional authentication, sort order, cursor and `include_total` as `GET /api/v1/properties`. Clients can use the returned cursor with the full list for later pages if they keep the same filters.
+
+Each `PropertyCard` includes the listing ID, title, type, purpose, prices, bedrooms, bathrooms, area, furnishing, locality, coordinates, distance, liked state, main image, gallery photos and `virtual_tour_url`. The same price derivation and floor-plan separation apply. The response excludes owner contacts, full descriptions, floor plans and management data. It skips the linked-tour lookup, so request the full listing for `tour_id` and `tour_cover_pano_url`.
+
 ### Viewer-dependent fields
 
 `owner_contact` shows the owner's number only to the owner and to admins. A signed-in viewer gets their own relationship manager's `contact_number` (`users.agent_id`, active agents only). Agents get the owner's agent. Guests and viewers with no manager get the company number (`COMPANY_CONTACT_NUMBER`, default `+919999900876`). An agent whose listing owner has no active agent with a number also gets the company number. `agent` on the detail response names the same person as `owner_contact`: the owner's agent for the owner, admins and agents (null for agents when that agent has no number), the viewer's own manager for other signed-in users, and null for guests and users with no manager. `listing_preferences` shows only the public keys to non-admin viewers. `agent` (PropertyAgent) is returned on the detail response only, because the detail screen reads it. List, search, recommendation and write responses do not carry it.
