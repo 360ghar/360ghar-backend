@@ -78,6 +78,8 @@ async def rows(db: AsyncSession, sql: str, **params) -> list[dict]:
 
 
 async def track(db, uid, event: Touch):
+    if not settings.CRM_EVENTS_ENABLED:
+        return
     # Serialize duplicate submissions even across tabs and API workers.
     await db.execute(text("select pg_advisory_xact_lock(:uid)"), {"uid": uid})
     await db.execute(
@@ -466,8 +468,9 @@ async def report(db, days) -> dict:
     group by lower(search_location) order by 3 desc,2 desc limit 50) s order by 3 desc,2 desc""")
     reports[
         "Product usage"
-    ] = await query("""select product,kind,count(*) events,count(distinct user_id) users from customer_activity
-    where created_at>=now()-make_interval(days=>:days) group by 1,2 order by 3 desc""")
+    ] = await query("""select product,kind,count(*) events,count(distinct e.user_id) users from customer_activity e
+    join users u on u.id=e.user_id where u.role='user' and not u.is_seed_data
+    and not starts_with(u.supabase_user_id,'__') and e.created_at>=now()-make_interval(days=>:days) group by 1,2 order by 3 desc""")
     reports[
         "Bookings · INR"
     ] = await query("""select payment_status::text payment,count(*) bookings,sum(total_amount) gross,sum(coalesce(refund_amount,0)) refunds from bookings

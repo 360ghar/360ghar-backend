@@ -48,6 +48,20 @@ def raise_image_failure(result: ImageGenResponse) -> NoReturn:
     )
 
 
+async def _record_outcome(tasks: BackgroundTasks, action: str, success: bool) -> None:
+    from app.services.operations import design_event
+
+    if success:
+        tasks.add_task(design_event, action, True)
+        return
+    # HTTP exceptions discard the response's background tasks.
+    try:
+        async with asyncio.timeout(0.25):
+            await design_event(action, False)
+    except TimeoutError:
+        logger.warning("Design failure telemetry timed out")
+
+
 @router.post("/generate", response_model=DesignImageOut, summary="Generate design image")
 async def generate_design_image(
     request: ImageGenRequest,
@@ -93,9 +107,8 @@ async def generate_design_image(
     )
 
     result = await generate_image(request)
-    from app.services.operations import design_event
 
-    background_tasks.add_task(design_event, "Design generation", result.success)
+    await _record_outcome(background_tasks, "Design generation", result.success)
 
     if not result.success:
         raise_image_failure(result)
@@ -136,9 +149,8 @@ async def stage_room(request: StageRequest, background_tasks: BackgroundTasks) -
     )
     photo = await asyncio.to_thread(photo_tools.check_photo, data, declared)
     result = await stage_photo(photo, request.room_type, request.style)
-    from app.services.operations import design_event
 
-    background_tasks.add_task(design_event, "Design staging", result.success)
+    await _record_outcome(background_tasks, "Design staging", result.success)
     if not result.success:
         raise_image_failure(result)
     return StageResponse(image=result.image or "")

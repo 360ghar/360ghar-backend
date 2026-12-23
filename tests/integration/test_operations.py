@@ -25,19 +25,19 @@ async def test_ops(db_session, client, test_app, monkeypatch):
         values('Taylor',true,true,'general','beginner',0,0) returning id""")
         )
     ).scalar()
-    root, admin, agent, uid, other = (
-        (
+
+    async def make_user(role, assigned=None):
+        return (
             await db_session.execute(
                 text("""insert into users(supabase_user_id,role,is_active,is_verified,agent_id)
-        values(gen_random_uuid()::text,'admin',true,true,null),(gen_random_uuid()::text,'admin',true,true,null),
-        (gen_random_uuid()::text,'agent',true,true,:aid),(gen_random_uuid()::text,'user',true,false,:aid),
-        (gen_random_uuid()::text,'user',true,false,null) returning id"""),
-                {"aid": aid},
+        values(gen_random_uuid()::text,:role,true,:verified,:assigned) returning id"""),
+                {"role": role, "verified": role != "user", "assigned": assigned},
             )
-        )
-        .scalars()
-        .all()
-    )
+        ).scalar_one()
+
+    root, admin = await make_user("admin"), await make_user("admin")
+    agent = await make_user("agent", aid)
+    uid, other = await make_user("user", aid), await make_user("user")
     pid = (
         await db_session.execute(
             text("""insert into properties(owner_id,title,property_type,purpose,status,base_price,country,minimum_stay_days,view_count,like_count,interest_count,is_available,is_managed,management_status,grace_period_days,payment_due_day)

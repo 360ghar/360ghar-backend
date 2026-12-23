@@ -23,17 +23,17 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     )
     conn = await db_session.connection()
     await conn.exec_driver_sql(migration.read_text())
-    ids = (
-        (
+
+    async def make_user(role):
+        return (
             await db_session.execute(
                 text("""insert into users(supabase_user_id,role,is_active,is_verified)
-    values (gen_random_uuid()::text,'user',true,false),(gen_random_uuid()::text,'admin',true,true) returning id""")
+        values(gen_random_uuid()::text,:role,true,:verified) returning id"""),
+                {"role": role, "verified": role == "admin"},
             )
-        )
-        .scalars()
-        .all()
-    )
-    uid, admin = ids
+        ).scalar_one()
+
+    uid, admin = await make_user("user"), await make_user("admin")
     principal = SimpleNamespace(id=uid, role=UserRole.user, is_active=True)
     test_app.dependency_overrides[get_current_active_user] = lambda: principal
     monkeypatch.setattr(settings, "CRM_ROLES", {admin: "super"})
@@ -41,6 +41,14 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     assert (
         await client.post(BASE + "/events", json={**event, "user_id": admin})
     ).status_code == 422
+    monkeypatch.setattr(settings, "CRM_EVENTS_ENABLED", False)
+    assert (await client.post(BASE + "/events", json=event)).status_code == 204
+    assert (
+        await db_session.execute(
+            text("select count(*) from customer_events where user_id=:uid"), {"uid": uid}
+        )
+    ).scalar() == 0
+    monkeypatch.setattr(settings, "CRM_EVENTS_ENABLED", True)
     for _ in range(2):
         response = await client.post(BASE + "/events", json=event)
         assert response.status_code == 204, response.text
@@ -54,7 +62,7 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     assert len(activity.json()) == 1
     assert activity.headers["cache-control"] == "private, no-store"
     action = {"ids": [uid], "kind": "Stage", "value": "Qualified", "reason": "Requested visit"}
-    assert (await client.post(BASE + "/actions", json={**action, "ids": ids})).status_code == 404
+    assert (await client.post(BASE + "/actions", json={**action, "ids": [uid, admin]})).status_code == 404
     assert (await client.get(BASE + "/audit")).json() == []
     monkeypatch.setattr(settings, "CRM_ROLES", {admin: "reader"})
     assert (await client.post(BASE + "/actions", json=action)).status_code == 403

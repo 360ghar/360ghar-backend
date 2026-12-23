@@ -244,7 +244,6 @@
     "data_hub/bank_specific_auctions.py",
     "data_hub/base_scraper.py",
     "data_hub/circle_rates.py",
-    "data_hub/circle_rates.py",
     "data_hub/court_auctions.py",
     "data_hub/dda_auctions.py",
     "data_hub/delhi_rera_projects.py",

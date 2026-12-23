@@ -139,3 +139,4 @@ The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` template
 ### Operations workspace
 
 `OPS_SUPER_ADMIN_IDS` defaults to an empty JSON array. Include only internal user IDs for trusted active admins. `OPS_CAMPAIGNS_ENABLED` defaults to false. Scheduled delivery requires this setting and an active scheduler with `SERVERLESS_ENABLED=false`. [Rollout and role details](../../docs/customer-operations.md#staff-operations).
+Set `CRM_EVENTS_ENABLED=false` to discard incoming client telemetry without affecting authentication or historical reporting. The default is true.

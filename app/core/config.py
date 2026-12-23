@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     CRM_ROLES: dict[
         int, Literal["super", "operations", "sales", "support", "analyst", "reader"]
     ] = {}
+    CRM_EVENTS_ENABLED: bool = True
     CRM_CALLBACK_HOURS: int = Field(default=0, ge=0, le=720)
     CRM_BALANCE_CALLBACKS: bool = False
     OPS_SUPER_ADMIN_IDS: list[int] = Field(default_factory=list)
