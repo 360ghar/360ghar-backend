@@ -286,15 +286,9 @@ async def test_phone_replacement_removes_old_gpano_and_gps_but_keeps_owner_field
     assert saved.scene_metadata["initial_view"]["yaw"] == 72
 
 
-async def test_failed_stitch_commit_removes_both_outputs(
-    committed_session_factory, committed_user, store, tmp_path, monkeypatch
-):
+@pytest.fixture
+def with_fill_mask(monkeypatch):
     from app.schemas.tour_pipeline import StitchV3Quality
-    from app.services.tour_ai.job_registry import NonRetryableJobError
-
-    frames = await put_frames(store, tmp_path / "failed-commit", PREFIX)
-    scene, job_id = await _queued(committed_session_factory, committed_user, frames)
-    original_keys = store.keys(store.private_bucket)
 
     async def compute(*args):
         return (
@@ -311,11 +305,78 @@ async def test_failed_stitch_commit_removes_both_outputs(
             b"mask",
         )
 
+    monkeypatch.setattr(stitch_v3, "_compute", compute)
+
+
+@pytest.mark.usefixtures("with_fill_mask")
+@pytest.mark.parametrize("target", ["live", "deleted", "replaced", "unlocked"])
+async def test_stitch_checks_target_before_mask(
+    target, committed_session_factory, committed_user, store, tmp_path, monkeypatch
+):
+    from app.services.tour.scenes import delete_scene
+
+    factory = committed_session_factory
+    frames = await put_frames(store, tmp_path / "mask", PREFIX)
+    scene, job_id = await _queued(factory, committed_user, frames)
+    original_keys = store.keys(store.private_bucket)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", target != "unlocked")
+    writes = []
+    put = store.put_bytes
+
+    async def during_write(bucket, key, data, **kwargs):
+        writes.append(key)
+        async with factory() as db:
+            # A heartbeat or cancellation must not block behind storage I/O.
+            await db.execute(
+                select(AIJob.id).where(AIJob.id == job_id).with_for_update(nowait=True)
+            )
+            if bucket == store.private_bucket:
+                if target == "deleted":
+                    await delete_scene(db, scene.id, committed_user.id)
+                elif target == "replaced":
+                    current = await db.get(Scene, scene.id)
+                    current.image_url = "https://example.com/replacement.jpg"
+                    await db.commit()
+        await put(bucket, key, data, **kwargs)
+
+    monkeypatch.setattr(store, "put_bytes", during_write)
+    assert await _worker(factory).run_once()
+    async with factory() as db:
+        job = await db.get(AIJob, job_id)
+        if target == "live":
+            assert job.status == "completed", job.error_message
+            assert len(writes) == 2 and writes[1].endswith("/fill_mask.png")
+            assert job.result["fill_mask_url"] == store.public_url(writes[1])
+            child = await db.get(AIJob, job.result["next_job_id"])
+            assert (
+                child.payload["scene_updates"]["assets"]["fill_mask_url"]
+                == job.result["fill_mask_url"]
+            )
+            return
+        assert job.status == "failed", job.error_message
+        assert len(writes) == (0 if target == "unlocked" else 1)
+        assert not store.keys(store.public_bucket)
+        assert store.keys(store.private_bucket) == original_keys
+        assert not await db.scalar(
+            select(AIJob.id).where(AIJob.tour_id == job.tour_id, AIJob.id != job_id)
+        )
+
+
+@pytest.mark.usefixtures("with_fill_mask")
+async def test_failed_stitch_commit_removes_both_outputs(
+    committed_session_factory, committed_user, store, tmp_path, monkeypatch
+):
+    from app.services.tour_ai.job_registry import NonRetryableJobError
+
+    frames = await put_frames(store, tmp_path / "failed-commit", PREFIX)
+    scene, job_id = await _queued(committed_session_factory, committed_user, frames)
+    original_keys = store.keys(store.private_bucket)
+
     async def fail(*args):
         assert store.keys(store.public_bucket)
         raise NonRetryableJobError("scene changed")
 
-    monkeypatch.setattr(stitch_v3, "_compute", compute)
     monkeypatch.setattr(stitch_v3, "_finish", fail)
     assert await _worker(committed_session_factory).run_once()
     _, job = await _rows(committed_session_factory, scene.id, job_id)

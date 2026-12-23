@@ -580,6 +580,20 @@ async def test_overwritten_original_never_reaches_decoder(db_session, test_user,
     assert not store.keys(store.public_bucket)
 
 
+async def test_tile_batches_stop_after_target_loss(store):
+    batch = derive.UPLOAD_CONCURRENCY
+    files = [(f"tiles/{i}.jpg", b"tile") for i in range(batch + 1)]
+
+    async def check_target():
+        if store.objects:
+            assert len(store.objects) == batch
+            raise NonRetryableJobError("Tour deleted between tile batches")
+
+    with pytest.raises(NonRetryableJobError, match="deleted between"):
+        await derive._put_public(store, files, check_target)
+    assert (store.public_bucket, files[-1][0]) not in store.objects
+
+
 async def test_partial_upload_discards_only_its_own_revision(
     db_session, test_user, store, cloudinary
 ):
@@ -589,7 +603,8 @@ async def test_partial_upload_discards_only_its_own_revision(
     previous = f"t/{PREFIX}/scenes/{scene.id}/{sibling}/vr.jpg"
     await store.put_bytes(store.public_bucket, previous, b"previous", content_type="image/jpeg")
 
-    async def fail(ctx, store, image, base, coverage):
+    async def fail(ctx, store, image, base, coverage, check_target):
+        await check_target()
         await store.put_bytes(
             store.public_bucket, f"{base}/vr.jpg", b"vr", content_type="image/jpeg"
         )

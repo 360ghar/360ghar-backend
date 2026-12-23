@@ -27,7 +27,7 @@ import asyncio
 import io
 import re
 import warnings
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
@@ -211,7 +211,12 @@ def _preview_bytes(image: Image.Image, size: tuple[int, int]) -> bytes:
     return buffer.getvalue()
 
 
-async def _managed_variants(store: ObjectStore, image: Image.Image, base: str) -> dict[str, Any]:
+_CheckTarget = Callable[[], Awaitable[None]]
+
+
+async def _managed_variants(
+    store: ObjectStore, image: Image.Image, base: str, check_target: _CheckTarget
+) -> dict[str, Any]:
     """In gated deployments keep both variants behind the inaccessible origin."""
     size = fit_within(image.width, image.height, SCENE_WEB_MAX_DIMENSION)
     small = fit_within(image.width, image.height, 512)
@@ -222,6 +227,7 @@ async def _managed_variants(store: ObjectStore, image: Image.Image, base: str) -
             (web_key, await in_media_thread(_preview_bytes, image, size)),
             (thumb_key, await in_media_thread(_preview_bytes, image, small)),
         ],
+        check_target,
     )
     return {
         "web_url": store.public_url(web_key),
@@ -231,28 +237,29 @@ async def _managed_variants(store: ObjectStore, image: Image.Image, base: str) -
     }
 
 
-async def _put_public(store: ObjectStore, items: list[tuple[str, bytes]]) -> None:
-    """Put JPEG files in the public bucket, at most ``UPLOAD_CONCURRENCY`` at a time.
-
-    Every upload runs to its end before the first error is raised, so no upload
-    is left running.
-    """
-    gate = asyncio.Semaphore(UPLOAD_CONCURRENCY)
-
-    async def put(key: str, data: bytes) -> None:
-        async with gate:
-            await store.put_bytes(
-                store.public_bucket,
-                key,
-                data,
-                content_type="image/jpeg",
-                cache_control=PUBLIC_CACHE_CONTROL,
-            )
-
-    results = await asyncio.gather(*(put(k, d) for k, d in items), return_exceptions=True)
-    for outcome in results:
-        if isinstance(outcome, BaseException):
-            raise outcome
+async def _put_public(
+    store: ObjectStore, items: list[tuple[str, bytes]], check_target: _CheckTarget
+) -> None:
+    """Drain each batch before checking whether the next one may start."""
+    for start in range(0, len(items), UPLOAD_CONCURRENCY):
+        await check_target()
+        batch = items[start : start + UPLOAD_CONCURRENCY]
+        results = await asyncio.gather(
+            *(
+                store.put_bytes(
+                    store.public_bucket,
+                    key,
+                    data,
+                    content_type="image/jpeg",
+                    cache_control=PUBLIC_CACHE_CONTROL,
+                )
+                for key, data in batch
+            ),
+            return_exceptions=True,
+        )
+        for outcome in results:
+            if isinstance(outcome, BaseException):
+                raise outcome
 
 
 async def _report_progress(ctx: JobContext, progress: int) -> None:
@@ -266,7 +273,8 @@ async def _upload_public_files(
     store: ObjectStore,
     image: Image.Image,
     base: str,
-    coverage: PanoCoverage | None = None,
+    coverage: PanoCoverage | None,
+    check_target: _CheckTarget,
 ) -> _PublicFiles:
     """Put the VR texture and every tile level in the public bucket. Progress goes from 50 to 95."""
     if coverage is not None:
@@ -276,7 +284,7 @@ async def _upload_public_files(
     else:
         vr_bytes, vr_width, vr_height = await in_media_thread(tiles.make_vr_texture, image)
     vr_key = f"{base}/vr.jpg"
-    await _put_public(store, [(vr_key, vr_bytes)])
+    await _put_public(store, [(vr_key, vr_bytes)], check_target)
     del vr_bytes
     await _report_progress(ctx, 50)
 
@@ -288,6 +296,7 @@ async def _upload_public_files(
         await _put_public(
             store,
             [(f"{base}/tiles/{lv}/{col}_{row}.jpg", data) for lv, col, row, data in level_tiles],
+            check_target,
         )
         done += len(level_tiles)
         del level_tiles
@@ -316,9 +325,13 @@ def _payload_target(ctx: JobContext) -> tuple[str, str]:
     return scene_id, original_key
 
 
-async def _load_target(ctx: JobContext, scene_id: str, original_key: str) -> tuple[str, str]:
+async def _load_target(
+    ctx: JobContext, scene_id: str, original_key: str, *, for_write: bool = False
+) -> tuple[str, str]:
     """``(tour id, storage prefix)`` of the scene. Refuses a deleted scene or tour and a foreign key."""
     async with get_bg_session_factory()() as db:
+        if for_write:
+            await lock_media_job(db, ctx)
         row = (
             await db.execute(
                 select(Scene.tour_id, Tour.storage_prefix, Tour.deleted_at)
@@ -633,9 +646,18 @@ async def derive_scene_from_image(
     await _report_progress(ctx, 30)
     if settings.ENVIRONMENT == "production" and not settings.TOUR_MEDIA_ORIGIN_LOCKED:
         raise NonRetryableJobError("Private delivery origin is not configured.")
+
+    async def check_target() -> None:
+        # A deletion or lease change may finish during CPU work
+        # or a prior upload. The read transaction ends before storage I/O.
+        target = await _load_target(ctx, scene_id, original.key, for_write=True)
+        if target != (tour_id, prefix):
+            raise NonRetryableJobError("The panorama target changed during processing.")
+
     cloudinary = None
     try:
         for name, data in (attachments or {}).items():
+            await check_target()
             await store.put_bytes(
                 store.public_bucket,
                 f"{base}/{name}",
@@ -643,19 +665,17 @@ async def derive_scene_from_image(
                 content_type="image/png",
                 cache_control=PUBLIC_CACHE_CONTROL,
             )
-            # Deletion can finish while a depth map or mask is in flight.
-            # Recheck before sending another attachment or starting variants.
-            if await _load_target(ctx, scene_id, original.key) != (tour_id, prefix):
-                raise NonRetryableJobError("The panorama target changed during processing.")
+        # Partial panoramas may have neither a depth map nor a fill mask.
+        await check_target()
         if settings.TOUR_MEDIA_ORIGIN_LOCKED:
-            web = await _managed_variants(store, image, base)
+            web = await _managed_variants(store, image, base, check_target)
         else:
             cloudinary = get_cloudinary_service()
             web = await in_media_thread(
                 _cloudinary_variants, cloudinary, image, tour_id, scene_id, rev
             )
         await _report_progress(ctx, 40)
-        public = await _upload_public_files(ctx, store, image, base, intake.coverage)
+        public = await _upload_public_files(ctx, store, image, base, intake.coverage, check_target)
         written = await _write_scene(
             ctx=ctx,
             scene_id=scene_id,

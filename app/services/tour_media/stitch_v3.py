@@ -208,14 +208,37 @@ def _stitch(frames: list[StitchV3Frame], width: int) -> tuple[StitchV3Quality, b
     return quality, jpeg.tobytes(), mask_bytes
 
 
+async def _check_write_target(ctx: JobContext, body: StitchV3Payload, prefix: str) -> None:
+    """Release the job lock and read transaction before each storage request."""
+    async with get_bg_session_factory()() as db:
+        await lock_media_job(db, ctx)
+        _, current = await _target(db, ctx, body, lock=False)
+        if current != prefix:
+            raise NonRetryableJobError("The stitch target changed during processing.")
+
+
 async def _save(
-    store: ObjectStore, prefix: str, scene_id: str, job_id: str, jpeg: bytes, mask: bytes | None
+    store: ObjectStore,
+    prefix: str,
+    ctx: JobContext,
+    body: StitchV3Payload,
+    jpeg: bytes,
+    mask: bytes | None,
 ) -> tuple[str, str | None]:
-    key = stitch_original_key(prefix, job_id)
+    if (
+        mask is not None
+        and settings.ENVIRONMENT == "production"
+        and not settings.TOUR_MEDIA_ORIGIN_LOCKED
+    ):
+        raise NonRetryableJobError("Private delivery origin is not configured.")
+    key = stitch_original_key(prefix, ctx.job_id)
+    await _check_write_target(ctx, body, prefix)
     await store.put_bytes(store.private_bucket, key, jpeg, content_type="image/jpeg")
     if mask is None:
         return key, None
-    base = keys.scene_public_base(prefix, scene_id, derive_revision(job_id))
+    # A delete or replacement can complete while the original is in flight.
+    await _check_write_target(ctx, body, prefix)
+    base = keys.scene_public_base(prefix, body.scene_id, derive_revision(ctx.job_id))
     mask_key = f"{base}/fill_mask.png"
     await store.put_bytes(
         store.public_bucket,
@@ -336,7 +359,7 @@ async def _run(ctx: JobContext, body: StitchV3Payload) -> None:
         return
     async with writing_media(get_bg_session_factory(), ctx.user_id, body.tour_id, prefix):
         try:
-            stored = await _save(store, prefix, body.scene_id, ctx.job_id, jpeg, mask)
+            stored = await _save(store, prefix, ctx, body, jpeg, mask)
             await _finish(ctx, body, quality, stored)
         except (Exception, asyncio.CancelledError):
             # Only this lease owns the stable stitch keys. A committed child
