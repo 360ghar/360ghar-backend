@@ -153,8 +153,10 @@ def layout(plan: PlanModelData) -> tuple[list[dict[str, Any]], list[tuple[int, i
                 "y": 1.5,
                 "z": z,
                 "estimated": False,
-                "title": room.name or room.room_type or f"Room {i + 1}",
-                "key": room.id,
+                # Scene metadata is public after release. Never copy a private
+                # floor label, an arbitrary type, or an owner-provided identifier.
+                "title": f"Room {i + 1}",
+                "key": f"room-{i}",
             }
         )
     walls = {w.id: w for w in plan.walls}
@@ -227,4 +229,59 @@ def video_plan(cameras: list[dict[str, Any]], ranges: list[list[int]]) -> PlanMo
                 area_m2=abs(signed_area(p)),
             )
         )
-    return PlanModelData(schema="tours360.plan-model/1", units="m", rooms=rooms) if rooms else None
+    if not rooms:
+        return None
+    result = PlanModelData(schema="tours360.plan-model/1", units="m", rooms=rooms)
+    # Independent radial fits can overlap. Only close an unambiguous single
+    # envelope; never extrapolate partitions or passages between contours.
+    if len(rooms) == 1:
+        from app.schemas.tour_assets import PlanWall
+
+        result.walls = [
+            PlanWall(id=f"edge-{i}", a=a, b=b, thickness_m=0.12)
+            for i, (a, b) in enumerate(edges(rooms[0].polygon[:-1]))
+            if math.dist(a, b) >= 0.01
+        ]
+    return result
+
+
+def tracked_layout(
+    raw: Any, poses: list[dict[str, Any]], cameras: list[dict[str, Any]]
+) -> PlanModelData:
+    """Only accept measured unlabelled geometry in the same frame as the source."""
+    import cv2
+    import numpy as np
+
+    plan = PlanModelData.model_validate(raw)
+    if (
+        len(poses) < 8
+        or len(plan.rooms) > 15
+        or len(plan.walls) > 100
+        or len(plan.openings) > 100
+        or plan.furniture is not None
+        or any(r.name or r.room_type or len(r.polygon) != 5 for r in plan.rooms)
+    ):
+        raise ValueError("Unexpected tracked layout")
+    validate_plan(plan)
+    track = np.asarray([[p["x"], p["y"], p["z"]] for p in poses], dtype=float)
+    for camera in cameras:
+        actual = np.asarray([camera["x"], camera["y"], -camera["z"]])
+        if np.min(np.linalg.norm(track - actual, axis=1)) > 0.10:
+            raise ValueError("Unaligned camera")
+    points = track[:, [0, 2]] * [1, -1]
+    for room in plan.rooms:
+        polygon = np.asarray(room.polygon, dtype=np.float32)
+        if not any(
+            cv2.pointPolygonTest(polygon, (float(x), float(z)), False) >= 0 for x, z in points
+        ):
+            raise ValueError("Unvisited area")
+    # Every room must be reachable through a shared, non-window opening.
+    seen = {0}
+    links = layout(plan)[1]
+    for _ in plan.rooms:
+        for a, b, _ in links:
+            if a in seen or b in seen:
+                seen.update((a, b))
+    if len(seen) != len(plan.rooms):
+        raise ValueError("Disconnected floor")
+    return plan

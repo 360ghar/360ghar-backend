@@ -260,13 +260,20 @@ async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> N
             )
             if i:
                 links.append((i - 1, i, (pos.x, -pos.z)))
-        if result["data"].get("metric_scale") is True and "ranges_mm" in result["data"]:
+        proposal = result["data"].pop("layout", None)
+        tracked = params["video_mode"] == "phone" and params.get("poses")
+        metric = result["data"].get("metric_scale") is True
+        if proposal is not None and not (tracked and metric):
+            raise ValueError("A tracked layout requires aligned phone poses")
+        if metric and params.get("poses") and "ranges_mm" in result["data"]:
             from sqlalchemy.dialects.postgresql import insert
 
             from app.models.enums import PlanSource
-            from app.services.tour_ai.metric_plan import video_plan
+            from app.services.tour_ai.metric_plan import tracked_layout, video_plan
 
             estimate = video_plan(cameras, result["data"]["ranges_mm"])
+            if proposal is not None:
+                estimate = tracked_layout(proposal, params["poses"], cameras)
             if estimate:
                 await db.execute(
                     insert(PlanModel)

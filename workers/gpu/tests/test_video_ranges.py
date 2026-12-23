@@ -71,7 +71,7 @@ def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked, monkey
     )
     from unittest.mock import Mock
 
-    triangulate = Mock()
+    triangulate = Mock(return_value={"rooms": []})
     monkeypatch.setitem(
         sys.modules,
         "tours360_gpu.tracked_video",
@@ -79,9 +79,11 @@ def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked, monkey
     )
     result = reconstruct(tools, request, lambda _: None)
     if tracked and mode == "phone":
+        assert result["layout"] == {"rooms": []}
         triangulate.assert_called_once_with(tools, poses, [0, 0.5, 1])
         assert all(cmd[1] != "mapper" for cmd in commands)
     else:
+        assert "layout" not in result
         triangulate.assert_not_called()
         assert any(cmd[1] == "mapper" for cmd in commands)
     features = next(cmd for cmd in commands if cmd[1] == "feature_extractor")

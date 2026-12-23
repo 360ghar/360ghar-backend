@@ -767,8 +767,9 @@ async def test_render_confirm_and_materialize(
                     )
                 ).all()
             )
-            assert directions["a"]["yaw"] == 0
-            assert directions["b"]["yaw"] == -180
+            assert directions["room-0"]["yaw"] == 0
+            assert directions["room-1"]["yaw"] == -180
+            assert {r.title for r in rooms} == {"Room 1", "Room 2"}
         else:
             assert not rooms and world.status == WorldStatus.failed
 
@@ -950,8 +951,9 @@ async def test_video_labels_preserve_edited_titles(
         provider.assert_awaited_once()
 
 
+@pytest.mark.parametrize("tracked", [False, True])
 async def test_video_forward_motion_and_yaw_match_the_plan(
-    committed_session_factory, committed_user, store, backend, gpu_env, monkeypatch
+    committed_session_factory, committed_user, store, backend, gpu_env, monkeypatch, tracked
 ):
     from app.models.enums import TourUploadKind
     from app.models.tours import Hotspot, Scene
@@ -970,7 +972,27 @@ async def test_video_forward_motion_and_yaw_match_the_plan(
             db,
             tid,
             committed_user.id,
-            Video(kind="splat", input_key=key, duration_s=10, video_mode="360"),
+            Video(
+                kind="splat",
+                input_key=key,
+                duration_s=10,
+                video_mode="phone" if tracked else "360",
+                poses=[
+                    {
+                        "time_s": i * 0.5,
+                        "x": 0,
+                        "y": 1.5,
+                        "z": -i / 4,
+                        "qx": 0,
+                        "qy": 0,
+                        "qz": 0,
+                        "qw": 1,
+                    }
+                    for i in range(9)
+                ]
+                if tracked
+                else [],
+            ),
             "walk",
         )
     assert await _worker(factory).run_once()
@@ -990,6 +1012,40 @@ async def test_video_forward_motion_and_yaw_match_the_plan(
             "outputs": outputs,
             "data": {
                 "positions": [{"x": 0, "y": 1.5, "z": z, "estimated": True} for z in [0, -2]],
+                **(
+                    {
+                        "metric_scale": True,
+                        "ranges_mm": [[0] * 72] * 2,
+                        "layout": {
+                            "schema": "tours360.plan-model/1",
+                            "units": "m",
+                            "rooms": [
+                                {
+                                    "id": "area-0",
+                                    "polygon": [[-2, -1], [2, -1], [2, 1], [-2, 1], [-2, -1]],
+                                },
+                                {
+                                    "id": "area-1",
+                                    "polygon": [[-2, 1], [2, 1], [2, 3], [-2, 3], [-2, 1]],
+                                },
+                            ],
+                            "walls": [
+                                {"id": "edge-0", "a": [-2, 1], "b": [2, 1], "thickness_m": 0.12}
+                            ],
+                            "openings": [
+                                {
+                                    "id": "passage-0",
+                                    "kind": "door",
+                                    "wall_id": "edge-0",
+                                    "offset_m": 1.5,
+                                    "width_m": 1,
+                                }
+                            ],
+                        },
+                    }
+                    if tracked
+                    else {}
+                ),
                 "headings": [30, 0],
                 "splat_count": 32000,
             },
@@ -1008,3 +1064,12 @@ async def test_video_forward_motion_and_yaw_match_the_plan(
         assert len(rows) == 2
         assert rows[1][0].position_m["z"] == 2
         assert [marker["yaw"] for _, marker in rows] == [-30, -180]
+        from app.models.tour_v2 import PlanModel
+
+        plan = await db.scalar(select(PlanModel).where(PlanModel.tour_id == tid))
+        if tracked:
+            assert plan and not plan.verified and plan.source.value == "video"
+            assert len(plan.plan["rooms"]) == 2 and plan.plan["openings"][0]["kind"] == "door"
+            assert not (await apply_gpu_event(db, event)).applied
+        else:
+            assert not plan

@@ -190,10 +190,11 @@ def reconstruct(
         "0",
     )
     tools.run("colmap", "sequential_matcher", *db, "--SiftMatching.use_gpu", "0")
+    layout = None
     if tracked_phone:
         from tours360_gpu.tracked_video import triangulate_tracked
 
-        triangulate_tracked(tools, params["poses"], frame_times)
+        layout = triangulate_tracked(tools, params["poses"], frame_times)
     else:
         tools.run(
             "colmap",
@@ -264,6 +265,7 @@ def reconstruct(
         ranges.append(_validated_ranges(pose, metric))
         positions.append({**{k: pose[k] for k in "xyz"}, "estimated": True})
     return {
+        **({"layout": layout} if layout else {}),
         "positions": positions,
         "headings": headings,
         "splat_count": splats,

@@ -329,3 +329,13 @@ def triangulate_tracked(tools: Tools, track, frame_times):
     for filename in ("cameras.txt", "images.txt"):
         (prior / filename).replace(root / filename)
     (result / "points3D.txt").replace(root / "points3D.txt")
+
+    # Landmarks have passed the same multi-view and reprojection checks as
+    # the trainer. Send only bounded plan geometry, never the raw feature set.
+    from tours360_gpu.video_layout import estimate
+
+    with (root / "points3D.txt").open() as src:
+        xyz = np.fromiter(
+            (float(v) for line in src for v in line.split(maxsplit=4)[1:4]), dtype=float
+        )
+    return estimate(xyz.reshape((-1, 3)), centers, frame_times)
