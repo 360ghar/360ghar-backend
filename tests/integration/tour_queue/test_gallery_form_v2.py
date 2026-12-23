@@ -429,3 +429,42 @@ async def test_form_rechecks_concurrent_edits_after_unlocked_vision(
         assert scene.title != "Stale AI title"
         assert not scene.scene_metadata or not scene.scene_metadata.get("room_type")
     assert (await _summary(factory, committed_user.id)).refunded == 10
+
+
+async def test_form_assembly_accepts_equal_scene_positions_in_id_order(
+    gallery, store, cloudinary, privacy_checks, committed_session_factory, monkeypatch
+):
+    from app.config import settings
+    from app.services.tour_media.form_intake import locked_form_tour
+
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    monkeypatch.setattr(settings, "R2_PUBLIC_BASE_URL", store.public_base_url)
+    monkeypatch.setattr(settings, "USE_DAYTONA_SANDBOX", False)
+    post, reader, _ = gallery
+    monkeypatch.setattr(background, "_download_image_as_base64", reader)
+    response = await post(panorama(), panorama((1024, 512)), assembly="v2")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    worker = _worker(committed_session_factory)
+    assert await worker.run_once()
+    assert await worker.run_once()
+    ids = sorted(data["scene_ids"])
+    async with committed_session_factory() as db:
+        for sid in reversed(ids):
+            scene = await db.get(Scene, sid)
+            scene.order_index = 7
+            await db.flush()
+        await db.commit()
+        job = await db.get(AIJob, data["job"]["id"])
+        tour, checked = await locked_form_tour(
+            db, data["tour_id"], job.user_id, job.payload["options"]["preprocess_ids"]
+        )
+        assert list(checked) == [s.id for s in tour.scenes] == ids
+        await db.commit()
+
+    assert await worker.run_once()
+    async with committed_session_factory() as db:
+        job = await db.get(AIJob, data["job"]["id"])
+        assert job.status == "completed", job.error_message
+        assert [s["id"] for s in job.result["scenes"]] == ids
+    reader.assert_not_awaited()

@@ -206,4 +206,10 @@ async def create_scenes_from_uploads(
                 code="UPLOAD_READ_FAILED", message="Could not read the panorama. Retry this file."
             )
         results.append(result)
-    return SceneBatchDeriveResponse(items=results)
+    response = SceneBatchDeriveResponse(items=results)
+    if any(item.scene and item.scene.image_url for item in results):
+        from app.services.tour.delivery import owner_page
+
+        # Project the whole batch in one snapshot, including mixed retries.
+        return (await owner_page(db, tour_id, user_id, [response]))[0]
+    return response

@@ -54,6 +54,7 @@ from app.schemas.realtime import (
     ControlFrame,
 )
 from app.services import tour_ai
+from app.services.tour.delivery import owner_job_result
 from app.services.tour_ai.jobs import SYSTEM_JOB_TYPES, TERMINAL_JOB_STATUSES
 from app.services.user import get_or_create_user_from_supabase
 
@@ -236,7 +237,7 @@ async def _read_job_state(job_id: str, user_id: int) -> JobState:
             job = await tour_ai.get_ai_job(db, job_id, user_id)
         except HTTPException as exc:
             raise _JobGone(job_id) from exc
-        return (job.status, job.progress, job.error_message, getattr(job, "result", None))
+        return (job.status, job.progress, job.error_message, owner_job_result(job))
 
 
 def _job_state_frame(job_id: str, state: JobState) -> str:

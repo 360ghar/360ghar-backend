@@ -26,7 +26,7 @@ from app.core.exceptions import (
 )
 from app.models.enums import SceneProvenance, TourModerationStatus
 from app.models.tour_v2 import PlanModel
-from app.models.tours import Scene, Tour
+from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour import Hotspot, PublicPlanModel, PublicPlanRoom, PublicPlanWall, PublicScene
 from app.schemas.tour_assets import PlanModelData, PublicSceneAssets
 from app.services.r2 import get_object_store, keys
@@ -386,6 +386,31 @@ async def review(db: AsyncSession, tour: Tour) -> tuple[Tour, dict[str, Any]]:
 
 def release_base(tour: Tour) -> str:
     return base_url(tour.id, "public/tours/{id}/media/" + str(tour.release_generation))
+
+
+def owner_job_result(job: AIJob) -> dict[str, Any] | None:
+    """Expose the exact job revision to its owner, never a replacement image.
+
+    HTTP and WebSocket readers already authorize the job. The media handler
+    checks current ownership and membership in the live snapshot on every GET.
+    Keep the original job fields intact for worker comparisons and retries.
+    """
+    result = getattr(job, "result", None)
+    if not settings.TOUR_MEDIA_ORIGIN_LOCKED or not isinstance(result, dict) or not job.tour_id:
+        return result
+    if job.job_type not in {"pano_derive", "pano_preprocess", "pano_stitch_v3", "panorama_stitch"}:
+        return result
+    nested = job.job_type == "pano_preprocess"
+    source = result.get("derive") if nested else result
+    if not isinstance(source, dict):
+        return result
+    view = source.copy()
+    for name in ("web_url", "thumbnail_url", "vr_url", "fill_mask_url", "image_url"):
+        url = source.get(name)
+        if isinstance(url, str) and keys.public_key_from_url(url, settings.R2_PUBLIC_BASE_URL):
+            base = base_url(job.tour_id, "tours/{id}/preview/media")
+            view[name] = f"{base}/{token_for(url)}"
+    return {**result, "derive": view} if nested else view
 
 
 def owner_cover(tour: Tour) -> str | None:

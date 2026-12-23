@@ -153,7 +153,11 @@ class Tour(Base):
     # query TourWorld and PlanModel directly (no async lazy load).
     user: Mapped["User"] = relationship("User", back_populates="tours", foreign_keys=[user_id])
     scenes: Mapped[list["Scene"]] = relationship(
-        "Scene", back_populates="tour", cascade="all, delete-orphan", order_by="Scene.order_index"
+        "Scene",
+        back_populates="tour",
+        cascade="all, delete-orphan",
+        # Match assembly and owner media checks when two positions coincide.
+        order_by=lambda: (Scene.order_index, Scene.id),
     )
     floor_plans: Mapped[list["FloorPlan"]] = relationship(
         "FloorPlan",

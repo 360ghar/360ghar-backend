@@ -41,6 +41,7 @@ from app.schemas.tour import (
 from app.schemas.tour_credits import TourCreditSummary
 from app.schemas.user import User as UserSchema
 from app.services import tour_ai, tour_credits
+from app.services.tour.delivery import owner_job_result
 from app.services.tour_ai.assembly import enqueue_assembly
 from app.services.tour_media.form_intake import generate_from_private_images
 
@@ -371,7 +372,7 @@ async def get_ai_job(
         job_id=job_id,
         user_id=current_user.id,
     )
-    return {"job": job, "result": job.result}
+    return {"job": job, "result": owner_job_result(job)}
 
 
 @router.post(
@@ -408,4 +409,4 @@ async def cancel_ai_job(
             },
         )
     job = await tour_ai.get_ai_job(db=db, job_id=job_id, user_id=current_user.id)
-    return {"job": job, "result": job.result}
+    return {"job": job, "result": owner_job_result(job)}

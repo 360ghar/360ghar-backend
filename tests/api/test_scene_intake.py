@@ -1,9 +1,14 @@
 """Panorama intake checks metadata, protects attached keys and replays a batch safely."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 from sqlalchemy import select
 
+from app.config import settings
 from app.models.tours import AIJob, Scene
+from app.services.r2 import keys as media_keys
+from app.services.tour import delivery
 from tests.api.test_scene_from_upload import _original, _tour
 from tests.api.test_scene_from_upload import store as store
 from tests.fixtures.intake import CROP, HEIC, panorama, xmp
@@ -171,3 +176,72 @@ async def test_abort_protects_stitch_inputs_before_registration(
     response = await user_client.post(f"/api/v1/tours/{tour.id}/uploads/abort", json={"key": key})
     assert response.status_code == 409, response.text
     assert await store.head(store.private_bucket, key)
+
+
+async def test_completed_upload_replays_serve_owner_media_once_per_batch(
+    user_client, db_session, test_user, store, monkeypatch
+):
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://api.test")
+    monkeypatch.setattr(settings, "R2_PUBLIC_BASE_URL", store.public_base_url)
+    snapshot = AsyncMock(wraps=delivery.snapshot)
+    monkeypatch.setattr(delivery, "snapshot", snapshot)
+    tour = await _tour(db_session, test_user)
+    tid, prefix = tour.id, tour.storage_prefix
+    path = f"/api/v1/tours/{tid}/scenes/from-upload"
+    items = [{"original_key": await _original(store)} for _ in range(3)]
+    response = await user_client.post(path + "s", json={"items": items})
+    assert response.status_code == 202, response.text
+    initial = response.json()["items"]
+    snapshot.assert_not_awaited()
+
+    # Complete two uploads. Leave the last pending and mix in a rejected file.
+    for result in initial[:2]:
+        scene = await db_session.get(Scene, result["scene"]["id"])
+        job = await db_session.get(AIJob, result["job"]["id"])
+        base = media_keys.scene_public_base(prefix, scene.id, "rev")
+        for variant in ("web", "thumb", "vr"):
+            await store.put_bytes(
+                store.public_bucket,
+                f"{base}/{variant}.jpg",
+                f"{scene.id}-{variant}".encode(),
+                content_type="image/jpeg",
+            )
+        scene.image_url = store.public_url(f"{base}/web.jpg")
+        scene.thumbnail_url = store.public_url(f"{base}/thumb.jpg")
+        scene.vr_url = store.public_url(f"{base}/vr.jpg")
+        scene.assets = {
+            **scene.assets,
+            "web": {"url": scene.image_url, "width": 4096, "height": 2048},
+            "vr": {"url": scene.vr_url, "width": 8192, "height": 4096},
+        }
+        scene.is_processed = True
+        job.status = "completed"
+    await db_session.commit()
+    bad = {"original_key": await _original(store, data=b"bad")}
+    replay = await user_client.post(path + "s", json={"items": [items[1], bad, items[2], items[0]]})
+    assert replay.status_code == 202, replay.text
+    rows = replay.json()["items"]
+    assert rows[1]["error"]["code"] == "NOT_A_PANORAMA"
+    assert rows[2]["scene"]["image_url"] == ""
+    snapshot.assert_awaited_once()
+
+    single = await user_client.post(path, json=items[0])
+    assert single.status_code == 202, single.text
+    assert single.json()["scene"] == rows[3]["scene"]
+    assert single.json()["job"]["id"] == initial[0]["job"]["id"]
+    for result, original in [(rows[3], initial[0]), (rows[0], initial[1])]:
+        view = result["scene"]
+        assert view["id"] == original["scene"]["id"]
+        assert result["job"]["id"] == original["job"]["id"]
+        assert view["assets"]["original"]["key"] == original["original_key"]
+        assert view["assets"]["web"]["url"] == view["image_url"]
+        assert view["assets"]["vr"]["url"] == view["vr_url"]
+        assert store.public_base_url not in str(view)
+        for name, variant in (("image_url", "web"), ("thumbnail_url", "thumb"), ("vr_url", "vr")):
+            assert f"/tours/{tid}/preview/media/" in view[name]
+            image = await user_client.get(view[name])
+            assert image.status_code == 200
+            assert image.content == f"{view['id']}-{variant}".encode()
+        stored = await db_session.get(Scene, view["id"], populate_existing=True)
+        assert stored.image_url.startswith(store.public_base_url)

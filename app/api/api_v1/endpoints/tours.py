@@ -20,6 +20,7 @@ from app.core.database import get_db
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.models.enums import TourStatus, UserRole
+from app.models.tours import Tour as TourRow
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     AIJobBase,
@@ -38,6 +39,7 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
+from app.services.tour import delivery
 from app.services.tour.delivery import owner_page
 from app.services.tour_media import intake_service
 
@@ -100,6 +102,19 @@ async def list_tours(
     )
 
 
+async def _owner_response(db: AsyncSession, tour: TourRow) -> Tour:
+    """Use the same cover and settings URLs as the owner detail response."""
+    view = Tour.model_validate(tour)
+    if not tour.generated_media and not delivery.settings.TOUR_MEDIA_ORIGIN_LOCKED:
+        return view
+    return delivery.projection(
+        view,
+        delivery.preview_base(tour, "owner"),
+        await delivery.snapshot(db, tour, partial=True),
+        owner=True,
+    )
+
+
 @router.post("", response_model=Tour, status_code=status.HTTP_201_CREATED, summary="Create tour")
 async def create_tour(
     tour_data: TourCreate,
@@ -119,7 +134,7 @@ async def create_tour(
         idempotency_key=idempotency_key,
         is_admin=current_user.role == UserRole.admin,
     )
-    return tour
+    return await _owner_response(db, tour)
 
 
 @router.get(
@@ -160,13 +175,14 @@ async def update_tour(
 
     Can update title, description, settings, and other tour properties.
     """
-    return await tour_service.update_tour(
+    tour = await tour_service.update_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
         data=tour_data,
         is_admin=current_user.role == UserRole.admin,
     )
+    return await _owner_response(db, tour)
 
 
 @router.delete("/{tour_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete tour")
@@ -201,11 +217,12 @@ async def publish_tour(
 
     Sets the tour status to 'published' and records the publish timestamp.
     """
-    return await tour_service.publish_tour(
+    tour = await tour_service.publish_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
+    return await _owner_response(db, tour)
 
 
 @router.post("/{tour_id}/unpublish", response_model=Tour, summary="Unpublish tour")
@@ -219,11 +236,12 @@ async def unpublish_tour(
 
     Sets the tour status back to 'draft'.
     """
-    return await tour_service.unpublish_tour(
+    tour = await tour_service.unpublish_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
+    return await _owner_response(db, tour)
 
 
 @router.post(
@@ -244,11 +262,12 @@ async def duplicate_tour(
     The new tour will be in draft status. A tour that moderation flagged or
     rejected gives 409 `TOUR_UNDER_MODERATION`.
     """
-    return await tour_service.duplicate_tour(
+    tour = await tour_service.duplicate_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
+    return await _owner_response(db, tour)
 
 
 @router.get("/{tour_id}/analytics", response_model=TourAnalytics, summary="Get tour analytics")
@@ -361,7 +380,11 @@ async def create_scene_from_upload(
     scene, job = await intake_service.create_scene_from_upload(
         db, tour_id=tour_id, user_id=current_user.id, data=body
     )
-    return SceneDeriveResponse(scene=Scene.model_validate(scene), job=AIJobBase.model_validate(job))
+    view = Scene.model_validate(scene)
+    if view.image_url:
+        # A replay can return a completed scene with protected renditions.
+        view = (await owner_page(db, tour_id, current_user.id, [view]))[0]
+    return SceneDeriveResponse(scene=view, job=AIJobBase.model_validate(job))
 
 
 @router.post(

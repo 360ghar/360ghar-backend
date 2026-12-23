@@ -26,7 +26,7 @@ from app.models.enums import (
     TourStatus,
     TourVisibility,
 )
-from app.models.tours import AIJob, Hotspot, Scene, Tour
+from app.models.tours import AIJob, FloorPlan, Hotspot, Scene, Tour
 from app.schemas.tour_assets import CAPTURE_META_MAX_BYTES
 
 _IMG = "https://res.cloudinary.com/demo/image/upload/room.jpg"
@@ -421,6 +421,56 @@ async def test_owner_patch_and_put_position_set_manual(user_client, db_session, 
     renamed = await user_client.patch(f"/api/v1/hotspots/{hotspots[2].id}", json={"title": "Sofa"})
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["auto_source"] == "llm"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing_start", [False, True])
+async def test_duplicate_remaps_scene_links_without_editing_source(
+    user_client, db_session, test_user, missing_start
+) -> None:
+    tour = await _tour(db_session, test_user)
+    hall = await _scene(db_session, tour)
+    kitchen = await _scene(db_session, tour)
+    kitchen.title, kitchen.order_index = "Kitchen", 1
+    missing = str(uuid.uuid4())
+    start = missing if missing_start else kitchen.id
+    tour.settings = {"initial_scene_id": start, "initial_view": {"yaw": 27}}
+    # The label deliberately contains a source ID as free text.
+    pin = {"scene_id": kitchen.id, "x": 8, "y": 27, "label": hall.id}
+    floor = FloorPlan(
+        tour_id=tour.id,
+        name="Ground",
+        image_url=_IMG,
+        markers=[dict(pin), {**pin, "scene_id": missing}],
+    )
+    db_session.add(floor)
+    db_session.add(
+        Hotspot(
+            scene_id=hall.id,
+            target_scene_id=kitchen.id,
+            type=HotspotType.navigation,
+            position={"yaw": 0, "pitch": 0},
+        )
+    )
+    await db_session.flush()
+
+    response = await user_client.post(f"/api/v1/tours/{tour.id}/duplicate")
+    assert response.status_code == 201, response.text
+    detail = await user_client.get(f"/api/v1/tours/{response.json()['id']}")
+    assert detail.status_code == 200, detail.text
+    copy = detail.json()
+    scenes = {scene["title"]: scene for scene in copy["scenes"]}
+    target = scenes["Kitchen"]["id"]
+    assert target not in {hall.id, kitchen.id}
+    assert copy["settings"]["initial_scene_id"] == (None if missing_start else target)
+    assert copy["settings"]["initial_view"]["yaw"] == 27
+    assert scenes["Hall"]["hotspots"][0]["target_scene_id"] == target
+    assert copy["floor_plans"][0]["markers"] == [{**pin, "scene_id": target}]
+
+    await db_session.refresh(tour)
+    await db_session.refresh(floor)
+    assert tour.settings == {"initial_scene_id": start, "initial_view": {"yaw": 27}}
+    assert floor.markers == [pin, {**pin, "scene_id": missing}]
 
 
 @pytest.mark.asyncio

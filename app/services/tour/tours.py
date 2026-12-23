@@ -543,6 +543,16 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
         status = getattr(original.moderation_status, "value", original.moderation_status)
         raise TourUnderModerationError(details={"moderation_status": status})
 
+    # Resolve every navigation target against the same locked set of scenes.
+    # A stale starting scene falls back to the copy's first scene.
+    scene_id_map = {scene.id: str(uuid4()) for scene in original.scenes or []}
+    settings = dict(original.settings) if isinstance(original.settings, dict) else None
+    if settings and "initial_scene_id" in settings:
+        initial = settings["initial_scene_id"]
+        settings["initial_scene_id"] = (
+            scene_id_map.get(initial) if isinstance(initial, str) else None
+        )
+
     new_tour = Tour(
         id=str(uuid4()),
         user_id=user_id,
@@ -550,22 +560,18 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
         description=original.description,
         status=TourStatus.draft,
         **_visibility_columns(original.visibility),
-        settings=original.settings,
+        settings=settings,
         thumbnail_url=original.thumbnail_url,
         source_mode=original.source_mode,
         generated_media=original.generated_media,
     )
     db.add(new_tour)
 
-    # Map old scene IDs to new scene IDs for hotspot targets
-    scene_id_map: dict[str, str] = {}
     unfinished: list[tuple[Scene, Scene]] = []
 
     for scene in original.scenes or []:
-        new_scene_id = str(uuid4())
-        scene_id_map[scene.id] = new_scene_id
         target = Scene(
-            id=new_scene_id,
+            id=scene_id_map[scene.id],
             tour_id=new_tour.id,
             title=scene.title,
             description=scene.description,
@@ -623,7 +629,13 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
                 name=plan.name,
                 image_url=plan.image_url,
                 floor_number=plan.floor_number,
-                markers=[dict(marker) for marker in (plan.markers or [])],
+                markers=[
+                    {**marker, "scene_id": scene_id_map[marker["scene_id"]]}
+                    for marker in plan.markers or []
+                    if isinstance(marker, dict)
+                    and isinstance(marker.get("scene_id"), str)
+                    and marker["scene_id"] in scene_id_map
+                ],
             )
         )
 

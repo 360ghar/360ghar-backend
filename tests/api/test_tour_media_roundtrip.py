@@ -102,6 +102,9 @@ async def test_owner_token_roundtrip_and_cross_field_rejection(
     ):
         response = await user_client.request(method, url, json=patch)
         assert response.status_code == 200, response.text
+        if url == path:
+            assert response.json()["thumbnail_url"] == owner["thumbnail_url"]
+            assert response.json()["settings"]["branding"]["logo_url"] == logo
     after = (await user_client.get(path)).json()
     assert after["settings"]["branding"]["logo_url"] == logo
     assert after["scenes"][0]["assets"]["web"]["url"] == scene["image_url"]
@@ -225,3 +228,77 @@ async def test_scene_edits_keep_usable_owner_media(user_client, db_session, test
         assert response.status_code == 200, response.text
         assert response.json()["content"] == spot["content"]
         await check_media(response.json()["content"]["image_url"], b"info")
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_finished_job_matches_locked_scene_in_http_and_socket(
+    user_client, db_session, test_user, store, monkeypatch, nested
+):
+    from contextlib import asynccontextmanager
+
+    from app.api.api_v1.endpoints import websocket
+    from app.config import settings
+    from app.models.tours import AIJob
+
+    tour = await fixture_tour(db_session, test_user, store)
+    scene = await db_session.scalar(select(Scene).where(Scene.tour_id == tour.id))
+    derive = {"scene_id": scene.id, "width": 4096, "height": 2048}
+    files = {"web_url": "image_url", "thumbnail_url": "thumbnail_url", "vr_url": "vr_url"}
+    for field, column in files.items():
+        key = f"t/{tour.storage_prefix}/scenes/{scene.id}/rev/{field}.jpg"
+        await store.put_bytes(store.public_bucket, key, field.encode(), content_type="image/jpeg")
+        derive[field] = store.public_url(key)
+        setattr(scene, column, derive[field])
+    raw = derive
+    if nested:
+        raw = {
+            "scene_id": scene.id,
+            "kind": "full",
+            "privacy": {
+                "detector": "test",
+                "faces": {"status": "none_found"},
+                "plates": {"status": "none_found"},
+            },
+            "derive": derive,
+        }
+    job = AIJob(
+        user_id=test_user.id,
+        tour_id=tour.id,
+        scene_id=scene.id,
+        job_type="pano_preprocess" if nested else "pano_derive",
+        status="completed",
+        result=raw,
+        progress=100,
+    )
+    db_session.add(job)
+    await db_session.commit()
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    monkeypatch.setattr(websocket, "_poll_session_factory", session)
+    job_path = f"/api/v1/ai/jobs/{job.id}"
+    owner = (await user_client.get(f"/api/v1/tours/{tour.id}")).json()
+    saved = next(s for s in owner["scenes"] if s["id"] == scene.id)
+    result = await user_client.get(job_path)
+    assert result.status_code == 200, result.text
+    socket = (await websocket._read_job_state(job.id, test_user.id))[-1]
+    for payload in (result.json()["result"], socket):
+        view = payload["derive"] if nested else payload
+        for field, column in files.items():
+            assert "/preview/media/" in view[field]
+            assert view[field] == saved[column]
+            assert (await user_client.get(view[field])).content == field.encode()
+    await db_session.refresh(job)
+    assert job.result == raw
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", False)
+    response = (await user_client.get(job_path)).json()["result"]
+    assert (response["derive"] if nested else response)["web_url"] == derive["web_url"]
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    scene.image_url = "https://example.org/other.jpg"
+    await db_session.commit()
+    stale = (await user_client.get(job_path)).json()["result"]
+    old_url = (stale["derive"] if nested else stale)["web_url"]
+    assert old_url == saved["image_url"]
+    assert (await user_client.get(old_url)).status_code == 404
