@@ -422,7 +422,7 @@ async def _listing_page(
         cursor_payload,
         page.limit,
         with_total=page.include_total,
-        endpoint_name="get_properties_list",
+        endpoint_name="get_property_cards" if cards else "get_properties_list",
         unavailable_detail="Property search is temporarily unavailable. Please retry shortly.",
     )
     # Cards read virtual_tour_url, not the separate linked-tour id or cover.

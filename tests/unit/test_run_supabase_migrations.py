@@ -77,9 +77,10 @@ def test_tour_predeploy_contract_propagates_schema_failure() -> None:
 
     class MissingColumn:
         def execute(self, sql: str) -> None:
-            assert sql.startswith("SELECT source_mode")
-            assert "moderation_status" in sql
-            assert sql.endswith("FROM public.tours LIMIT 0")
+            assert sql == (
+                "SELECT source_mode, storage_prefix, moderation_status, moderation_note, "
+                "moderated_by, moderated_at FROM public.tours LIMIT 0"
+            )
             raise RuntimeError("missing column")
 
     with pytest.raises(RuntimeError, match="missing column"):
