@@ -108,7 +108,7 @@ PEOPLE = {
 }
 
 
-async def read(db, user, section, f):
+async def read(db, user, section, f) -> dict:
     access = await scope(db, user)
     own = access["agent"]
     admin = own is None
@@ -122,7 +122,7 @@ async def read(db, user, section, f):
     target = f.get("target")
     result = {"access": access, "at": datetime.now(UTC)}
 
-    async def page(sql, order):
+    async def page(sql, order) -> dict:
         items = await rows(
             db, f"{sql} order by {order} limit :take offset :offset", **f, take=f["limit"] + 1
         )
@@ -412,7 +412,7 @@ def money(v, default):
         return default
 
 
-async def property_profile(db, access, target, result):
+async def property_profile(db, access, target, result) -> dict:
     own = access["agent"] or 0
     listing = await rows(
         db,
@@ -464,7 +464,7 @@ async def property_profile(db, access, target, result):
     }
 
 
-async def finance(db, f, result, page):
+async def finance(db, f, result, page) -> dict:
     bookings = where(f, {}, "created_at")
     totals = await rows(
         db,
@@ -486,7 +486,7 @@ async def finance(db, f, result, page):
     }
 
 
-async def change(db, user, b: Operation):
+async def change(db, user, b: Operation) -> dict:
     access = await scope(db, user)
     own = access["agent"]
     action = b.action
@@ -497,7 +497,7 @@ async def change(db, user, b: Operation):
     target = b.target
     work = None
     detail = b.reason
-    response = {}
+    response: dict = {}
     required = {
         "Export": "export",
         "Review": "review",
@@ -519,10 +519,6 @@ async def change(db, user, b: Operation):
 
     if own:
         check(not b.agent or own == b.agent)
-    if aid:
-        check(
-            await rows(db, "select id from agents where id=:aid and is_active for update", aid=aid)
-        )
     if uid:
         check(
             await rows(
@@ -540,6 +536,10 @@ async def change(db, user, b: Operation):
                 pid=pid,
                 own=own or 0,
             )
+        )
+    if aid:
+        check(
+            await rows(db, "select id from agents where id=:aid and is_active", aid=aid)
         )
     if action == "Create":
         if uid and aid:
@@ -615,7 +615,7 @@ async def change(db, user, b: Operation):
             "insert into agent_interactions(agent_id,user_id,interaction_type,message) values(:aid,:uid,:channel,:message)",
             aid=aid,
             uid=uid,
-            channel=b.channel,
+            channel=b.channel.value,
             message=detail,
         )
     elif action == "Shortlist":

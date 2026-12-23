@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, StringConstraints
 
+from app.models.enums import AgentInteractionType
 from app.schemas.base import WriteModel
 from app.schemas.customer import CustomerId
 
@@ -55,4 +56,4 @@ class Operation(WriteModel):
     inactivity_days: int = Field(30, ge=1, le=365)
     priority_score: int = Field(20, ge=1, le=100)
     available: bool | None = None
-    channel: Literal["call", "chat", "email"] = "call"
+    channel: AgentInteractionType = AgentInteractionType.call

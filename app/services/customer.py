@@ -20,7 +20,7 @@ PERMISSIONS = {
 }
 
 
-def access(actor: int):
+def access(actor: int) -> dict:
     role = settings.CRM_ROLES.get(actor, "reader" if settings.CRM_ROLES else "super")
     return {"role": role, "actions": sorted(PERMISSIONS[role])}
 
@@ -72,7 +72,7 @@ async def callback_workflow(db, uid, lead_id):
     return None
 
 
-async def rows(db: AsyncSession, sql: str, **params):
+async def rows(db: AsyncSession, sql: str, **params) -> list[dict]:
     return [dict(r) for r in (await db.execute(text(sql), params)).mappings()]
 
 
@@ -109,7 +109,7 @@ QUEUES = {
 }
 
 
-async def directory(db, q, queue, stage, sort, offset, **filters):
+async def directory(db, q, queue, stage, sort, offset, **filters) -> list[dict]:
     clauses = ["true"]
     args = {"offset": offset}
     if queue:
@@ -157,7 +157,7 @@ async def directory(db, q, queue, stage, sort, offset, **filters):
     )
 
 
-async def timeline(db, uid, product, kind, days, offset):
+async def timeline(db, uid, product, kind, days, offset) -> list[dict]:
     return await rows(
         db,
         """select e.*,u.full_name,p.title from customer_activity e join users u on u.id=e.user_id and u.role='user' and not u.is_seed_data and not starts_with(u.supabase_user_id,'__')
@@ -173,7 +173,7 @@ async def timeline(db, uid, product, kind, days, offset):
     )
 
 
-async def profile(db, uid):
+async def profile(db, uid) -> dict:
     people = await rows(
         db,
         """select d.*,u.email_verified,u.last_auth_method,u.last_auth_method_at,
@@ -229,7 +229,7 @@ async def profile(db, uid):
     }
 
 
-async def audit(db, uid, offset):
+async def audit(db, uid, offset) -> list[dict]:
     return await rows(
         db,
         """select a.*,u.full_name operator from customer_actions a left join users u on u.id=a.actor
@@ -239,7 +239,7 @@ async def audit(db, uid, offset):
     )
 
 
-async def act(db, actor, action: CustomerAction):
+async def act(db, actor, action: CustomerAction) -> dict:
     require_permission(actor, action.kind)
     targets = await rows(
         db,
@@ -329,7 +329,7 @@ async def act(db, actor, action: CustomerAction):
     return {"processed": len(targets)}
 
 
-async def overview(db, days):
+async def overview(db, days) -> dict:
     counts = ", ".join(
         f'count(*) filter(where {condition}) as "{name}"' for name, condition in QUEUES.items()
     )
@@ -364,13 +364,13 @@ async def overview(db, days):
     return {"queues": queues, "trend": trend, "series": series, "open_reports": open_reports}
 
 
-async def report(db, days):
+async def report(db, days) -> dict:
     async def query(sql):
         return await rows(db, sql, days=days)
 
     # Expand the dimensions after gathering customer metrics once.
     dimensions = ("Acquisition", "Campaigns", "Intent", "Agent workload", "Pipeline")
-    reports = {label: [] for label in dimensions}
+    reports: dict[str, list[dict]] = {label: [] for label in dimensions}
     grouped = await query("""
       with groups as (
         select dimension,coalesce(value,'Unknown') label,count(*) customers,
@@ -466,7 +466,7 @@ async def report(db, days):
     return reports
 
 
-async def brief(db, uid):
+async def brief(db, uid) -> dict:
 
     data = (await profile(db, uid))["person"]
     facts = {
