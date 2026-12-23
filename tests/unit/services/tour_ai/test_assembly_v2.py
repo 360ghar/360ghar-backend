@@ -621,10 +621,13 @@ async def test_managed_assembly_reads_web_and_depth_only_from_owner_storage(
     store, legacy, reads = media
     prior = await _tour(db_session, test_user, storage_prefix=keys.new_storage_prefix())
     expected = set()
+    depth = depth_to_png16(FakeDepthProvider().estimate(np.zeros((512, 1024, 3), np.uint8)).depth_m)
     for i, scene in enumerate(rooms):
         if i == 2:
             key = keys.job_key(PREFIX, "render", "web-2.jpg")
             url = register_generated(tour, key)
+            depth_key = keys.job_key(PREFIX, "render", "depth-2.png")
+            depth_url = register_generated(tour, depth_key)
             bucket = store.private_bucket
         else:
             # A duplicate can refer to a different scene and an older tour of this owner.
@@ -632,16 +635,24 @@ async def test_managed_assembly_reads_web_and_depth_only_from_owner_storage(
             sid = "original" if i else scene.id
             key = keys.scene_public_base(prefix, sid, "rev") + "/web.jpg"
             url = store.public_url(key)
+            depth_key = keys.scene_public_base(prefix, sid, "rev") + "/depth.png"
+            depth_url = store.public_url(depth_key)
             bucket = store.public_bucket
         expected.add((bucket, key))
+        expected.add((bucket, depth_key))
+        await store.put_bytes(bucket, depth_key, depth, content_type="image/png")
         await store.put_bytes(bucket, key, panorama((1024, 512)), content_type="image/jpeg")
         scene.image_url = url
-        scene.assets = {**scene.assets, "web": {**scene.assets["web"], "url": url}}
+        scene.assets = {
+            **scene.assets,
+            "depth_url": depth_url,
+            "web": {**scene.assets["web"], "url": url},
+        }
     await db_session.commit()
     report = await run(db_session, tour)
     assert report.scenes == 3 and report.positions.status == "estimated"
     assert {
-        call.args for call in reads.await_args_list if call.args[1].endswith(".jpg")
+        call.args for call in reads.await_args_list if call.args[1].endswith((".jpg", ".png"))
     } == expected
     legacy.assert_not_awaited()
 
@@ -664,6 +675,10 @@ async def test_managed_vision_refuses_other_owners_bad_keys_and_bad_bytes(media,
     ):
         with pytest.raises(ValueError):
             await sources.vision(url, legacy)
+    foreign_depth = keys.scene_public_base("f" * 24, "scene", "rev") + "/depth.png"
+    await store.put_bytes(store.public_bucket, foreign_depth, b"foreign", content_type="image/png")
+    with pytest.raises(ValueError, match="trusted"):
+        await sources.read(store.public_url(foreign_depth), depth=True)
     reads.assert_not_awaited()
     await store.put_bytes(store.public_bucket, key, b"broken", content_type="image/jpeg")
     with pytest.raises(ValueError, match="Invalid web rendition"):
