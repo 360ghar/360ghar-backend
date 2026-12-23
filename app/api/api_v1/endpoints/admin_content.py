@@ -78,7 +78,6 @@ async def run_content(body: ContentRunRequest, db: AsyncSession = Depends(get_db
         )
     finally:
         await provider.close()
-        invalidate_served_keys()
     return stats.as_dict()
 
 

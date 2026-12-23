@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -164,7 +166,7 @@ async def run_property_search(
             }
         )
 
-    try:
+    with property_read_errors(endpoint_name, user_id, unavailable_detail):
         rows, next_payload, total = await get_unified_properties_optimized(
             db,
             filters,
@@ -174,6 +176,13 @@ async def run_property_search(
             with_total=with_total,
         )
         return rows, next_payload, total
+
+
+@contextmanager
+def property_read_errors(endpoint_name: str, user_id: int | None, unavailable_detail: str) -> Iterator[None]:
+    """Translate transient read errors after the last retry, including pool timeouts."""
+    try:
+        yield
     except Exception as exc:
         if is_transient_db_error(exc) or is_statement_timeout(exc):
             error_code = extract_db_error_code(exc) or (

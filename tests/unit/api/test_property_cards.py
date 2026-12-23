@@ -26,6 +26,7 @@ def test_cards_share_search_normalization_and_omit_detail_fields(monkeypatch):
         "description": "detail",
         "owner_contact": "private",
         "locality": "Sector 56",
+        "full_address": "Apartment, Sector 56",
         "images": [
             {"id": 1, "property_id": 5, "image_url": "plan", "image_category": "floor_plan"},
             {"id": 2, "property_id": 5, "image_url": "room", "image_category": "room"},
@@ -49,6 +50,15 @@ def test_cards_share_search_normalization_and_omit_detail_fields(monkeypatch):
         page = response.json()
         assert page["total"] == 1 and page["limit"] == 12
         card = page["items"][0]
+        inventory = client.get("/api/v1/properties/locality-inventory?limit=100")
+        assert inventory.status_code == 200
+        item = inventory.json()["items"][0]
+        assert item.pop("full_address") == row["full_address"]
+        assert item.pop("created_at").startswith("2026-01-01")
+        assert item == card
+        assert search.await_args.args[2] is None
+        assert search.await_args.kwargs["endpoint_name"] == "get_locality_inventory"
+        assert client.get("/api/v1/properties/landing-counts?city=%20").status_code == 422
         full = client.get("/api/v1/properties", params=params)
         assert full.status_code == 200, full.text
         assert full.json()["items"][0]["description"] == "detail"
@@ -56,8 +66,8 @@ def test_cards_share_search_normalization_and_omit_detail_fields(monkeypatch):
     assert card["locality"] == "Sector 56"
     assert [photo["image_url"] for photo in card["images"]] == ["room"]
     assert {"owner_id", "owner_contact", "description", "floor_plans", "liked"}.isdisjoint(card)
-    assert links.await_count == 2
-    cards_call, full_call = search.await_args_list
+    assert [call.kwargs["embed_linked"] for call in links.await_args_list] == [True, True, False]
+    cards_call, _, full_call = search.await_args_list
     assert cards_call.args == full_call.args
     assert cards_call.kwargs["endpoint_name"] == "get_property_cards"
     assert full_call.kwargs["endpoint_name"] == "get_properties_list"

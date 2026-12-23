@@ -118,7 +118,8 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/user.py` | User CRUD, account deletion, Supabase sync |
 | `app/services/visibility.py` | Who sees owner contact, listing_preferences moderator keys, and visit counterparty contact (`Viewer`, `mask_owner_contact`, `mask_listing_preferences`) |
 | `app/services/property/crud.py` | Property CRUD with cache and repo integration |
-| `app/services/property/search.py` | Search orchestration, cache and ranking. The query builder owns the full-text column. |
+| `app/services/content/served.py` | Served key cache and 15-second default manifest cache. All content writes invalidate both. |
+| `app/services/property/search.py` | Search orchestration, complete-page count inference, grouped public landing counts, cache and ranking. The query builder owns the full-text column. |
 | `app/services/property/keyset.py` | Keyset cursor predicate for property lists (sort keys, then id). `read_cursor_key` rejects a cursor whose shape, value types or ranges do not match the sort |
 | `app/services/flatmates/compatibility.py` | 7-dimension flatmate compatibility engine |
 | `app/services/core.py` | CoreService pattern reference |
