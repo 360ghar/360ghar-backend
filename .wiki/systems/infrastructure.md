@@ -136,3 +136,7 @@ Only queue-backed `ai_jobs` need the worker. The API still runs scene thumbnail 
 `pano_preprocess` allows three attempts of 2400 s each. It shares the
 derive slot and applies privacy checks before the first public image.
 See `docs/tours-v2.md` for GPU compatibility and memory limits.
+
+## Campaign dispatch
+
+With `OPS_CAMPAIGNS_ENABLED=true` and `SERVERLESS_ENABLED=false`, the shared scheduler runs `operations.send_campaign` once a minute. A worker claims a single due campaign with a row lock and skips locked rows. It rechecks staff authorization and commits Dispatching before calling the consent-aware notification dispatcher. Investigate interrupted Dispatching records manually before planning another send.

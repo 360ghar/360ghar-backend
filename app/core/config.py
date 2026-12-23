@@ -81,6 +81,16 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     APP_VERSION: str = "2.0.0"
     ENVIRONMENT: str = "development"
+    # Optional restrictions on the new CRM surface, keyed by internal admin id.
+    CRM_ROLES: dict[
+        int, Literal["super", "operations", "sales", "support", "analyst", "reader"]
+    ] = {}
+    CRM_EVENTS_ENABLED: bool = True
+    DESIGN_EVENTS_ENABLED: bool = True
+    CRM_CALLBACK_HOURS: int = Field(default=0, ge=0, le=720)
+    CRM_BALANCE_CALLBACKS: bool = False
+    OPS_SUPER_ADMIN_IDS: list[int] = Field(default_factory=list)
+    OPS_CAMPAIGNS_ENABLED: bool = False
     DEBUG: bool = False
     SENTRY_DSN: str | None = None
     SENTRY_ENABLE_TRACING: bool = False

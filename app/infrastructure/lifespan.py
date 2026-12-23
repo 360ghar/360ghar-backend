@@ -552,6 +552,18 @@ def _register_scheduler_jobs(app: FastAPI) -> None:
 
     _register_blog_publish_job(app)
     _register_notification_job(app)
+    if settings.OPS_CAMPAIGNS_ENABLED:
+        from app.infrastructure.scheduler import get_scheduler
+        from app.services.operations import send_campaign
+
+        get_scheduler().add_job(
+            send_campaign,
+            "interval",
+            minutes=1,
+            id="ops_campaign",
+            replace_existing=True,
+            max_instances=1,
+        )
     _register_vector_sync_job(app)
     _register_data_hub_jobs(app)
     _register_pm_lifecycle_job(app)

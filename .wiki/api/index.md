@@ -6,7 +6,7 @@ Active contributors: Saksham, Ravi
 
 ## Router composition
 
-All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter` named `api_router`, which the app factory mounts at `/api/v1`. The file imports 52 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and calls `include_router` 54 times, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
+All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter` named `api_router`, which the app factory mounts at `/api/v1`. The file imports 56 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and calls `include_router` 58 times, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
 
 ## Route groups
 
@@ -14,6 +14,8 @@ All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter
 |---|---|---|---|
 | `/auth` | auth | `app/api/api_v1/endpoints/auth.py` | Account deletion, config. No login/refresh/logout - clients use Supabase SDK. |
 | `/users` | users | `users.py` | Profile, preferences, account. |
+| `/customers` | customers | `customer.py` | Signed-in event ingestion, admin-only customer directory, activity, reporting, CRM and audit. |
+| `/operations` | operations | `operations.py` | Staff views and audited actions. Agent scope is derived from the authenticated account. |
 | `/properties` | properties | `properties.py` | Marketplace listings, search, recommendations. `CursorPage` with filter-bound cursors. `owner_contact` and `listing_preferences` are masked per viewer. `POST` returns 201, `DELETE` returns 204. |
 | `/visits` | visits | `visits.py` | Property tours and flatmate meetings. |
 | `/bookings` | bookings | `bookings.py` | 360 Stays short-stay reservations. |

@@ -19,6 +19,7 @@ from app.api.api_v1.endpoints import (
     content,
     core,
     custom_domains,
+    customer,
     dashboard,
     # Data Hub
     data_hub,
@@ -34,6 +35,7 @@ from app.api.api_v1.endpoints import (
     nl_search,
     notifications,
     oauth,
+    operations,
     pm_applications,
     pm_assignments,
     pm_dashboard,
@@ -162,3 +164,5 @@ api_router.include_router(data_hub.router, prefix="/data-hub", tags=["data-hub"]
 # Webhooks (inbound integrations). The routers already carry their prefixes
 # (/webhooks/auth, /webhooks/gpu), so the full paths are /api/v1/webhooks/...
 api_router.include_router(webhooks.router)
+api_router.include_router(customer.router, prefix="/customers", tags=["customers"])
+api_router.include_router(operations.router, prefix="/operations", tags=["operations"])

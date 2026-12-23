@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 from typing import NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
+from app.config import settings
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.schemas.ai_tools import StageRequest, StageResponse
@@ -48,9 +49,26 @@ def raise_image_failure(result: ImageGenResponse) -> NoReturn:
     )
 
 
+async def _record_outcome(tasks: BackgroundTasks, action: str, success: bool) -> None:
+    if not settings.DESIGN_EVENTS_ENABLED:
+        return
+    from app.services.operations import design_event
+
+    if success:
+        tasks.add_task(design_event, action, True)
+        return
+    # HTTP exceptions discard the response's background tasks.
+    try:
+        async with asyncio.timeout(0.25):
+            await design_event(action, False)
+    except TimeoutError:
+        logger.warning("Design failure telemetry timed out")
+
+
 @router.post("/generate", response_model=DesignImageOut, summary="Generate design image")
 async def generate_design_image(
     request: ImageGenRequest,
+    background_tasks: BackgroundTasks,
     _rate_limit: None = Depends(_generate_limit),
 ) -> DesignImageOut:
     """
@@ -93,6 +111,8 @@ async def generate_design_image(
 
     result = await generate_image(request)
 
+    await _record_outcome(background_tasks, "Design generation", result.success)
+
     if not result.success:
         raise_image_failure(result)
 
@@ -113,7 +133,7 @@ _stage_limit = ai_limit("design-studio:stage", per_minute=5)
     summary="Virtually stage a room photo",
     dependencies=[Depends(_stage_limit)],
 )
-async def stage_room(request: StageRequest) -> StageResponse:
+async def stage_room(request: StageRequest, background_tasks: BackgroundTasks) -> StageResponse:
     """Add furniture to an empty-room photo. Free, no login required. Powered by 360Ghar AI.
 
     **Rate limit:** 5 requests per minute per IP address.
@@ -127,9 +147,13 @@ async def stage_room(request: StageRequest) -> StageResponse:
     from app.services.ai import photos as photo_tools
     from app.services.ai.staging import stage_photo
 
-    data, declared = photo_tools.decode_base64(request.image, request.mime_type, max_bytes=5 * 1024 * 1024)
+    data, declared = photo_tools.decode_base64(
+        request.image, request.mime_type, max_bytes=5 * 1024 * 1024
+    )
     photo = await asyncio.to_thread(photo_tools.check_photo, data, declared)
     result = await stage_photo(photo, request.room_type, request.style)
+
+    await _record_outcome(background_tasks, "Design staging", result.success)
     if not result.success:
         raise_image_failure(result)
     return StageResponse(image=result.image or "")

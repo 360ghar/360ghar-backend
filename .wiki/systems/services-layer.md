@@ -159,3 +159,11 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 - `request_preprocess` locks the scene and its tour. A repeated gallery request for the same original, scene image and options returns the pending or processing job. This prevents two workers from replacing the same image.
 - `tour/locations.py`, `positions.py` and `property_link.py` apply owner edits.
 - `tour_ai/assembly.py` uses `geometry_links.py` or the doorway graph. `assembly_eval.py` scores labelled samples offline.
+
+## Customer operations
+
+`app/services/customer.py` reads the service-only activity and directory views, ingests authenticated first-party events, computes cohort reports, and applies permission-checked customer actions. It also implements optional callback tasks and assignment for `app/services/lead.py`. The SQL migration owns the views, trigger and scoring weights. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md).
+
+### Staff operations
+
+`app/services/operations.py` resolves staff permissions, enforces record scope, reads the operations views and commits work changes with their audit records. It also dispatches scheduled campaigns and records Design Studio outcomes. The portal uses bounded offset pages of up to 100 rows. The service binds user filters and selects SQL fragments from fixed mappings.
