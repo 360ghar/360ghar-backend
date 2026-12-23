@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -45,7 +46,7 @@ def test_absent_or_unsupported_points_do_not_create_walls():
 @pytest.mark.parametrize(
     "mode,tracked", [("phone", True), ("360", True), ("phone", False), ("drone", True)]
 )
-def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked):
+def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked, monkeypatch):
     poses = [
         {
             "time_s": i / 2,
@@ -68,7 +69,21 @@ def test_result_tracks_selected_cameras_in_order(tmp_path, mode, tracked):
         params={"duration_s": 1, "video_mode": mode, "poses": poses if tracked else []},
         limits=SimpleNamespace(max_video_s=5),
     )
+    from unittest.mock import Mock
+
+    triangulate = Mock()
+    monkeypatch.setitem(
+        sys.modules,
+        "tours360_gpu.tracked_video",
+        SimpleNamespace(triangulate_tracked=triangulate),
+    )
     result = reconstruct(tools, request, lambda _: None)
+    if tracked and mode == "phone":
+        triangulate.assert_called_once_with(tools, poses, [0, 0.5, 1])
+        assert all(cmd[1] != "mapper" for cmd in commands)
+    else:
+        triangulate.assert_not_called()
+        assert any(cmd[1] == "mapper" for cmd in commands)
     features = next(cmd for cmd in commands if cmd[1] == "feature_extractor")
     if mode == "360":
         assert features[features.index("--ImageReader.camera_params") + 1] == "319.5,319.5,320,320"
@@ -91,3 +106,15 @@ def test_reject_malformed_training_evidence(row):
     with pytest.raises(JobFailure, match="Invalid horizon"):
         _validated_ranges({"ranges_mm": row}, True)
     assert _validated_ranges({}, True) == [0] * 72
+
+
+@pytest.mark.parametrize("times", [None, [0.0, 0.5]])
+def test_tracked_phone_never_falls_back_on_missing_timestamps(tmp_path, times):
+    (tmp_path / "frame_times.json").write_text(json.dumps(times))
+    tools = SimpleNamespace(root=tmp_path, extract=lambda *_, **kw: 3)
+    request = SimpleNamespace(
+        params={"duration_s": 1, "video_mode": "phone", "poses": [{"time_s": 0}]},
+        limits=SimpleNamespace(max_video_s=5),
+    )
+    with pytest.raises(JobFailure, match="Missing camera timestamps"):
+        reconstruct(tools, request, lambda _: None)

@@ -42,6 +42,37 @@ uses the reconstruction scale. Do not report keyframe distances in metres
 or infer a metric plan from an unscaled video. The viewer uses SOG. SPZ and
 GLB exports stay in the private job folder.
 
+### Measured phone video
+
+Only phone uploads with a pose sidecar use measured triangulation. Each
+selected source frame needs a distinct pose within 10 ms of its decoded
+timestamp. Move through the space while turning, keep the lens unchanged
+and capture textured surfaces shared by several views. A stationary pan,
+a straight path without turns or a long tracking gap may fail. An
+unsupported track stops the job before training. There is no automatic
+retry with unscaled geometry. Other videos keep the mapper path.
+
+The worker fits a centered pinhole camera with square pixels. It needs at
+least six verified pairs with 5° rotation and 10 cm translation. The fit
+samples at most 400 pairs and 64 matches per pair. On held-out pairs it
+requires at least 100 matches, over 75% within 2 px Sampson distance and
+a separate focal estimate within 3%. Changing the focal length by ±15%
+must reduce support by over 20 percentage points in each direction.
+The worker estimates no lens distortion or rolling shutter correction.
+
+COLMAP triangulates with fixed measured cameras. For each observation,
+the worker triangulates again from the other rays and checks positive
+depth and reprojection within 2 px for both point estimates. A landmark
+needs three supporting views. Every frame needs at least 20 supported
+landmarks spanning three quadrants. The views must form one connected
+component using edges with five shared landmarks between consecutive
+observations. Validation caps the pair count at 24 times the frame count,
+image keypoints at 4 million and point observations at 600,000.
+These conservative checks can reject
+real captures. Test the deployed COLMAP version and actual phone videos
+before enabling the workflow. Image consistency cannot authenticate a
+sidecar or independently verify its absolute metric scale.
+
 ## Contract
 
 The models are in `src/tours360_gpu/contract.py`. The API keeps a copy in

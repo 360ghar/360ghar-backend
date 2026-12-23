@@ -158,9 +158,12 @@ def reconstruct(
     mode = params["video_mode"]
     limit = min(request.limits.max_video_s, params["duration_s"] + 0.5)
     frame_times = None
-    if mode == "phone" and params.get("poses"):
+    tracked_phone = mode == "phone" and bool(params.get("poses"))
+    if tracked_phone:
         count = tools.extract(limit, tracked=True)
         frame_times = json.loads((root / "frame_times.json").read_text())
+        if not isinstance(frame_times, list) or len(frame_times) != count:
+            raise JobFailure("input_unavailable", "Missing camera timestamps", retryable=False)
     else:
         count = tools.extract(limit)
     # The trainer receives only local paths. Remove faces and plates before feature matching.
@@ -187,25 +190,30 @@ def reconstruct(
         "0",
     )
     tools.run("colmap", "sequential_matcher", *db, "--SiftMatching.use_gpu", "0")
-    tools.run(
-        "colmap",
-        "mapper",
-        *db,
-        *images,
-        "--output_path",
-        "sparse",
-        *(["--Mapper.ba_refine_focal_length", "0"] if mode == "360" else []),
-    )
-    tools.run(
-        "colmap",
-        "model_converter",
-        "--input_path",
-        "sparse/0",
-        "--output_path",
-        ".",
-        "--output_type",
-        "TXT",
-    )
+    if tracked_phone:
+        from tours360_gpu.tracked_video import triangulate_tracked
+
+        triangulate_tracked(tools, params["poses"], frame_times)
+    else:
+        tools.run(
+            "colmap",
+            "mapper",
+            *db,
+            *images,
+            "--output_path",
+            "sparse",
+            *(["--Mapper.ba_refine_focal_length", "0"] if mode == "360" else []),
+        )
+        tools.run(
+            "colmap",
+            "model_converter",
+            "--input_path",
+            "sparse/0",
+            "--output_path",
+            ".",
+            "--output_type",
+            "TXT",
+        )
     report(47)
     tools.run(sys.executable, script, "train", mode)
     track = json.loads((root / "estimated.json").read_text())

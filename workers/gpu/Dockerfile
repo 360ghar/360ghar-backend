@@ -30,5 +30,7 @@ RUN python -m pip --version \
     && blender -b -t 1 --factory-startup --disable-autoexec --python-exit-code 1 \
          --python-expr 'import bpy, _cycles; assert bpy.context.preferences.addons.get("cycles"); assert bpy.ops.export_scene.gltf.get_rna_type(); bpy.context.scene.render.engine="CYCLES"' \
     && colmap feature_extractor -h 2>&1 | grep -F -- '--SiftExtraction.use_gpu' \
-    && colmap sequential_matcher -h 2>&1 | grep -F -- '--SiftMatching.use_gpu'
+    && colmap sequential_matcher -h 2>&1 | grep -F -- '--SiftMatching.use_gpu' \
+    && colmap point_triangulator -h 2>&1 | grep -F -- '--Mapper.num_threads' \
+    && colmap point_triangulator -h 2>&1 | grep -F -- '--refine_intrinsics'
 CMD ["python", "-m", "tours360_gpu", "--help"]
