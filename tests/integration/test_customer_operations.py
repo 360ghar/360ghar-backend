@@ -1,0 +1,114 @@
+"""Exercise the deployed SQL views, authorization and atomic CRM mutations together."""
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import text
+
+from app.api.api_v1.dependencies.auth import get_current_active_user
+from app.core.config import settings
+from app.models.enums import UserRole
+from app.services.customer import callback_workflow
+
+BASE = "/api/v1/customers"
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_customer_operations(db_session, client, test_app, monkeypatch):
+    migration = (
+        Path(__file__).parents[2] / "supabase/migrations/20261223000000_customer_operations.sql"
+    )
+    conn = await db_session.connection()
+    await conn.exec_driver_sql(migration.read_text())
+    ids = (
+        (
+            await db_session.execute(
+                text("""insert into users(supabase_user_id,role,is_active,is_verified)
+    values (gen_random_uuid()::text,'user',true,false),(gen_random_uuid()::text,'admin',true,true) returning id""")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    uid, admin = ids
+    principal = SimpleNamespace(id=uid, role=UserRole.user, is_active=True)
+    test_app.dependency_overrides[get_current_active_user] = lambda: principal
+    monkeypatch.setattr(settings, "CRM_ROLES", {admin: "super"})
+    event = {"product": "Ghar", "kind": "Session", "platform": "web", "source": "Campaign"}
+    assert (
+        await client.post(BASE + "/events", json={**event, "user_id": admin})
+    ).status_code == 422
+    for _ in range(2):
+        response = await client.post(BASE + "/events", json=event)
+        assert response.status_code == 204, response.text
+    for role in [UserRole.user, UserRole.agent]:
+        principal.role = role
+        for path in ("overview", "directory", "audit", "reports", "activity", f"profile/{uid}"):
+            assert (await client.get(BASE + "/" + path)).status_code == 403
+    principal.role = UserRole.admin
+    principal.id = admin
+    activity = await client.get(BASE + "/activity", params={"kind": "Session"})
+    assert len(activity.json()) == 1
+    assert activity.headers["cache-control"] == "private, no-store"
+    action = {"ids": [uid], "kind": "Stage", "value": "Qualified", "reason": "Requested visit"}
+    assert (await client.post(BASE + "/actions", json={**action, "ids": ids})).status_code == 404
+    assert (await client.get(BASE + "/audit")).json() == []
+    monkeypatch.setattr(settings, "CRM_ROLES", {admin: "reader"})
+    assert (await client.post(BASE + "/actions", json=action)).status_code == 403
+    monkeypatch.setattr(settings, "CRM_ROLES", {admin: "sales"})
+    assert (await client.post(BASE + "/actions", json=action)).status_code == 200
+    monkeypatch.setattr(settings, "CRM_CALLBACK_HOURS", 3)
+    await callback_workflow(db_session, uid, 10)
+    people = (
+        await client.get(
+            BASE + "/directory", params={"queue": "Tasks", "stage": "Qualified", "joined_days": 7}
+        )
+    ).json()
+    assert people[0]["source"] == "Campaign"
+    profile = (await client.get(BASE + f"/profile/{uid}")).json()
+    task = profile["tasks"][0]
+    complete = {**action, "kind": "Complete", "value": str(task["id"])}
+    assert (await client.post(BASE + "/actions", json=complete)).status_code == 200
+    assert (await client.post(BASE + "/actions", json=complete)).status_code == 400
+    assert (await client.get(BASE + "/overview")).json()["queues"]["Tasks"] == 0
+    assert (await client.get(BASE + "/reports")).json()["Signup funnel"][0]["signups"] == 1
+
+    revoke = AsyncMock()
+    monkeypatch.setattr("app.services.customer.revoke_all_user_sessions", revoke)
+    request = {**action, "kind": "Revoke", "value": "Revoke"}
+    assert (await client.post(BASE + "/actions", json=request)).status_code == 403
+    monkeypatch.setattr(settings, "CRM_ROLES", {admin: "super"})
+    assert (await client.post(BASE + "/actions", json=request)).status_code == 200
+    revoke.assert_awaited_once()
+    await db_session.execute(
+        text("update users set preferences=jsonb_build_object('purpose','buy') where id=:uid"),
+        {"uid": uid},
+    )
+    assert (await client.get(BASE + f"/profile/{uid}")).json()["person"]["intent"] == "buy"
+    await db_session.execute(
+        text("update users set supabase_user_id='__deleted__'||id,preferences=null where id=:uid"),
+        {"uid": uid},
+    )
+    assert (await client.get(BASE + f"/profile/{uid}")).status_code == 404
+    assert (await client.get(BASE + "/audit")).json() == []
+    assert (
+        await db_session.scalar(
+            text("select count(*) from customer_events where user_id=:uid"), {"uid": uid}
+        )
+    ) == 0
+
+    assert (await client.get(BASE + "/reports")).json()["Signup forecast"] == []
+    await db_session.execute(
+        text("""insert into users(supabase_user_id,role,is_active,is_verified,created_at)
+      select gen_random_uuid()::text,'user',true,false,now()-make_interval(days=>7*n+1)
+      from generate_series(0,8) n cross join generate_series(1,6) copies""")
+    )
+    report = (await client.get(BASE + "/reports", params={"days": 90})).json()
+    forecast = report["Signup forecast"][0]
+    assert float(forecast["expected_signups"]) == 6
+    assert float(forecast["mean_absolute_error"]) == 0
+    assert sum(row["eligible"] for row in report["Weekly retention"]) == 42
+    assert report["Acquisition"][0]["customers"] == 54

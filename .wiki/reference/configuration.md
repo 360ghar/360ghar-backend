@@ -131,3 +131,11 @@ Details and defaults: `docs/tours-v2.md`. Placeholders: `.env.example`.
 ## Per-environment files
 
 The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` templates. Use `.env.example` as the canonical reference; the others are starting points for each environment. Never commit real secrets - the `.gitignore` excludes `.env` (but not the example templates).
+
+## Customer CRM
+
+`CRM_ROLES` maps internal admin IDs to CRM action roles as a JSON object. The empty map keeps existing admins fully enabled. When configured, unmapped admins have read-only CRM access. `CRM_CALLBACK_HOURS` sets a follow-up deadline from 1 to 720 hours, with 0 disabling automatic tasks. `CRM_BALANCE_CALLBACKS` enables least-loaded assignment for unassigned customers on signed-in callback requests. Defaults are 0 and false. See [customer operations](../../docs/customer-operations.md).
+
+### Operations workspace
+
+`OPS_SUPER_ADMIN_IDS` defaults to an empty JSON array. Include only internal user IDs for trusted active admins. `OPS_CAMPAIGNS_ENABLED` defaults to false. Scheduled delivery requires this setting and an active scheduler with `SERVERLESS_ENABLED=false`. [Rollout and role details](../../docs/customer-operations.md#staff-operations).

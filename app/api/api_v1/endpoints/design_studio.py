@@ -92,6 +92,9 @@ async def generate_design_image(
     )
 
     result = await generate_image(request)
+    from app.services.operations import design_event
+
+    await design_event("Design generation", result.success)
 
     if not result.success:
         raise_image_failure(result)
@@ -127,9 +130,14 @@ async def stage_room(request: StageRequest) -> StageResponse:
     from app.services.ai import photos as photo_tools
     from app.services.ai.staging import stage_photo
 
-    data, declared = photo_tools.decode_base64(request.image, request.mime_type, max_bytes=5 * 1024 * 1024)
+    data, declared = photo_tools.decode_base64(
+        request.image, request.mime_type, max_bytes=5 * 1024 * 1024
+    )
     photo = await asyncio.to_thread(photo_tools.check_photo, data, declared)
     result = await stage_photo(photo, request.room_type, request.style)
+    from app.services.operations import design_event
+
+    await design_event("Design staging", result.success)
     if not result.success:
         raise_image_failure(result)
     return StageResponse(image=result.image or "")

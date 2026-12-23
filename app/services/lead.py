@@ -5,12 +5,15 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import PropertyNotFoundException
 from app.core.logging import get_logger
 from app.models.leads import Lead
 from app.models.properties import Property
 from app.schemas.lead import LeadCreate
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead, validate_keyset_payload
+from app.services.auth_user_cache import invalidate_auth_user
+from app.services.customer import callback_workflow
 
 logger = get_logger(__name__)
 
@@ -59,7 +62,12 @@ async def create_lead(db: AsyncSession, data: LeadCreate, user_id: int | None) -
     # Flush first: reading lead.id after commit would lazy-load on an async session.
     await db.flush()
     lead_id = lead.id
+    changed = None
+    if user_id and (settings.CRM_BALANCE_CALLBACKS or settings.CRM_CALLBACK_HOURS):
+        changed = await callback_workflow(db, user_id, lead_id)
     await db.commit()
+    if changed:
+        await invalidate_auth_user(str(changed))
     logger.info(
         "Lead stored", extra={"property_id": data.property_id, "signed_in": user_id is not None}
     )
