@@ -2,19 +2,23 @@
 
 [Draft PR #68](https://github.com/360ghar/360ghar-backend/pull/68) · [Implementation plan](superpowers/plans/2026-12-17-tours-v2-p1-stitch-upload-assembly.md) · [All six repositories](https://github.com/360ghar/360-tours/blob/tours-v2/docs/TOURS_V2_HANDOFF.md)
 
-Checkpoint on 2026-12-22. The last implementation commit here is `e273a8c`.
+Checkpoint on 2026-12-23. The draft includes main through `64e6bed`.
 Continue on `tours-v2` against `main`. Read the plan, check `git status -sb`
 and `git log -5 --oneline`, and compare the local HEAD with the live PR.
 Keep later edits. Update this checklist as you complete each step.
 
 ## Where to resume
 
-The implementation and the first review pass are complete. Keep this
-draft open while the web and mobile clients finish. The next release
-step is a read-only production migration preview. The owner plans to
-bind a read-only `DATABASE_URL` to Cloud and confirm when it is ready.
-This checkpoint has **no production preview**.
+The owner approved the read-only production preview. The Cloud connection
+closed before the migration script could read the ledger. No migrations ran.
+Retry the preview from a network with access to the approved pooler. The
+diff against main adds only `20261217000200_tour_request_keys.sql`. The
+production backlog remains unknown.
 
+- [x] Protect floor plan confirmation against concurrent replacements.
+      The web client supplies the reviewed timestamp. The server checks
+      it while holding the row lock. The four regenerated browser schemas
+      match. The parameter is optional for existing callers.
 - [x] Implement private capture and gallery intake, CPU stitch, privacy
       processing, variants, idempotent assembly, estimated links and layout,
       owner corrections and property linking. See [the API guide](tours-v2.md),

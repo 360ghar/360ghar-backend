@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
@@ -160,15 +161,23 @@ async def put_plan_model(
 @router.post(
     "/{tour_id}/plan-model/confirm",
     response_model=PlanModelResponse,
-    responses=_PLAN_NOT_FOUND,
+    responses={
+        **_PLAN_NOT_FOUND,
+        409: {"description": "The plan has changed since review (PLAN_MODEL_CHANGED)."},
+    },
     summary="Confirm the plan model of a floor",
 )
 async def confirm_plan_model(
     tour_id: str,
     floor_index: int = _FLOOR_INDEX,
+    expected_updated_at: AwareDatetime | None = Query(
+        None, description="Exact updated_at of the reviewed plan, including its UTC offset."
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: UserSchema = Depends(get_current_active_user),
 ):
     """Mark the plan of one floor as checked by the caller (verified = true)."""
-    plan = await plan_service.confirm_plan_model(db, tour_id, current_user.id, floor_index)
+    plan = await plan_service.confirm_plan_model(
+        db, tour_id, current_user.id, floor_index, expected_updated_at=expected_updated_at
+    )
     return PlanModelResponse.model_validate(plan)

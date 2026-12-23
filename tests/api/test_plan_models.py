@@ -8,6 +8,7 @@ key "schema".
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -170,6 +171,55 @@ async def test_plan_model_put_get_confirm(act_as, db_session, test_user):
         )
     ).one()
     assert tuple(row) == (False, None, None)
+
+
+async def test_confirm_rejects_a_replacement_on_the_same_floor(act_as, db_session, test_user):
+    client, switch = act_as
+    tour_id = await _tour(db_session, test_user)
+    switch(test_user)
+    path = f"/api/v1/tours/{tour_id}/plan-model"
+    # Simulate a previous transaction. NOW() is fixed across this fixture's savepoints.
+    db_session.add(
+        PlanModel(
+            tour_id=tour_id,
+            source="image",
+            plan=_plan(),
+            updated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+    await db_session.flush()
+    reviewed = (await client.get(path)).json()
+    replacement = await client.put(
+        path, json={"source": "roomplan", "plan": {**_plan(), "ceiling_height_m": 3.1}}
+    )
+    assert replacement.json()["id"] == reviewed["id"]
+    assert replacement.json()["updated_at"] != reviewed["updated_at"]
+
+    stale = await client.post(
+        f"{path}/confirm", params={"expected_updated_at": reviewed["updated_at"]}
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "PLAN_MODEL_CHANGED"
+    assert (await client.get(path)).json() == replacement.json()
+
+
+async def test_confirm_accepts_matching_instant_and_requires_offset(act_as, db_session, test_user):
+    client, switch = act_as
+    tour_id = await _tour(db_session, test_user)
+    switch(test_user)
+    path = f"/api/v1/tours/{tour_id}/plan-model"
+    stored = await client.put(path, json={"source": "image", "plan": _plan()})
+    updated = datetime.fromisoformat(stored.json()["updated_at"])
+    naive = await client.post(
+        f"{path}/confirm", params={"expected_updated_at": updated.replace(tzinfo=None).isoformat()}
+    )
+    assert naive.status_code == 422, naive.text
+    local = updated.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    confirmed = await client.post(
+        f"{path}/confirm", params={"expected_updated_at": local.isoformat()}
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["verified"] is True
 
 
 async def test_plan_model_floors_are_separate(act_as, db_session, test_user):

@@ -10,6 +10,7 @@ The plan JSON keeps the wire key ``schema`` (``PlanModelData`` dumps by alias).
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundException, ValidationException
+from app.core.exceptions import ConflictException, NotFoundException, ValidationException
 from app.core.logging import get_logger
 from app.core.utils import utc_now
 from app.models.enums import PlanSource
@@ -102,11 +103,21 @@ async def put_plan_model(
 
 
 async def confirm_plan_model(
-    db: AsyncSession, tour_id: str, user_id: int, floor_index: int = 0
+    db: AsyncSession,
+    tour_id: str,
+    user_id: int,
+    floor_index: int = 0,
+    *,
+    expected_updated_at: datetime | None = None,
 ) -> PlanModel:
     """Mark the plan of one floor as verified by the caller, and commit."""
     await get_owned_live_tour(db, tour_id, user_id)
     plan = await _load(db, tour_id, floor_index, lock=True)
+    if expected_updated_at is not None and plan.updated_at != expected_updated_at:
+        raise ConflictException(
+            detail="The plan has changed. Review the latest plan before confirming.",
+            error_code="PLAN_MODEL_CHANGED",
+        )
     plan.verified = True
     plan.verified_by = user_id
     plan.verified_at = utc_now()

@@ -1206,7 +1206,12 @@ scene (`image_url != ""`) or at least one `ready` world. Otherwise it gives
   1000 m; every `opening.wall_id` names a wall). Each `PUT` sets
   `verified=false`; `confirm` sets it to `true`. A `floor_plan_id` of another
   tour gives 422 `FLOOR_PLAN_NOT_IN_TOUR`. A missing model gives 404
-  `PLAN_MODEL_NOT_FOUND`.
+  `PLAN_MODEL_NOT_FOUND`. On confirmation, pass the plan's exact `updated_at`
+  string as the optional `expected_updated_at` query parameter. Preserve the
+  timezone and fractional seconds. The server checks it under the plan row
+  lock and returns 409 `PLAN_MODEL_CHANGED` if the plan has changed. Fetch
+  the latest plan and ask the owner to review it again. Omitting the parameter
+  keeps the original behavior of confirming the current plan.
 
 ## Moderation
 
