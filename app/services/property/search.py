@@ -155,7 +155,9 @@ async def get_unified_properties_optimized(
     try:
         # A cache hit must not acquire a pool connection or request an embedding.
         cache_args = None
-        if user_id is None and not cursor_payload:
+        # ID lookups check current listing availability. A cached search page
+        # can outlive a withdrawal, a plan change or a new tour attachment.
+        if user_id is None and not cursor_payload and not filters.property_ids:
             cache_filters = filters.model_dump(exclude_none=True, mode="json")
             cache_filters["include_total"] = with_total
             cache_args = (cache_filters, 0, 1, limit)

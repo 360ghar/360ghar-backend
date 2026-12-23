@@ -176,6 +176,7 @@ async def get_tour(
     include_scenes: bool = True,
     *,
     lock: bool = False,
+    refresh: bool = False,
 ) -> Tour:
     """Get a single tour by ID. With include_scenes, loads scenes, hotspots and floor plans.
 
@@ -186,7 +187,9 @@ async def get_tour(
     query = select(Tour).where(and_(Tour.id == tour_id, Tour.deleted_at.is_(None)))
 
     if lock:
-        query = query.with_for_update().execution_options(populate_existing=True)
+        query = query.with_for_update()
+    if lock or refresh:
+        query = query.execution_options(populate_existing=True)
     if include_scenes:
         query = query.options(
             selectinload(Tour.scenes).selectinload(Scene.hotspots),

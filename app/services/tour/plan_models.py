@@ -239,6 +239,8 @@ async def upsert_estimated_plan_model(
         .returning(PlanModel.id)
     )
     if result:
+        # Assembly holds the tour lock. Revoke only when a revision was written.
+        await invalidate_media(db, tour_id)
         return "written"
     existing = await _load(db, tour_id, 0, lock=True)
     return "kept_verified" if existing.verified else "kept_other_source"

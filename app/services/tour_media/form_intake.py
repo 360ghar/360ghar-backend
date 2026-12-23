@@ -1,4 +1,4 @@
-"""Private intake for the v2 form. The presigned uploader remains the path for large folders."""
+"""Private multipart intake for both assembly algorithms. Use presigned uploads for large sets."""
 
 from __future__ import annotations
 
@@ -130,6 +130,7 @@ async def generate_from_private_images(
     if not 1 <= len(images) <= 50:
         raise ValidationException("Send 1 to 50 panoramas.", error_code="INVALID_IMAGE_COUNT")
     body = await _form_identity(images, request, idempotency_key is not None)
+    # Preserve existing receipts. The request hash already includes the algorithm.
     scope = "tour-form-v2"
     receipt = await identify_request(db, user_id, scope, idempotency_key, body)
     if receipt.resource_id:
@@ -220,8 +221,10 @@ async def checked_web_images(
     db: AsyncSession, tour_id: str, user_id: int, job_ids: list[str]
 ) -> dict[str, str]:
     """Require the exact successful preprocessing results before initializing vision."""
+    # Read fresh columns without expiring the worker's loaded Scene.hotspots.
+    # Refreshing ORM scenes would trigger implicit async I/O in spatial v1.
     rows = await db.execute(
-        select(AIJob, Scene)
+        select(AIJob.input_ref, AIJob.result, Scene.id, Scene.image_url, Scene.assets)
         .join(Scene, Scene.id == AIJob.scene_id)
         .where(
             AIJob.id.in_(job_ids),
@@ -231,20 +234,20 @@ async def checked_web_images(
             AIJob.status == "completed",
             Scene.tour_id == tour_id,
         )
-        .execution_options(populate_existing=True)
     )
     checked = {}
-    for job, scene in rows:
-        result = job.result or {}
+    for original, stored_result, scene_id, image_url, assets in rows:
+        result = stored_result or {}
         url = (result.get("derive") or {}).get("web_url")
         privacy = result.get("privacy") or {}
         if (
             url
-            and url == scene.image_url == ((scene.assets or {}).get("web") or {}).get("url")
+            and url == image_url == ((assets or {}).get("web") or {}).get("url")
             and privacy.get("detector") not in (None, "none")
-            and (scene.assets or {}).get("original", {}).get("key") == job.input_ref
+            and original
+            and ((assets or {}).get("original") or {}).get("key") == original
         ):
-            checked[scene.id] = url
+            checked[scene_id] = url
     if not checked or len(checked) != len(job_ids):
         raise ConflictException(
             "A photo failed or changed. Check the scenes before assembly.",

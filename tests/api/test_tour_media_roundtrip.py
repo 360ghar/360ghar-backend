@@ -181,3 +181,35 @@ async def test_hidden_hotspot_media_is_owner_only_until_reactivation(
         await user_client.patch(endpoint, json={"is_active": True, "content": inactive["content"]})
     ).status_code == 200
     assert (await user_client.get(path)).json()["status"] == "draft"
+
+
+async def test_scene_edits_keep_usable_owner_media(user_client, db_session, test_user, store):
+    path, owner, _ = await ready(user_client, db_session, test_user, store)
+    scene = owner["scenes"][0]
+    scene_path = f"/api/v1/scenes/{scene['id']}"
+    spot = scene["hotspots"][0]
+    hotspot_path = f"/api/v1/hotspots/{spot['id']}"
+
+    edit = await user_client.patch(scene_path, json={"title": "Bedroom"})
+    assert edit.status_code == 200, edit.text
+    assert edit.json()["title"] == "Bedroom"
+    ids = [item["id"] for item in reversed(owner["scenes"])]
+    reorder = await user_client.post(path + "/scenes/reorder", json={"scene_ids": ids})
+    assert reorder.status_code == 200, reorder.text
+    assert [s["id"] for s in reorder.json()["items"]] == ids
+    for result in (edit.json(), reorder.json()["items"][-1]):
+        assert result["image_url"] == scene["image_url"]
+        assert result["thumbnail_url"] == scene["thumbnail_url"]
+        assert result["assets"]["web"]["url"] == scene["image_url"]
+        assert result["hotspots"][0]["content"] == spot["content"]
+        assert (await user_client.get(result["image_url"])).content == b"0123456789"
+
+    listing = await user_client.get(scene_path + "/hotspots")
+    assert listing.status_code == 200, listing.text
+    assert listing.json()["items"][0]["content"] == spot["content"]
+    for response in (
+        await user_client.patch(hotspot_path, json={"title": "Window"}),
+        await user_client.put(hotspot_path + "/position", json={"yaw": 5, "pitch": 6}),
+    ):
+        assert response.status_code == 200, response.text
+        assert response.json()["content"] == spot["content"]

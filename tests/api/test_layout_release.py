@@ -10,9 +10,15 @@ from app.models.enums import SceneProvenance, WorldStatus
 from app.models.tour_v2 import PlanModel, TourWorld
 from app.models.tours import Scene
 from app.schemas.tour import PlanModelPut
+from app.schemas.tour_assets import PlanModelData
 from app.services.r2 import keys
 from app.services.tour import delivery
-from app.services.tour.plan_models import confirm_plan_model, put_plan_model
+from app.services.tour.helpers import get_owned_live_tour
+from app.services.tour.plan_models import (
+    confirm_plan_model,
+    put_plan_model,
+    upsert_estimated_plan_model,
+)
 from app.services.tour.tours import publish_tour
 from tests.api.test_plan_models import act_as as act_as
 from tests.api.test_publication_v2 import fixture_tour
@@ -278,3 +284,45 @@ async def test_furniture_and_opening_bounds(user_client, db_session, test_user, 
     data = layout()
     data["openings"][0]["offset_m"] = 4.5
     assert (await user_client.put(path, json={"plan": data, "source": "image"})).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "source,verified,expected",
+    [
+        (None, False, "written"),
+        ("panoramas", False, "written"),
+        ("panoramas", True, "kept_verified"),
+        ("video", False, "kept_other_source"),
+    ],
+)
+async def test_assembly_revokes_only_written_plan_revisions(
+    user_client, db_session, test_user, store, source, verified, expected
+):
+    tour = await fixture_tour(db_session, test_user, store)
+    tid, uid = tour.id, test_user.id
+    if source:
+        await put_plan_model(
+            db_session, tid, uid, PlanModelPut.model_validate({"source": source, "plan": layout()})
+        )
+    if verified:
+        await confirm_plan_model(db_session, tid, uid)
+    await publish_tour(db_session, tid, uid)
+    public = f"/api/v1/public/tours/{tid}"
+    before = (await user_client.get(public)).json()
+    old_image = before["scenes"][0]["image_url"]
+
+    await get_owned_live_tour(db_session, tid, uid, lock=True)
+    estimate = PlanModelData.model_validate({**layout(), "north_deg": 37})
+    assert await upsert_estimated_plan_model(db_session, tid, estimate) == expected
+    await db_session.commit()
+    if expected == "written":
+        assert (await user_client.get(public)).status_code == 404
+        assert (await user_client.get(old_image)).status_code == 404
+        await publish_tour(db_session, tid, uid)
+        after = (await user_client.get(public)).json()
+        assert after["release_generation"] != before["release_generation"]
+        assert after["plan_models"][0]["north_deg"] == 37
+    else:
+        after = (await user_client.get(public)).json()
+        assert after["release_generation"] == before["release_generation"]
+        assert after["plan_models"] == before["plan_models"]

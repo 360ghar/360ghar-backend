@@ -12,7 +12,7 @@ app/core/
 ├── auth.py              # Supabase token verification, admin user ops
 ├── jwt_verification.py  # Local JWKS-based JWT verification + token cache
 ├── database.py          # Async engine, bg engine, session factories, Base
-├── http.py              # 5 shared httpx.AsyncClient singletons
+├── http.py              # 6 shared httpx.AsyncClient singletons
 ├── sse.py               # SSEEventBus per-user pub/sub
 ├── logging.py           # Structured logging, request ID context var, filters
 ├── db_resilience.py     # Transient error detection + retry-with-rollback

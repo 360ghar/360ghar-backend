@@ -876,8 +876,11 @@ default options. The CPU job reserves 10 credits once. Reuse the same
 with the same key gives 409 `IDEMPOTENCY_KEY_CONFLICT`. The older form
 `POST /ai/tours/generate` still uses v1 unless `assembly=v2` is supplied.
 
-The v2 form accepts 1 to 50 JPEG, PNG or WebP panoramas. R2 must be
-configured. Originals go into the private folder of the new tour.
+Both algorithms use the same private intake, including requests that omit
+`assembly`. They accept 1 to 50 JPEG, PNG, WebP, HEIC or HEIF panoramas
+up to 200 MiB in total. R2 must be configured. Originals go into the
+private folder of the new tour. Reuse the same `Idempotency-Key` with the
+same ordered files and options on retries.
 The server adds a delayed purge before the first write. If the process
 stops, the purge can remove abandoned uploads after 24 hours. The
 transaction that saves the draft, image jobs and credit reserve also
@@ -889,7 +892,7 @@ Before vision starts, it checks the original keys and processed web URLs.
 If an input failed, was removed or changed, generation fails and refunds
 the 10 credits. The draft stays available to the owner for repair.
 Cancelling generation leaves the separate image jobs in the draft.
-Use the presigned uploader for HEIC or resumable transfers.
+Use the presigned uploader for larger batches or resumable transfers.
 On the v2 form, set `spatial=false` to disable doorway detection. Then
 `suggest_hotspots=true` adds links in scene order. With both options off,
 the worker adds no links. The result lists the IDs it saved and includes

@@ -38,6 +38,7 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
+from app.services.tour.delivery import owner_page
 from app.services.tour_media import intake_service
 
 router = APIRouter()
@@ -302,8 +303,6 @@ async def list_scenes(
 
             scenes = [for_public(tour, tour_service.scene_for_non_owner(scene)) for scene in scenes]
         else:
-            from app.services.tour.delivery import owner_page
-
             scenes = await owner_page(db, tour_id, current_user.id, scenes)
     return build_cursor_page(scenes, limit=page.limit, next_payload=next_payload, total=total)
 
@@ -325,12 +324,13 @@ async def create_scene(
 
     The scene will be added at the end of the tour's scene list.
     """
-    return await tour_service.create_scene(
+    scene = await tour_service.create_scene(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
         data=scene_data,
     )
+    return (await owner_page(db, tour_id, current_user.id, [Scene.model_validate(scene)]))[0]
 
 
 @router.post(
@@ -384,7 +384,10 @@ async def reorder_scenes(
         user_id=current_user.id,
         scene_ids=reorder_data.scene_ids,
     )
-    return build_cursor_page(scenes, limit=max(len(scenes), 1), next_payload=None)
+    views = await owner_page(
+        db, tour_id, current_user.id, [Scene.model_validate(s) for s in scenes]
+    )
+    return build_cursor_page(views, limit=max(len(views), 1), next_payload=None)
 
 
 # Used when PUBLIC_BASE_URL is unset. Matches the default in app/factory.py and the MCP auth provider.

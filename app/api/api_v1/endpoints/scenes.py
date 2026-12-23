@@ -28,6 +28,7 @@ from app.schemas.tour_pipeline import ScenePreprocessOptions
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
 from app.services import tour_ai
+from app.services.tour.delivery import owner_hotspots, owner_page
 from app.services.tour_media.preprocess import request_preprocess
 from app.services.tour_media.stitch_v3 import request_scene_stitch_v3
 
@@ -83,7 +84,7 @@ async def update_scene(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Scene not found or not authorized"
         )
-    return scene
+    return (await owner_page(db, scene.tour_id, current_user.id, [Scene.model_validate(scene)]))[0]
 
 
 @router.delete("/{scene_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete scene")
@@ -189,7 +190,10 @@ async def list_hotspots(
         limit=page.limit,
         include_total=page.include_total,
     )
-    return build_cursor_page(items, limit=page.limit, next_payload=next_payload, total=total)
+    views = await owner_hotspots(
+        db, scene_id, current_user.id, [Hotspot.model_validate(item) for item in items]
+    )
+    return build_cursor_page(views, limit=page.limit, next_payload=next_payload, total=total)
 
 
 @router.post(
@@ -219,4 +223,8 @@ async def create_hotspot(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Scene not found or not authorized"
         )
-    return hotspot
+    return (
+        await owner_hotspots(
+            db, hotspot.scene_id, current_user.id, [Hotspot.model_validate(hotspot)]
+        )
+    )[0]

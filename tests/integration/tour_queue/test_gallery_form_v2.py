@@ -14,6 +14,7 @@ from app.core.exceptions import QuotaExceededError
 from app.models.tours import AIJob, Scene, Tour
 from app.schemas.user import SelfUser
 from app.services.storage import storage_service
+from app.services.tour import delivery, get_tour
 from app.services.tour_ai import assembly, background, jobs
 from app.services.tour_media.providers.base import ProviderUnavailableError
 from app.services.tour_media.providers.privacy import Detection
@@ -55,11 +56,11 @@ async def gallery(test_app, committed_session_factory, committed_user, monkeypat
     monkeypatch.setattr(storage_service, "upload_batch", AsyncMock(return_value=[]))
     async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
 
-        async def post(*images, headers=None, mime="image/jpeg", **options):
+        async def post(*images, headers=None, mime="image/jpeg", assembly="v2", **options):
             return await client.post(
                 GENERATE,
                 headers=headers,
-                data={"assembly": "v2", **options},
+                data=options if assembly is None else {"assembly": assembly, **options},
                 files=[("images", (f"room{i}.jpg", image, mime)) for i, image in enumerate(images)],
             )
 
@@ -123,15 +124,23 @@ async def test_v2_form_only_sends_tour_scoped_checked_images_to_vision(
     }
 
 
-@pytest.mark.parametrize("cause", ["detector", "changed", "deleted"])
+@pytest.mark.parametrize("cause", ["detector", "changed", "deleted", "extra"])
+@pytest.mark.parametrize("algorithm", [None, "v2"])
 async def test_failed_or_changed_inputs_refund_and_skip_vision(
-    cause, gallery, store, cloudinary, privacy_checks, committed_session_factory, committed_user
+    algorithm,
+    cause,
+    gallery,
+    store,
+    cloudinary,
+    privacy_checks,
+    committed_session_factory,
+    committed_user,
 ):
     post, reader, provider = gallery
     factory = committed_session_factory
     if cause == "detector":
         privacy_checks.detect = Mock(side_effect=ProviderUnavailableError("offline"))
-    response = await post(panorama())
+    response = await post(panorama(), assembly=algorithm)
     assert response.status_code == 200, response.text
     data = response.json()
     worker = _worker(factory)
@@ -145,6 +154,14 @@ async def test_failed_or_changed_inputs_refund_and_skip_vision(
             assert scene.is_processed
             if cause == "deleted":
                 await db.delete(scene)
+            elif cause == "extra":
+                db.add(
+                    Scene(
+                        tour_id=scene.tour_id,
+                        image_url="https://res.cloudinary.com/test/extra.jpg",
+                        order_index=1,
+                    )
+                )
             else:
                 scene.image_url = "https://res.cloudinary.com/test/owner-patch.jpg"
                 scene.assets = None
@@ -193,15 +210,16 @@ async def test_cleanup_fault_keeps_durable_private_purge(
         assert not await db.get(Tour, cleanup.tour_id)
 
 
+@pytest.mark.parametrize("algorithm", [None, "v1", "v2"])
 async def test_form_requires_r2_without_a_fallback_to_generic_uploads(
-    gallery, store, cloudinary, committed_session_factory, committed_user, monkeypatch
+    algorithm, gallery, store, cloudinary, committed_session_factory, committed_user, monkeypatch
 ):
     from app.services.r2 import R2NotConfiguredError
     from app.services.tour_media import form_intake
 
     post, _, provider = gallery
     monkeypatch.setattr(form_intake, "get_object_store", Mock(side_effect=R2NotConfiguredError()))
-    response = await post(panorama())
+    response = await post(panorama(), assembly=algorithm)
     assert response.status_code == 503
     cloudinary.upload_file.assert_not_called()
     assert not provider.calls
@@ -244,14 +262,18 @@ async def test_heif_reaches_the_private_header_probe(gallery, store, mime):
     assert not store.objects
 
 
+@pytest.mark.parametrize("algorithm", [None, "v1", "v2"])
 async def test_locked_gallery_assembles_managed_images_without_external_downloads(
-    gallery, store, cloudinary, privacy_checks, committed_session_factory, monkeypatch
+    algorithm, gallery, store, cloudinary, privacy_checks, committed_session_factory, monkeypatch
 ):
     from app.config import settings
 
     monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    monkeypatch.setattr(settings, "R2_PUBLIC_BASE_URL", store.public_base_url)
+    monkeypatch.setattr(settings, "USE_DAYTONA_SANDBOX", False)
     post, reader, provider = gallery
-    response = await post(panorama(), panorama((1024, 512)))
+    monkeypatch.setattr(background, "_download_image_as_base64", reader)
+    response = await post(panorama(), panorama((1024, 512)), assembly=algorithm)
     assert response.status_code == 200, response.text
     data = response.json()
     worker = _worker(committed_session_factory)
@@ -260,12 +282,34 @@ async def test_locked_gallery_assembles_managed_images_without_external_download
     async with committed_session_factory() as db:
         job = await db.get(AIJob, data["job"]["id"])
         assert job.status == "completed", job.error_message
-        assert job.result["assembly"]["scenes"] == 2
+        assert job.payload["options"]["assembly"] == (algorithm or "v1")
+        assert len(job.payload["options"]["preprocess_ids"]) == 2
+        if algorithm == "v2":
+            assert job.result["assembly"]["scenes"] == 2
+        else:
+            assert job.result.get("assembly") is None
+        tour = await get_tour(db, data["tour_id"], job.user_id)
+        media = await delivery.snapshot(db, tour)
+        assert media
         for sid in data["scene_ids"]:
             scene = await db.get(Scene, sid)
             assert scene.image_url == scene.assets["web"]["url"]
             assert scene.image_url.startswith(store.public_url("t/"))
             assert scene.image_url.endswith("/web.jpg")
+            assert delivery.token_for(scene.image_url) in media
     assert provider.calls >= 2
     reader.assert_not_awaited()
     cloudinary.upload_file.assert_not_called()
+
+
+async def test_default_form_replays_for_explicit_v1_and_rejects_changed_algorithm(gallery, store):
+    post, _, _ = gallery
+    key = {"Idempotency-Key": "form-default"}
+    image = panorama()
+    first = await post(image, headers=key, assembly=None)
+    assert first.status_code == 200, first.text
+    replay = await post(image, headers=key, assembly="v1")
+    assert replay.json() == first.json()
+    conflict = await post(image, headers=key, assembly="v2")
+    assert conflict.status_code == 409
+    assert len(store.keys(store.private_bucket)) == 1

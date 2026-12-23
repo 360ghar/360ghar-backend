@@ -26,8 +26,8 @@ from app.core.exceptions import (
 )
 from app.models.enums import SceneProvenance, TourModerationStatus
 from app.models.tour_v2 import PlanModel
-from app.models.tours import Tour
-from app.schemas.tour import PublicPlanModel, PublicPlanRoom, PublicPlanWall, PublicScene
+from app.models.tours import Scene, Tour
+from app.schemas.tour import Hotspot, PublicPlanModel, PublicPlanRoom, PublicPlanWall, PublicScene
 from app.schemas.tour_assets import PlanModelData, PublicSceneAssets
 from app.services.r2 import get_object_store, keys
 
@@ -263,13 +263,30 @@ async def owner_page(db: AsyncSession, tour_id: str, user_id: int, views: list[V
 
     if not views:
         return views
-    tour = await get_tour(db, tour_id, user_id)
+    # Do not load or retain scene collections for ordinary, unprotected edits.
+    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
     if tour.user_id != user_id:
         raise TourNotFoundException()
     if not tour.generated_media and not settings.TOUR_MEDIA_ORIGIN_LOCKED:
         return views
+    # A mutation can replace a relationship already in the session identity map.
+    tour = await get_tour(db, tour_id, user_id, refresh=True)
+    if tour.user_id != user_id:
+        raise TourNotFoundException()
     media = await snapshot(db, tour, partial=True)
     return [projection(view, preview_base(tour, "owner"), media, owner=True) for view in views]
+
+
+async def owner_hotspots(
+    db: AsyncSession, scene_id: str, user_id: int, views: list[Hotspot]
+) -> list[Hotspot]:
+    """Keep the editor's media URLs after a hotspot edit or position change."""
+    if not any(media_values(view.model_dump()) for view in views):
+        return views
+    tour_id = await db.scalar(select(Scene.tour_id).where(Scene.id == scene_id))
+    if not tour_id:
+        raise TourNotFoundException()
+    return await owner_page(db, tour_id, user_id, views)
 
 
 async def inspect_images(media: dict[str, Any], urls: list[str]) -> bool:

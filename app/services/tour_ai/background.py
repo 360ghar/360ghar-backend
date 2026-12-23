@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.database import get_bg_session_factory
-from app.core.exceptions import BadRequestException, ForbiddenException
+from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException
 from app.core.logging import get_logger
 from app.models.enums import AIJobType, HotspotAutoSource, HotspotType, TourStatus, TourVisibility
 from app.models.tours import AIJob, Hotspot, Scene, Tour
@@ -277,9 +277,15 @@ async def _run_tour_generation(
                 from app.services.tour_media.form_intake import checked_web_images
 
                 options = dict(options)
-                options["checked_images"] = await checked_web_images(
-                    db, tour_id, user_id, options["preprocess_ids"]
-                )
+                checked = await checked_web_images(db, tour_id, user_id, options["preprocess_ids"])
+                # V1 iterates the loaded tour, including any new scene. Only the
+                # exact renditions approved by this form's preprocessing may leave.
+                if {s.id: vision_image_url(s) for s in tour.scenes} != checked:
+                    raise ConflictException(
+                        "The uploaded scenes changed. Start assembly again.",
+                        error_code="FORM_IMAGES_CHANGED",
+                    )
+                options["checked_images"] = checked
             provider = await _get_ai_provider_safe()
 
             # Ready scenes only: a scene without an image waits for its derive job.

@@ -244,3 +244,35 @@ async def test_cards_refresh_cached_public_links(
     public.status = TourStatus.draft
     test_property.virtual_tour_url = EMBED + unlisted.id
     assert await card_url() is None
+
+
+@pytest.mark.asyncio
+async def test_showcase_lookup_uses_fresh_rows_without_counting_views(
+    guest_client, db_session, test_user, test_property, monkeypatch
+):
+    from app.core.cache import PropertyCacheManager
+
+    async def unexpected_cache(*args, **kwargs):
+        pytest.fail("ID lookups must not use a cached listing")
+
+    monkeypatch.setattr(PropertyCacheManager, "get_cached_properties", unexpected_cache)
+    monkeypatch.setattr(PropertyCacheManager, "cache_properties", unexpected_cache)
+    views = test_property.view_count
+
+    async def lookup():
+        response = await guest_client.get("/api/v1/properties", params={"ids": test_property.id})
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["cloudflare-cdn-cache-control"] == "no-store"
+        rows = response.json()["items"]
+        assert [item["id"] for item in rows] == [test_property.id]
+        return rows[0]
+
+    assert (await lookup())["tour_id"] is None
+    linked = await _tour(db_session, test_user, property_id=test_property.id)
+    assert (await lookup())["tour_id"] == linked.id
+    linked.visibility = TourVisibility.private
+    await db_session.flush()
+    assert (await lookup())["tour_id"] is None
+    await db_session.refresh(test_property)
+    assert test_property.view_count == views

@@ -15,7 +15,6 @@ reserves the job's credits when it enqueues. Too few credits give 402
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -27,10 +26,8 @@ from app.api.api_v1.dependencies.auth import (
 )
 from app.api.api_v1.dependencies.tour_request import TourRequestHeader
 from app.core.database import get_bg_session_factory, get_db
-from app.core.exceptions import QuotaExceededError
-from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
-from app.models.enums import AIJobStatus, AIJobType
+from app.models.enums import AIJobStatus
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     AIJobBase,
@@ -44,12 +41,10 @@ from app.schemas.tour import (
 from app.schemas.tour_credits import TourCreditSummary
 from app.schemas.user import User as UserSchema
 from app.services import tour_ai, tour_credits
-from app.services.storage import storage_service
 from app.services.tour_ai.assembly import enqueue_assembly
 from app.services.tour_media.form_intake import generate_from_private_images
 
 router = APIRouter()
-logger = get_logger(__name__)
 
 # Per-IP burst limits of the routes that enqueue a tour AI job.
 _analyze_limit = ai_limit("tours-ai:analyze", per_minute=10)
@@ -211,24 +206,14 @@ async def generate_tour(
     if not images:
         raise HTTPException(status_code=400, detail="At least one image is required")
 
-    # Validate image files
-    allowed_types = {"image/jpeg", "image/png", "image/webp"}
-    if assembly == "v2":
-        allowed_types.update({"image/heic", "image/heif"})
+    # Assembly selects the worker algorithm only. Every new scene needs a
+    # private original and a checked rendition for release.
+    allowed_types = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
     for img in images:
         if img.content_type not in allowed_types:
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid file type: {img.content_type}. Allowed: {', '.join(allowed_types)}",
-            )
-
-    # Check the credits before the uploads, in a short session (this route holds
-    # no request session). The enqueue checks again under the entitlement lock.
-    session_factory = get_bg_session_factory()
-    if assembly == "v1":
-        async with session_factory() as credit_db:
-            await tour_credits.assert_can_afford(
-                credit_db, current_user.id, AIJobType.generate_tour
             )
 
     tour_title = title if title else f"AI Generated Tour ({len(images)} scenes)"
@@ -243,56 +228,11 @@ async def generate_tour(
         apply_to_scenes=apply_to_scenes,
         language=language,
     )
-    if assembly == "v2":
-        async with session_factory() as db:
-            return await generate_from_private_images(
-                db, current_user.id, images, options, idempotency_key=idempotency_key
-            )
-
-    # Keep the original v1 upload contract.
-    upload_results = await storage_service.upload_batch(
-        images,
-        db=None,
-        user_id=current_user.id,
-        visibility="private",
-    )
-
-    # upload_batch returns one item per file: {index, filename, status, result?, error?}.
-    # Only "uploaded" items carry result["public_url"].
-    image_urls: list[str] = []
-    stored_paths: list[str] = []
-    for item in upload_results:
-        if item["status"] != "uploaded":
-            logger.warning("Tour image upload failed: %s", item.get("error"))
-            continue
-        result = item.get("result") or {}
-        if result.get("file_path"):
-            stored_paths.append(result["file_path"])
-        url = result.get("public_url")
-        if url:
-            image_urls.append(url)
-        else:
-            logger.warning("Upload result missing URL: %s", item)
-
-    if not image_urls:
-        raise HTTPException(status_code=500, detail="Failed to upload images")
-
-    payload = options.model_copy(update={"image_urls": image_urls})
-
-    try:
-        async with session_factory() as db:
-            job, tour, scene_ids = await tour_ai.generate_tour(
-                db=db,
-                user_id=current_user.id,
-                data=payload,
-            )
-            return {"job": job, "tour_id": tour.id, "scene_ids": scene_ids}
-    except QuotaExceededError:
-        # The check above is advisory: a parallel request can use the credits
-        # first. The enqueue then rolled back the tour, so delete the uploads.
-        for path in stored_paths:
-            await asyncio.to_thread(storage_service.delete_file, path)
-        raise
+    session_factory = get_bg_session_factory()
+    async with session_factory() as db:
+        return await generate_from_private_images(
+            db, current_user.id, images, options, idempotency_key=idempotency_key
+        )
 
 
 # ====================

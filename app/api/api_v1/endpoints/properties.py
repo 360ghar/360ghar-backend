@@ -368,6 +368,7 @@ async def get_my_properties(
 
 @router.get("", response_model=CursorPage[Property], summary="List properties")
 async def get_properties_list(
+    response: Response,
     filters: UnifiedPropertyFilter = Depends(build_property_filters),
     page: CursorParams = Depends(),
     current_user: UserSchema | None = Depends(get_current_user_optional),
@@ -384,6 +385,11 @@ async def get_properties_list(
     - Optional user authentication
     - Auth-aware filter: exclude swiped properties when `exclude_swiped=true`
     """
+    # A Tours availability check uses the full ID-filtered list to avoid
+    # counting a property view. Never replay a stale listing or a withdrawn tour.
+    if filters.property_ids:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Cloudflare-CDN-Cache-Control"] = "no-store"
     return await _listing_page(filters, page, current_user, db, cards=False)
 
 

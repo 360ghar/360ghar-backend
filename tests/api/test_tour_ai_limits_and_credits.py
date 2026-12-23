@@ -6,7 +6,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from io import BytesIO
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.routing import APIRoute
@@ -32,8 +32,11 @@ from app.schemas.tour import (
 )
 from app.schemas.tour_intake import SceneBatchDeriveResponse
 from app.schemas.user import SelfUser
+from app.services.r2 import InMemoryObjectStore
 from app.services.storage import storage_service
 from app.services.tour_credits import JOB_CREDIT_COSTS, current_period, period_reset_at
+from app.services.tour_media import form_intake
+from tests.fixtures.intake import panorama
 
 pytestmark = pytest.mark.asyncio
 
@@ -299,6 +302,7 @@ async def test_generate_checks_quota_before_upload(generate_client, db_session, 
             "app.api.api_v1.endpoints.ai.get_bg_session_factory", lambda: _factory_for(db_session)
         ),
         patch.object(storage_service, "upload_batch", upload),
+        patch.object(form_intake, "get_object_store") as get_store,
     ):
         response = await generate_client.post(
             "/api/v1/ai/tours/generate",
@@ -310,6 +314,7 @@ async def test_generate_checks_quota_before_upload(generate_client, db_session, 
     assert error["code"] == "QUOTA_EXCEEDED"
     assert (error["details"]["job_type"], error["details"]["cost"]) == ("generate_tour", 10)
     upload.assert_not_awaited()
+    get_store.assert_not_called()
     jobs = (await db_session.execute(select(AIJob).where(AIJob.user_id == user_id))).scalars()
     assert list(jobs) == []
 
@@ -319,37 +324,26 @@ async def test_generate_deletes_the_uploads_when_the_enqueue_gives_402(
 ):
     """A parallel request can use the credits between the check and the enqueue."""
     await _set_grant(db_session, test_user.id, 50)
-    upload = AsyncMock(
-        return_value=[
-            {
-                "index": 0,
-                "filename": "a.jpg",
-                "status": "uploaded",
-                "result": {
-                    "file_path": "360ghar/uploads/a",
-                    "public_url": "https://res.cloudinary.com/demo/a.jpg",
-                },
-            }
-        ]
-    )
+    store = InMemoryObjectStore()
     enqueue = AsyncMock(side_effect=QuotaExceededError(detail="Not enough credits"))
-    delete = MagicMock(return_value=True)
-
     with (
         patch(
             "app.api.api_v1.endpoints.ai.get_bg_session_factory", lambda: _factory_for(db_session)
         ),
-        patch.object(storage_service, "upload_batch", upload),
-        patch.object(storage_service, "delete_file", delete),
-        patch("app.api.api_v1.endpoints.ai.tour_ai.generate_tour", enqueue),
+        patch.object(form_intake, "get_object_store", return_value=store),
+        patch.object(form_intake, "enqueue_job", enqueue),
+        patch.object(store, "delete_prefix", wraps=store.delete_prefix) as delete,
     ):
         response = await generate_client.post(
             "/api/v1/ai/tours/generate",
-            files=[("images", ("a.jpg", BytesIO(b"\xff\xd8\xff\xe0" + b"0" * 64), "image/jpeg"))],
+            files=[("images", ("a.jpg", panorama(), "image/jpeg"))],
         )
 
     assert response.status_code == 402, response.text
-    delete.assert_called_once_with("360ghar/uploads/a")
+    enqueue.assert_awaited_once()
+    delete.assert_awaited_once()
+    assert delete.await_args.args[0] == store.private_bucket
+    assert not store.objects
 
 
 def test_capture_complete_has_ai_limit():
