@@ -19,7 +19,14 @@ from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.core.database import get_db
-from app.models.enums import TourStatus, TourVisibility
+from app.models.enums import (
+    SceneProvenance,
+    TourStatus,
+    TourVisibility,
+    WorldProvenance,
+    WorldStatus,
+)
+from app.models.tour_v2 import TourWorld
 from app.models.tours import Scene, Tour, TourShareLink
 from app.services.tour.moderation import is_publicly_visible
 
@@ -64,9 +71,13 @@ def _get_frontend_base_url(request: Request) -> str:
 
 
 def _render_tour_share(
-    tour: Tour, request: Request, redirect: str | None, tracked: str | None = None
+    share: tuple[Tour, WorldProvenance | None],
+    request: Request,
+    redirect: str | None,
+    tracked: str | None = None,
 ) -> HTMLResponse:
     """Render the OG/Twitter share preview HTML for an already-fetched tour."""
+    tour, world = share
     tour_id = tour.id
     # Ready scenes only: a scene from an uploaded original has image_url "" until it is derived.
     scenes = [s for s in getattr(tour, "scenes", []) or [] if s.image_url]
@@ -74,6 +85,22 @@ def _render_tour_share(
 
     title = tour.title or "Virtual Tour"
     description = tour.description or "Explore this 360° virtual tour."
+
+    # Lead with the disclosure so a crawler cannot truncate it after a long title.
+    # A mixed tour can open on a photograph and still contain rendered rooms.
+    origins = {scene.provenance for scene in scenes}
+    labels = []
+    if world == WorldProvenance.rendered_from_plan or SceneProvenance.rendered_from_plan in origins:
+        labels.append("AI visualisation — artist’s impression")
+    elif world == WorldProvenance.ai_generated or SceneProvenance.ai_generated in origins:
+        labels.append("AI visualisation")
+    if SceneProvenance.ai_edited in origins:
+        labels.append("AI edited")
+    disclosure = " · ".join(labels)
+    if disclosure:
+        title = f"{disclosure} | {title}"
+        description = f"{disclosure}. {description}"
+    notice = f"<p>{html.escape(disclosure)}</p>" if disclosure else ""
 
     image_url = (
         tour.thumbnail_url
@@ -134,6 +161,7 @@ def _render_tour_share(
     </script>
   </head>
   <body>
+    {notice}
     <p>Redirecting to <a href="{redirect_url_esc}">{viewer_url_esc}</a>…</p>
   </body>
 </html>
@@ -145,28 +173,47 @@ def _render_tour_share(
     )
 
 
-async def _get_shareable_tour(db: AsyncSession, *criteria: ColumnElement[bool]) -> Tour:
+async def _get_shareable_tour(
+    db: AsyncSession, *criteria: ColumnElement[bool]
+) -> tuple[Tour, WorldProvenance | None]:
     """Fetch a published, non-private, non-deleted tour (scenes preloaded) or 404.
 
     A tour that moderation flagged or rejected is also 404.
     """
+    # Select only a disclosure value, never world URLs. Prefer the more specific
+    # floor-plan notice when multiple kinds of ready world are present.
+    origin = (
+        select(TourWorld.provenance)
+        .where(
+            TourWorld.tour_id == Tour.id,
+            TourWorld.status == WorldStatus.ready,
+            TourWorld.provenance.in_(
+                [WorldProvenance.rendered_from_plan, WorldProvenance.ai_generated]
+            ),
+        )
+        .order_by((TourWorld.provenance == WorldProvenance.rendered_from_plan).desc())
+        .limit(1)
+        .scalar_subquery()
+    )
     query = (
-        select(Tour)
+        select(Tour, origin)
         .where(and_(Tour.deleted_at.is_(None), *criteria))
         .options(selectinload(Tour.scenes))
     )
     result = await db.execute(query)
-    tour = result.scalar_one_or_none()
+    row = result.one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tour not found")
+    tour, world = row
 
     if (
-        not tour
-        or tour.status != TourStatus.published
+        tour.status != TourStatus.published
         or tour.visibility == TourVisibility.private
         or not is_publicly_visible(tour)
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tour not found")
 
-    return tour
+    return tour, world
 
 
 @router.get("/share/tours/{tour_id}", response_class=HTMLResponse)
@@ -182,8 +229,8 @@ async def tour_share_preview(
     The optional `redirect` query param allows the caller (frontend) to control where
     humans land after crawlers read the metadata.
     """
-    tour = await _get_shareable_tour(db, Tour.id == tour_id)
-    return _render_tour_share(tour, request, redirect)
+    share = await _get_shareable_tour(db, Tour.id == tour_id)
+    return _render_tour_share(share, request, redirect)
 
 
 @router.get("/v/{code}", response_class=HTMLResponse)
@@ -203,10 +250,10 @@ async def tour_short_link(
         tracked = select(TourShareLink.tour_id).where(
             TourShareLink.code == code, TourShareLink.revoked_at.is_(None)
         )
-        tour = await _get_shareable_tour(db, Tour.id == tracked.scalar_subquery())
-        return _render_tour_share(tour, request, None, tracked=code)
-    tour = await _get_shareable_tour(db, Tour.short_code == code)
-    return _render_tour_share(tour, request, redirect)
+        share = await _get_shareable_tour(db, Tour.id == tracked.scalar_subquery())
+        return _render_tour_share(share, request, None, tracked=code)
+    share = await _get_shareable_tour(db, Tour.short_code == code)
+    return _render_tour_share(share, request, redirect)
 
 
 @router.get(

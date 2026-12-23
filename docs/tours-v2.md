@@ -1318,6 +1318,15 @@ Limits (open items in the plan):
 - When two tours that use each other's media are deleted within seconds, a
   skipped part can stay.
 
+### Disclosure on public share previews
+
+Both `/share/tours/{tour_id}` and `/v/{code}` label ready plan renders as
+“AI visualisation — artist’s impression” in the page, Open Graph and Twitter
+metadata. This includes recipient links and a mixed tour that starts on a
+photograph. Generated and edited imagery keeps its own label. A pending
+upload or a pending world cannot add a disclosure. World URLs stay out of
+these previews. The visibility, moderation and redirect checks still apply.
+
 ## Configuration
 
 Every setting is in `app/core/config.py` and in `.env.example` with a
