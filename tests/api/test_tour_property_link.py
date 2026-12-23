@@ -67,12 +67,8 @@ async def _tour(
     db_session.add(tour)
     await db_session.flush()
     # Inserted out of order: the cover must come from the lowest order_index.
-    db_session.add(
-        Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_SECOND, order_index=1)
-    )
-    db_session.add(
-        Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_COVER, order_index=0)
-    )
+    db_session.add(Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_SECOND, order_index=1))
+    db_session.add(Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_COVER, order_index=0))
     await db_session.flush()
     return tour
 
@@ -143,9 +139,7 @@ async def test_admin_may_link_any_property(admin_client, test_property):
 
 
 @pytest.mark.asyncio
-async def test_public_tour_carries_property_id(
-    guest_client, db_session, test_user, test_property
-):
+async def test_public_tour_carries_property_id(guest_client, db_session, test_user, test_property):
     tour = await _tour(db_session, test_user, property_id=test_property.id)
 
     response = await guest_client.get(f"/api/v1/public/tours/{tour.id}", params={"track": "false"})
@@ -219,7 +213,9 @@ async def test_unlisted_tour_is_not_exposed_on_property(
 
 
 @pytest.mark.asyncio
-async def test_cards_refresh_cached_public_links(guest_client, db_session, test_user, test_property):
+async def test_cards_refresh_cached_public_links(
+    guest_client, db_session, test_user, test_property
+):
     from app.models.enums import TourModerationStatus
     from app.services.tour.publication import EMBED
 

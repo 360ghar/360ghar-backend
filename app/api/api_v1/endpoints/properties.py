@@ -543,7 +543,9 @@ async def get_recommendations(
                     "endpoint": "get_recommendations",
                     "user": user_id or "anonymous",
                     "error_code": error_code,
-                    "event": "db_pool_exhausted" if is_pool_exhaustion_error(e) else "db_transient_error",
+                    "event": "db_pool_exhausted"
+                    if is_pool_exhaustion_error(e)
+                    else "db_transient_error",
                 },
                 exc_info=True,
             )
