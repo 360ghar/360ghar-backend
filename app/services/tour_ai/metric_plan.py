@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from app.schemas.tour_assets import PlanModelData
+from app.schemas.tour_assets import PlanFurniture, PlanModelData, PlanRoom
 
 Point = tuple[float, float]
 
@@ -72,6 +72,25 @@ def _crosses_box(a: Point, b: Point, half: Point) -> bool:
     return lo < hi
 
 
+def furniture_fits(item: PlanFurniture, polygon: list[Point]) -> bool:
+    angle = math.radians(item.yaw_deg)
+    c, s = math.cos(angle), math.sin(angle)
+    local = [
+        ((x - item.x) * c - (z - item.z) * s, (x - item.x) * s + (z - item.z) * c)
+        for x, z in polygon
+    ]
+    boundary = edges(local)
+    inside = (
+        sum(
+            1 for (x, z), (u, v) in boundary if (z > 0) != (v > 0) and x - z * (u - x) / (v - z) > 0
+        )
+        % 2
+    )
+    return bool(inside) and not any(
+        _crosses_box(a, b, (item.width_m / 2, item.depth_m / 2)) for a, b in boundary
+    )
+
+
 def validate_layout(plan: PlanModelData) -> None:
     """Check editable contents, including concave rooms and rotated furniture."""
     if any(
@@ -81,24 +100,7 @@ def validate_layout(plan: PlanModelData) -> None:
         raise ValueError("Repeated room, wall or opening identifier")
     rooms = {r.id: r.polygon for r in plan.rooms}
     for item in plan.furniture or []:
-        angle = math.radians(item.yaw_deg)
-        c, s = math.cos(angle), math.sin(angle)
-        local = [
-            ((x - item.x) * c - (z - item.z) * s, (x - item.x) * s + (z - item.z) * c)
-            for x, z in rooms[item.room_id]
-        ]
-        boundary = edges(local)
-        inside = (
-            sum(
-                1
-                for (x, z), (u, v) in boundary
-                if (z > 0) != (v > 0) and x - z * (u - x) / (v - z) > 0
-            )
-            % 2
-        )
-        if not inside or any(
-            _crosses_box(a, b, (item.width_m / 2, item.depth_m / 2)) for a, b in boundary
-        ):
+        if not furniture_fits(item, rooms[item.room_id]):
             raise ValueError("Furniture must fit inside its room")
     for wall in plan.walls:
         length = math.dist(wall.a, wall.b)
@@ -143,10 +145,54 @@ def validate_plan(plan: PlanModelData, area: float | None = None) -> PlanModelDa
     return plan
 
 
+def _camera_position(room: PlanRoom, plan: PlanModelData) -> Point:
+    """Move a blocked panorama camera to the nearest clear interior sample."""
+    origin = centre(room.polygon)
+    blockers = [i for i in plan.furniture or [] if i.room_id == room.id and i.height_m >= 1.4]
+    if not blockers:
+        return origin
+
+    def clear(x: float, z: float) -> bool:
+        for item in blockers:
+            dx, dz = x - item.x, z - item.z
+            angle = math.radians(item.yaw_deg)
+            c, s = math.cos(angle), math.sin(angle)
+            if (
+                abs(c * dx - s * dz) < item.width_m / 2 + 0.1
+                and abs(s * dx + c * dz) < item.depth_m / 2 + 0.1
+            ):
+                return False
+        return True
+
+    if clear(*origin):
+        return origin
+    xx, zz = zip(*room.polygon, strict=True)
+    candidates = [
+        (min(xx) + (max(xx) - min(xx)) * i / 10, min(zz) + (max(zz) - min(zz)) * j / 10)
+        for i in range(1, 10)
+        for j in range(1, 10)
+    ]
+    boundary = edges(room.polygon)
+    for x, z in sorted(candidates, key=lambda p: math.dist(origin, p)):
+        if (
+            clear(x, z)
+            and sum(
+                1
+                for (a, b), (u, v) in boundary
+                if (b > z) != (v > z) and x < a + (z - b) * (u - a) / (v - b)
+            )
+            % 2
+        ):
+            return x, z
+    raise ValueError("No clear panorama camera location. Move tall furniture.")
+
+
 def layout(plan: PlanModelData) -> tuple[list[dict[str, Any]], list[tuple[int, int, Point]]]:
+    from app.services.tour.delivery import render_room_key
+
     cameras = []
     for i, room in enumerate(plan.rooms):
-        x, z = centre(room.polygon)
+        x, z = _camera_position(room, plan)
         cameras.append(
             {
                 "x": x,
@@ -156,7 +202,7 @@ def layout(plan: PlanModelData) -> tuple[list[dict[str, Any]], list[tuple[int, i
                 # Scene metadata is public after release. Never copy a private
                 # floor label, an arbitrary type, or an owner-provided identifier.
                 "title": f"Room {i + 1}",
-                "key": f"room-{i}",
+                "key": render_room_key(room.id),
             }
         )
     walls = {w.id: w for w in plan.walls}

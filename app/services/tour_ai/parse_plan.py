@@ -18,7 +18,7 @@ from app.models.enums import AIJobType, PlanSource, TourUploadKind
 from app.models.tour_v2 import PlanModel
 from app.models.tours import AIJob
 from app.schemas.tour import PlanModelPut, PlanModelResponse
-from app.schemas.tour_assets import PlanModelData
+from app.schemas.tour_assets import PlanFurniture, PlanModelData
 from app.schemas.tour_builds import ParsePlan
 from app.services.ai import AIMessage, AIRole, VisionInput
 from app.services.r2 import get_object_store
@@ -29,7 +29,7 @@ from app.services.tour.request_keys import identify_request
 from app.services.tour_ai.helpers import _complete_json_with_retry, _get_ai_provider_safe
 from app.services.tour_ai.job_registry import JobContext
 from app.services.tour_ai.jobs import complete_job, enqueue_job, fail_job, lock_runner_output
-from app.services.tour_ai.metric_plan import validate_plan
+from app.services.tour_ai.metric_plan import furniture_fits, validate_plan
 from app.services.tour_media.uploads import require_stored_upload
 
 
@@ -99,7 +99,7 @@ def roomplan(raw: dict[str, Any]) -> PlanModelData:
                     "sill_m": max(0, m[13] - floor_y - height / 2) if kind == "windows" else 0,
                 }
             )
-    return PlanModelData.model_validate(
+    plan = PlanModelData.model_validate(
         {
             "schema": "tours360.plan-model/1",
             "units": "m",
@@ -109,6 +109,72 @@ def roomplan(raw: dict[str, Any]) -> PlanModelData:
             "ceiling_height_m": max(heights),
         }
     )
+
+    objects = raw.get("objects")
+    if not isinstance(objects, list):
+        return plan
+    aliases = {
+        "bed": "bed",
+        "sofa": "sofa",
+        "chair": "chair",
+        "table": "table",
+        "storage": "cabinet",
+        "cabinet": "cabinet",
+        "counter": "counter",
+        "countertop": "counter",
+        "kitchencounter": "counter",
+        "kitchenisland": "counter",
+    }
+    # Object categories are encoded as a keyed enum (e.g. {"sofa": {}}).
+    # Ignore unrecognised detections independently of wall/door validation.
+    furniture: list[PlanFurniture] = []
+    identifiers: set[str] = set()
+    for obj in objects[:200]:
+        try:
+            category = obj["category"]
+            if isinstance(category, dict) and len(category) == 1:
+                category = next(iter(category))
+            if not isinstance(category, str) or category.lower() not in aliases:
+                continue
+            m = matrix(obj)
+            width, height, depth = obj["dimensions"]
+            # Only upright rigid transforms of floor objects are representable.
+            # Columns 0 and 2 are the local width/depth axes in ARKit XZ.
+            if (
+                abs(m[5] - 1) > 0.02
+                or abs(m[15] - 1) > 0.001
+                or any(abs(m[i]) > 0.05 for i in (1, 3, 4, 6, 7, 9, 11))
+                or abs(math.hypot(m[0], m[2]) - 1) > 0.02
+                or abs(m[0] - m[10]) > 0.02
+                or abs(m[2] + m[8]) > 0.02
+                or abs(m[13] - floor_y - height / 2) > 0.25
+            ):
+                continue
+            # The reflected width axis is (m[0], -m[2]) = (cos yaw,-sin yaw).
+            item = PlanFurniture.model_validate(
+                {
+                    "id": obj["identifier"],
+                    "kind": aliases[category.lower()],
+                    "x": m[12],
+                    "z": -m[14],
+                    "yaw_deg": round(math.degrees(math.atan2(m[2], m[0])), 5) % 360,
+                    "width_m": width,
+                    "height_m": height,
+                    "depth_m": depth,
+                    "room_id": plan.rooms[0].id,
+                }
+            )
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError):
+            continue
+        if item.id in identifiers or item.height_m > plan.ceiling_height_m:
+            continue
+        for room in plan.rooms:
+            if furniture_fits(item, room.polygon):
+                furniture.append(item.model_copy(update={"room_id": room.id}))
+                identifiers.add(item.id)
+                break
+    plan.furniture = furniture
+    return plan
 
 
 def clean_image(raw: bytes, mime: str) -> bytes:
@@ -236,7 +302,13 @@ async def _replay(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if not plan or job.result != PlanModelResponse.model_validate(plan).model_dump(mode="json"):
+    if not plan:
+        raise changed
+    expected = PlanModelResponse.model_validate(plan).model_dump(mode="json")
+    if "furniture" not in plan.plan:
+        # A pre-furniture import receipt had no such field in its JSON.
+        expected["plan"].pop("furniture", None)
+    if job.result != expected:
         raise changed
     store = get_object_store()
     info = await store.head(store.private_bucket, body.input_key)

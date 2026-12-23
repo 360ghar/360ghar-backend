@@ -24,7 +24,7 @@ from app.core.exceptions import (
     TourNotFoundException,
     TourUnderModerationError,
 )
-from app.models.enums import TourModerationStatus
+from app.models.enums import SceneProvenance, TourModerationStatus
 from app.models.tour_v2 import PlanModel
 from app.models.tours import Tour
 from app.schemas.tour import PublicPlanModel, PublicPlanRoom, PublicPlanWall, PublicScene
@@ -501,8 +501,38 @@ _ROOM_TYPES = {
 }
 
 
+def render_room_key(room_id: str) -> str:
+    """A generated camera identifier survives room reordering, without exposing its source."""
+    return "render-" + token_for(room_id)
+
+
+def project_room_keys(tour: Tour, view: View) -> View:
+    """Project an already copied detail or page row into the layout's release scope."""
+    scope = f"{tour.id}/{tour.release_generation or 'preview'}"
+    manifest = tour.release_manifest or {}
+    has_layout = bool(getattr(view, "plan_models", None)) or bool(
+        manifest and manifest[min(manifest)].get("plan_revisions")
+    )
+    for scene in getattr(view, "scenes", [view]):
+        key = getattr(scene, "room_key", None)
+        if not key:
+            continue
+        rendered = scene.provenance == SceneProvenance.rendered_from_plan
+        if not rendered and re.fullmatch(r"frame-[0-9]+", key):
+            continue
+        if not rendered and not has_layout:
+            # Preserve ordinary room groupings on tours without a layout.
+            continue
+        if not (rendered and re.fullmatch(r"render-[0-9a-f]{32}", key)):
+            key = render_room_key(key)
+        scene.room_key = token_for(f"{scope}/{scene.floor_index or 0}/room/{key}")
+    return view
+
+
 def _layout_view(plan: PlanModelData, row: PlanModel, scope: str) -> PublicPlanModel:
     def opaque(kind: str, key: str) -> str:
+        if kind == "room":
+            key = render_room_key(key)
         return token_for(f"{scope}/{row.floor_index}/{kind}/{key}")
 
     return PublicPlanModel(
@@ -586,7 +616,7 @@ def for_public(tour: Tour, view: View) -> View:
         verified_scenes(
             tour, [view] if isinstance(view, PublicScene) else getattr(view, "scenes", [])
         )
-        return projection(view, release_base(tour), tour.release_manifest)
+        return project_room_keys(tour, projection(view, release_base(tour), tour.release_manifest))
     if (
         tour.generated_media
         or settings.TOUR_MEDIA_ORIGIN_LOCKED

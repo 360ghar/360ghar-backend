@@ -98,7 +98,10 @@ async def start(
         provenance = WorldProvenance.rendered_from_plan
         params["plan"] = plan.model_dump(mode="json", by_alias=True)
         check_gpu_limits(typ, params, [])
-        params["cameras"] = layout(plan)[0]
+        try:
+            params["cameras"] = layout(plan)[0]
+        except ValueError as exc:
+            raise ValidationException(detail=str(exc), error_code="PLAN_GEOMETRY_INVALID") from exc
         for i in range(len(plan.rooms)):
             outputs.update(
                 {

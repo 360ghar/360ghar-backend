@@ -302,3 +302,78 @@ def test_door_connects_rooms_separated_by_wall_thickness():
         )
     )
     assert layout(plan)[1] == [(0, 1, (4, 2))]
+
+
+def test_apple_objects_use_floor_coordinates_yaw_and_keep_native_doors():
+    def matrix(x, y, z):
+        return [[0, 0, -1, 0], [0, 1, 0, 0], [1, 0, 0, 0], [x, y, z, 1]]
+
+    def fixture(i, kind, x=2):
+        return {
+            "identifier": f"object-{i}",
+            "category": {kind: {}},
+            "transform": matrix(x, 4.4, -3),
+            "dimensions": [1.8, 0.8, 0.5],
+        }
+
+    origin = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 4, -1, 1]
+    source = {
+        "walls": [{"identifier": "wall", "dimensions": [4, 3, 0.12], "transform": origin}],
+        "doors": [
+            {
+                "identifier": "door",
+                "parentIdentifier": "wall",
+                "dimensions": [1, 2, 0],
+                "transform": origin,
+            }
+        ],
+        "floors": [
+            {
+                "identifier": "floor",
+                "transform": origin,
+                "polygonCorners": [[-2, 0, 0], [2, 0, 0], [2, 0, -4], [-2, 0, -4]],
+            }
+        ],
+        "objects": [
+            fixture(i, kind)
+            for i, kind in enumerate(["table", "chair", "bed", "sofa", "storage", "kitchenCounter"])
+        ]
+        + [
+            fixture(7, "television"),
+            fixture(8, "bed", x=4.1),
+            fixture(1, "chair"),
+            {**fixture(9, "sofa"), "transform": [0] * 16},
+            {**fixture(10, "storage"), "transform": matrix(2, 6, -3)},
+            None,
+            {"category": {"bed": {}}},
+        ],
+    }
+    plan = validate_plan(roomplan(source))
+    assert plan.walls[0].id == "wall" and plan.openings[0].offset_m == 1.5
+    assert [p.kind for p in plan.furniture] == [
+        "table",
+        "chair",
+        "bed",
+        "sofa",
+        "cabinet",
+        "counter",
+    ]
+    item = plan.furniture[0]
+    assert (item.x, item.z, item.yaw_deg) == (2, 3, 270)
+    assert (item.width_m, item.depth_m, item.height_m) == (1.8, 0.5, 0.8)
+    assert item.room_id == "floor"
+    # The rotated long face extends along Z, so the thin edge fits beside the wall.
+    source["objects"] = [fixture(1, "sofa", x=0.3)]
+    assert len(roomplan(source).furniture) == 1
+    source["objects"] = [fixture(1, "sofa", x=0.2)]
+    assert roomplan(source).furniture == []
+    source["objects"] = [
+        {**fixture(1, "storage"), "transform": matrix(2, 5, -3), "dimensions": [2, 2, 1]}
+    ]
+    camera = layout(roomplan(source))[0][0]
+    assert abs(camera["x"] - 2) >= 0.6 or abs(camera["z"] - 3) >= 1.1
+    source["objects"][0]["dimensions"] = [4, 2, 4]
+    with pytest.raises(ValueError, match="No clear panorama"):
+        layout(roomplan(source))
+    source.pop("objects")
+    assert roomplan(source).furniture is None

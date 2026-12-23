@@ -139,6 +139,10 @@ def _confirmation_revision(plan: PlanModel) -> str:
     # resource_id is varchar(36). Bind the actual saved revision, including
     # verified_at, so replacing the contents in a single transaction is detectable.
     snapshot = PlanModelResponse.model_validate(plan).model_dump(mode="json")
+    # Rows written before editable furniture shipped omitted this optional
+    # field. Preserve the exact bytes of their pre-deployment receipts.
+    if "furniture" not in plan.plan:
+        snapshot["plan"].pop("furniture", None)
     return sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[:36]
 
 

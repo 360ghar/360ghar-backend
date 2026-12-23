@@ -165,11 +165,58 @@ def furnish(room, cam):
             box(x + (i - 1) * 0.79, z - 1.28, 0.53, 0.78, 0.71, 0.18, accent)
 
 
+def placed(item):
+    # All dimensions below are fractions of the saved oriented footprint.
+    angle = -math.radians(item["yaw_deg"])
+    c, s = math.cos(angle), math.sin(angle)
+    w, d, h = item["width_m"], item["depth_m"], item["height_m"]
+    white = "fff6e4"
+
+    def block(x, z, y, width, depth, height, color):
+        box(
+            item["x"] + c * x * w - s * z * d,
+            item["z"] + s * x * w + c * z * d,
+            y * h,
+            width * w,
+            depth * d,
+            height * h,
+            color,
+            angle,
+        )
+
+    kind = item["kind"]
+    if kind == "bed":
+        block(0, 0, 0.23, 1, 1, 0.46, wood)
+        block(0, 0, 0.62, 0.98, 0.98, 0.32, white)
+        block(0, 0.13, 0.81, 0.99, 0.72, 0.06, accent)
+        block(0, -0.35, 0.89, 0.8, 0.2, 0.22, white)
+    elif kind in {"sofa", "chair"}:
+        block(0, 0, 0.18, 1, 1, 0.36, wood)
+        block(0, 0.1, 0.43, 1, 0.8, 0.14, accent)
+        block(0, -0.4, 0.68, 1, 0.2, 0.64, accent)
+        if kind == "sofa":
+            for sign in (-1, 1):
+                block(sign * 0.45, 0.1, 0.58, 0.1, 0.8, 0.16, accent)
+    elif kind == "table":
+        block(0, 0, 0.94, 1, 1, 0.12, wood)
+        for x in (-0.4, 0.4):
+            for z in (-0.4, 0.4):
+                block(x, z, 0.44, 0.1, 0.1, 0.88, wood)
+    else:
+        block(0, 0, 0.47, 0.98, 0.98, 0.94, wood)
+        block(0, 0, 0.97, 1, 1, 0.06, white if kind == "counter" else wood)
+        for x in (-0.05, 0.05):
+            block(x, 0.495, 0.55, 0.02, 0.01, 0.18, accent)
+
+
+for item in plan.get("furniture") or []:
+    placed(item)
 for part in plan["walls"]:
     partition(part)
 for room, cam in zip(plan["rooms"], cameras, strict=True):
     surface(room, 0, floor)
-    furnish(room, cam)
+    if plan.get("furniture") is None:
+        furnish(room, cam)
     bpy.ops.object.light_add(type="AREA", location=(cam["x"], cam["z"], ceiling - 0.08))
     light = bpy.context.object.data
     light.energy = 210 if day else 140

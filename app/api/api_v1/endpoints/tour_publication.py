@@ -186,7 +186,9 @@ async def review_preview(
     response.headers["Cache-Control"] = "private, no-store"
     media = await delivery.snapshot(db, tour)
     view.plan_models = await delivery.public_plans(db, tour, view, reviewed_media=media)
-    preview = delivery.projection(view, delivery.preview_base(tour, "admin"), media)
+    preview = delivery.project_room_keys(
+        tour, delivery.projection(view, delivery.preview_base(tour, "admin"), media)
+    )
     return AdminTourPreview(
         **preview.model_dump(), review_revision=delivery.review_revision(tour, media)
     )

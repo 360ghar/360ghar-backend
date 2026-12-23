@@ -6,8 +6,9 @@ import pytest
 from sqlalchemy import select
 
 from app.core.exceptions import ConflictException, TourUnderModerationError
-from app.models.enums import WorldStatus
+from app.models.enums import SceneProvenance, WorldStatus
 from app.models.tour_v2 import PlanModel, TourWorld
+from app.models.tours import Scene
 from app.schemas.tour import PlanModelPut
 from app.services.r2 import keys
 from app.services.tour import delivery
@@ -63,6 +64,11 @@ async def test_owner_save_stale_edit_revoke_republish_and_other_account(
     act_as, db_session, test_user, test_user_2, store
 ):
     tour = await fixture_tour(db_session, test_user, store)
+    scene = await db_session.scalar(select(Scene).where(Scene.tour_id == tour.id))
+    scene.provenance = SceneProvenance.rendered_from_plan
+    scene.room_key = delivery.render_room_key("private-room")
+    scene.floor_index = 0
+    await db_session.commit()
     client, switch = act_as
     switch(test_user)
     path = f"/api/v1/tours/{tour.id}"
@@ -84,6 +90,24 @@ async def test_owner_save_stale_edit_revoke_republish_and_other_account(
     live = (await client.get(public)).json()
     projected = live["plan_models"][0]
     assert "private-" not in str(projected)
+    opaque = projected["rooms"][0]["id"]
+    assert live["scenes"][0]["room_key"] == opaque
+    page = (await client.get(public + "/scenes")).json()
+    assert page["items"][0]["room_key"] == opaque
+    assert (await client.get(path)).json()["scenes"][0]["room_key"] == delivery.render_room_key(
+        "private-room"
+    )
+    for key in ["frame-0", "frame-19"]:
+        from types import SimpleNamespace
+
+        video = SimpleNamespace(room_key=key, provenance=SceneProvenance.ai_generated)
+        assert (
+            delivery.project_room_keys(
+                SimpleNamespace(id="tour", release_generation="generation", release_manifest=None),
+                video,
+            ).room_key
+            == key
+        )
     assert projected["furniture"][0]["room_id"] == projected["rooms"][0]["id"]
     assert projected["openings"][0]["wall_id"] == projected["walls"][0]["id"]
     old = live["scenes"][0]["image_url"]

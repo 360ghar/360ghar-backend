@@ -52,6 +52,7 @@ async def test_parse_confirm_recovery_owner_edit_and_changed_request(
 
     first = await parse()
     assert first.status_code == 200, first.text
+    assert not first.json()["verified"] and not first.json()["verified_at"]
     assert (await parse()).json() == first.json()
     conflict(await parse({**body, "area_m2": 6}), "IDEMPOTENCY_KEY_CONFLICT")
     assert (
@@ -125,3 +126,38 @@ async def test_no_key_retains_create_only_semantics(act_as, db_session, test_use
     assert first.status_code == 200, first.text
     conflict(await client.post(path + "/parse", json=body), "PLAN_MODEL_CHANGED")
     assert (await client.post(path + "/confirm")).status_code == 200
+
+
+async def test_replay_preserves_pre_furniture_receipts(act_as, db_session, test_user, monkeypatch):
+    from hashlib import sha256
+
+    from app.models.tour_v2 import PlanModel, TourRequestKey
+
+    client, switch = act_as
+    path, body, _ = await setup(db_session, test_user, monkeypatch)
+    switch(test_user)
+    first = await client.post(path + "/parse", json=body, headers=KEY)
+    assert first.status_code == 200
+    tid = first.json()["tour_id"]
+    row = (await db_session.scalars(select(PlanModel).where(PlanModel.tour_id == tid))).one()
+    job = (await db_session.scalars(select(AIJob).where(AIJob.tour_id == tid))).one()
+    legacy = {k: v for k, v in row.plan.items() if k != "furniture"}
+    row.plan = legacy
+    await db_session.flush()
+    await db_session.refresh(row)
+    from app.schemas.tour import PlanModelResponse
+
+    receipt = PlanModelResponse.model_validate(row).model_dump(mode="json")
+    receipt["plan"].pop("furniture")
+    job.result = receipt
+    await db_session.commit()
+    assert (await client.post(path + "/parse", json=body, headers=KEY)).status_code == 200
+    result = await client.post(path + "/confirm", headers=KEY)
+    assert result.status_code == 200
+    confirmation = result.json()
+    confirmation["plan"].pop("furniture")
+    digest = sha256(json.dumps(confirmation, sort_keys=True).encode()).hexdigest()[:36]
+    assert digest == await db_session.scalar(
+        select(TourRequestKey.resource_id).where(TourRequestKey.scope == f"plan-confirm/{tid}")
+    )
+    assert (await client.post(path + "/confirm", headers=KEY)).json() == result.json()

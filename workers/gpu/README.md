@@ -73,6 +73,31 @@ real captures. Test the deployed COLMAP version and actual phone videos
 before enabling the workflow. Image consistency cannot authenticate a
 sidecar or independently verify its absolute metric scale.
 
+### Floor layout and furniture
+
+For a supported single-floor phone capture the worker also seeks rectangular
+rooms from at most 12,000 verified landmarks and the selected camera path.
+It needs at least eight measured frames, 120 points near camera height
+and 3 m of travel. Vertical planes must have evidence on both sides of
+eye level. A door requires an actual traversal between observed edges.
+The fit supports at most 15 connected rooms. A cupboard can look like
+a wall and sparse edges can give an inaccurate width. Check dimensions,
+walls and door locations before confirming any estimate. If this fit is
+absent, the API can still derive contours from metric horizon samples.
+Independent contours do not establish a door between them. Without enough
+evidence, the job can deliver a splat without creating any floor plan.
+Existing plans take precedence. A generated estimate starts unverified.
+
+The worker uses ARKit right/up/−Z for raw splats. The scene and plan use
+right/up/+Z. Room cameras on the same floor reference the corresponding
+opaque public room ID. Frame keys such as `frame-0` retain their original
+meaning. A confirmed plan may specify furniture centres in metres and a
+positive yaw turning +Z toward +X. `null` retains procedural room defaults,
+an empty array clears them and a populated array selects the saved
+placements. The Blender process builds these items with primitives.
+Moving furniture in a layout does not edit the captured scan or a
+previously generated model. Request a new build for a new static render.
+
 ## Contract
 
 The models are in `src/tours360_gpu/contract.py`. The API keeps a copy in

@@ -767,8 +767,10 @@ async def test_render_confirm_and_materialize(
                     )
                 ).all()
             )
-            assert directions["room-0"]["yaw"] == 0
-            assert directions["room-1"]["yaw"] == -180
+            from app.services.tour.delivery import render_room_key
+
+            assert directions[render_room_key("a")]["yaw"] == 0
+            assert directions[render_room_key("b")]["yaw"] == -180
             assert {r.title for r in rooms} == {"Room 1", "Room 2"}
         else:
             assert not rooms and world.status == WorldStatus.failed
