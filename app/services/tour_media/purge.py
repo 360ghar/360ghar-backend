@@ -48,6 +48,10 @@ REFERENCED_BY_LIVE_TOUR = "referenced_by_live_tour"
 NO_STORAGE_PREFIX = "no_storage_prefix"
 TOUR_NOT_DELETED = "tour_not_deleted"
 
+# Single PUTs last 15 min, GPU writes up to 5 h and multipart parts 6 h.
+# Leave time for transfers already in flight. Never slide this deadline.
+_LATE_WRITE_WINDOW = timedelta(days=1)
+
 _TOUR_ID_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,35}")
 # Tour folders that a media reference points at.
 _CLOUDINARY_TOUR_RE = re.compile(r"/tours/([0-9A-Za-z-]{1,36})/")
@@ -255,6 +259,7 @@ async def purge_tour_media(ctx: JobContext) -> dict[str, Any]:
 async def _purge(
     db: AsyncSession, tour_id: str, payload_prefix: str | None, job_user_id: int | None
 ) -> TourMediaPurgeResult:
+    started = utc_now()
     row = (
         await db.execute(
             select(Tour.deleted_at, Tour.storage_prefix, Tour.user_id).where(Tour.id == tour_id)
@@ -303,7 +308,11 @@ async def _purge(
         result.r2_public_deleted = await store.delete_prefix(store.public_bucket, root)
 
     if REFERENCED_BY_LIVE_TOUR not in (result.cloudinary_skipped_reason, result.r2_skipped_reason):
-        await db.execute(update(Tour).where(Tour.id == tour_id).values(purge_recheck_at=None))
+        # A presigned upload can arrive after the initial prefix listing. Use
+        # start time even if this cleanup crossed the deadline during I/O.
+        deadline = row[0] + _LATE_WRITE_WINDOW if row and row[0] and prefix else None
+        recheck = deadline if deadline and started < deadline else None
+        await db.execute(update(Tour).where(Tour.id == tour_id).values(purge_recheck_at=recheck))
     queued = await _queue_cascade(db, others, owner_id)
     logger.info(
         "Media purge of tour %s: r2 %d+%d (%s), cloudinary %d (%s), cascade %s",
@@ -330,7 +339,7 @@ __all__ = [
 
 
 async def reconcile_deferred_purges(db: AsyncSession, *, batch: int = 8) -> int:
-    """Revisit skipped sources independently of copies' current metadata.
+    """Revisit shared sources and clean up writes made with earlier upload tickets.
 
     The marker survives concurrent removals, a crash before job finalization and
     worker restarts. A retry rechecks both guards before any storage deletion.
@@ -348,7 +357,18 @@ async def reconcile_deferred_purges(db: AsyncSession, *, batch: int = 8) -> int:
     queued = 0
     for source in sources:
         source.purge_recheck_at = now + timedelta(minutes=5)
-        if not await _needs_new_purge(db, source.id):
+        # A due marker requires a fresh pass even after a completed purge.
+        # A currently queued or running purge still takes precedence.
+        active = await db.scalar(
+            select(AIJob.id)
+            .where(
+                AIJob.tour_id == source.id,
+                AIJob.job_type == AIJobType.tour_media_purge.value,
+                AIJob.status.in_(_ACTIVE_STATUSES),
+            )
+            .limit(1)
+        )
+        if active:
             continue
         if await _live_tour_uses(db, source.id, source.user_id, _cloudinary_needle(source.id)):
             continue
@@ -365,6 +385,9 @@ async def reconcile_deferred_purges(db: AsyncSession, *, batch: int = 8) -> int:
             charge=False,
             commit=False,
         )
+        # Transfer responsibility to the durable job in the same transaction.
+        # A skipped or early pass will set its own next check.
+        source.purge_recheck_at = None
         queued += 1
     await db.commit()
     return queued

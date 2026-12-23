@@ -1309,12 +1309,18 @@ Rules:
   lock when they write the scene. They discard a new file if the tour was
   deleted. If they write first, the delete waits for their transaction.
 
+- A successful R2 purge that started within 24 hours of deletion schedules
+  one more pass at the end of that window. The worker checks both buckets
+  and open multipart uploads again. This covers previously signed PUTs
+  (15 minutes), GPU output URLs (up to 5 hours), multipart parts (6 hours)
+  and transfers that finish within 24 hours of deletion. Shared media
+  retains the same live-copy guard. Monitor failed jobs and transfers
+  that exceed this window. The sweep depends on a running CPU worker.
+
 Limits (open items in the plan):
 
 - Account deletion does not purge the user's tours yet.
 - Wizard uploads (`uploads/{user_id}`) and media library rows are not purged.
-- A single-PUT URL lives 15 min. A file sent with a URL issued just before the
-  delete can arrive after the purge and stays in R2.
 - When two tours that use each other's media are deleted within seconds, a
   skipped part can stay.
 

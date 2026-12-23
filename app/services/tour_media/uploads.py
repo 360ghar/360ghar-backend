@@ -161,7 +161,9 @@ async def create_upload_ticket(
 ) -> TourUploadTicket:
     """Check the file, give the tour its prefix (commit), and sign the upload."""
     store = get_object_store()
-    tour = await get_owned_tour(db, tour_id, user_id)
+    # Serialize the first prefix assignment with deletion. The immediate
+    # purge must see the prefix to schedule the post-expiry check.
+    tour = await get_owned_tour(db, tour_id, user_id, lock=True)
     try:
         check_filename(data.filename)
     except IntakeError as exc:
