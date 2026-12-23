@@ -499,6 +499,11 @@ def for_public(tour: Tour, view: View) -> View:
     if tour.release_manifest is not None:
         if not tour.release_generation or not settings.TOUR_MEDIA_ORIGIN_LOCKED:
             raise TourNotFoundException()
+        from app.services.tour_ai.street_view import verified_scenes
+
+        verified_scenes(
+            tour, [view] if isinstance(view, PublicScene) else getattr(view, "scenes", [])
+        )
         return projection(view, release_base(tour), tour.release_manifest)
     if (
         tour.generated_media

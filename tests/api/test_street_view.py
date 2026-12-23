@@ -180,3 +180,32 @@ async def test_nonowner_and_telemetry_secrets(
         result = send(event, {})
         assert result is not None and secret not in str(result)
         assert result["request"]["headers"] == {"Idempotency-Key": headers["Idempotency-Key"]}
+
+
+async def test_operator_review_binds_badge_to_exact_release(
+    test_user, db_session, store, monkeypatch
+):
+    from app.core.exceptions import ConflictException
+    from app.schemas.tour import PublicScene
+
+    tour, scene, *_ = await fixture(db_session, test_user, store, monkeypatch)
+    token = delivery.token_for(scene.image_url)
+    entry = dict(tour.release_manifest[token])
+    proof = sv.CaptureProof.model_validate(entry.pop("street_view_proof"))
+    tour.release_manifest = {token: entry}
+    await db_session.commit()
+    await db_session.refresh(scene, ["hotspots"])
+    public = PublicScene.model_validate(scene)
+    assert not delivery.for_public(tour, public).verified_capture
+    with pytest.raises(ConflictException):
+        await sv.record_review(db_session, proof.model_copy(update={"sha256": "0" * 64}))
+    assert not delivery.for_public(tour, public).verified_capture
+    await sv.record_review(db_session, proof)
+    view = delivery.for_public(tour, public)
+    assert view.verified_capture
+    assert (
+        "latitude" not in view.model_dump_json()
+        and "street_view_proof" not in view.model_dump_json()
+    )
+    tour.release_generation = str(uuid4())
+    assert not delivery.for_public(tour, public).verified_capture

@@ -1,7 +1,6 @@
 """Street View Publish adapter. No bearer credentials persist or enter job payloads.
 
-No verified capture issuer is enabled. Only a future reviewed server attestor
-can attach the evidence to the server-private release manifest. Scene metadata,
+Only the operator review tool can attach evidence to the private release manifest. Scene metadata,
 client GPS, source enums and plan verification alone cannot grant this action.
 """
 
@@ -58,7 +57,7 @@ class CaptureProof(BaseModel):
     tour_id: str
     scene_id: str
     generation: UUID
-    sha256: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     captured_at: AwareDatetime
     latitude: Annotated[float, Field(ge=-90, le=90)]
     longitude: Annotated[float, Field(ge=-180, le=180)]
@@ -76,7 +75,7 @@ def denied() -> ConflictException:
 
 
 async def eligible(
-    db: AsyncSession, tour: Tour, body: StreetViewPublish
+    db: AsyncSession, tour: Tour, body: StreetViewPublish, *, reviewed: CaptureProof | None = None
 ) -> tuple[str, CaptureProof]:
     if not (
         settings.TOUR_MEDIA_ORIGIN_LOCKED
@@ -116,10 +115,10 @@ async def eligible(
     ):
         raise denied()
     try:
-        proof = CaptureProof.model_validate(source.get("street_view_proof"))
+        proof = reviewed or CaptureProof.model_validate(source.get("street_view_proof"))
     except ValidationError:
         raise denied() from None
-    reviewed = {
+    reviewed_media = {
         token: {k: v for k, v in entry.items() if k != "street_view_proof"}
         for token, entry in tour.release_manifest.items()
     }
@@ -132,7 +131,7 @@ async def eligible(
         or proof.owner_id != tour.user_id
         or proof.tour_id != tour.id
         or proof.generation != body.release_generation
-        or fingerprint(reviewed) != tour.reviewed_digest
+        or fingerprint(reviewed_media) != tour.reviewed_digest
     ):
         raise denied()
     return key, proof
@@ -296,3 +295,67 @@ async def publish(
     receipt.resource_id = result.photo_id
     await db.commit()
     return result
+
+
+async def record_review(db: AsyncSession, evidence: CaptureProof) -> None:
+    """Privileged operator action. Never accept this proof on an owner endpoint."""
+    tour = await db.scalar(
+        select(Tour)
+        .where(Tour.id == evidence.tour_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if not tour or not tour.release_manifest:
+        raise denied()
+    body = StreetViewPublish(
+        scene_id=evidence.scene_id,
+        release_generation=evidence.generation,
+        consent=False,
+        external_publication_acknowledged=False,
+    )
+    key, _ = await eligible(db, tour, body, reviewed=evidence)
+    store = get_object_store()
+    data = await store.get_bytes(store.public_bucket, key, max_bytes=MAX_BYTES)
+    await asyncio.to_thread(sanitized, data, evidence)
+    tour.release_manifest = {
+        token: {**entry, "street_view_proof": evidence.model_dump(mode="json")}
+        if entry["key"] == key
+        else entry
+        for token, entry in tour.release_manifest.items()
+    }
+    await db.flush()
+
+
+def verified_scenes(tour: Tour, scenes: list[Any]) -> None:
+    """Project the decision only. Never project the proof, time or coordinates."""
+    manifest = tour.release_manifest or {}
+    for scene in scenes:
+        scene.verified_capture = False
+    if tour.moderation_status != TourModerationStatus.approved or not live(tour):
+        return
+    if not any("street_view_proof" in item for item in manifest.values()):
+        return
+    media = {
+        token: {k: v for k, v in item.items() if k != "street_view_proof"}
+        for token, item in manifest.items()
+    }
+    if fingerprint(media) != tour.reviewed_digest:
+        return
+    for scene in scenes:
+        entry = manifest.get(token_for(scene.image_url), {})
+        try:
+            proof = CaptureProof.model_validate(entry.get("street_view_proof"))
+        except ValidationError:
+            continue
+        scene.verified_capture = bool(
+            proof.verified_capture
+            and proof.redaction_reviewed
+            and not proof.ai_edited
+            and scene.provenance in (SceneProvenance.camera_360, SceneProvenance.phone_stitch)
+            and scene.is_processed
+            and proof.captured_at <= utc_now()
+            and proof.scene_id == scene.id
+            and proof.tour_id == tour.id
+            and proof.owner_id == tour.user_id
+            and str(proof.generation) == tour.release_generation
+        )
