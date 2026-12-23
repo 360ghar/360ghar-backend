@@ -150,3 +150,10 @@ Services own the unit of work: they begin queries on the injected session, commi
 ## Bounded background work
 
 The auction-alert matcher checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.
+## Customer operations
+
+`app/services/customer.py` reads the service-only activity and directory views, ingests authenticated first-party events, computes cohort reports, and applies permission-checked customer actions. It also implements optional callback tasks and assignment for `app/services/lead.py`. The SQL migration owns the views, trigger and scoring weights. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md).
+
+### Staff operations
+
+`app/services/operations.py` resolves staff permissions, enforces record scope, reads the operations views and commits work changes with their audit records. It also dispatches scheduled campaigns and records Design Studio outcomes. The portal uses bounded offset pages of up to 100 rows. The service binds user filters and selects SQL fragments from fixed mappings.

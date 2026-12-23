@@ -38,6 +38,7 @@ from app.schemas.user import (
     UserUpdate,
 )
 from app.services.agent import assign_agent_to_user
+from app.services.customer import require_permission
 from app.services.storage import storage_service
 from app.services.user import (
     complete_app_onboarding,
@@ -473,6 +474,8 @@ async def update_user_details(
 ):
     """Update a user. Admins can update any user, including ``is_active``. Agents can update
     display and settings fields for users assigned to them."""
+    if current_user.role == UserRole.admin and "is_active" in user_update.model_fields_set:
+        require_permission(current_user.id, "Reactivate" if user_update.is_active else "Suspend")
     updated_user = await update_user(db, user_id, user_update, actor=current_user)
     if not updated_user:
         raise NotFoundException(detail="User not found", error_code="USER_NOT_FOUND")
@@ -491,6 +494,7 @@ async def assign_agent_to_specific_user(
     """Assign an agent to a user (admin only). Returns the updated user."""
     if await get_user_by_id(db, user_id) is None:
         raise NotFoundException(detail="User not found", error_code="USER_NOT_FOUND")
+    require_permission(current_user.id, "Assign")
     assignment = await assign_agent_to_user(db, user_id, payload.agent_id)
     if not assignment:
         raise BadRequestException(detail="Agent is not available", error_code="AGENT_UNAVAILABLE")
