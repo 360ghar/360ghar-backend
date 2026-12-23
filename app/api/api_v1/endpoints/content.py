@@ -42,7 +42,10 @@ async def content_manifest(
         return ContentManifest(items=[], truncated=False)
     if not hrera_disabled and entity_type is None and limit == 5000:
         manifest, age = await default_manifest(lambda: _read_manifest(db, entity_type, limit))
-        response.headers["Age"] = str(age)
+        if age is None:
+            response.headers["Cache-Control"] = "no-store"
+        else:
+            response.headers["Age"] = str(age)
         return manifest
     return await _read_manifest(db, entity_type, limit)
 

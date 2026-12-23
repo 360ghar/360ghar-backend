@@ -46,7 +46,7 @@ scripts/import_localities.py  # loads the snapshot into the localities table
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /api/v1/content/{entity_type}/{slug}?locale=en` | none | One served block. 404 when none. `Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400`. |
-| `GET /api/v1/content/manifest` | none | Served (entity, locale, indexable, updated_at) rows. Complete public default responses share a 15-second process cache with an Age header. Content writes invalidate it. Filtered, custom-limit and HRERA-disabled reads bypass it. |
+| `GET /api/v1/content/manifest` | none | Served (entity, locale, indexable, updated_at) rows. Complete public default responses share a 15-second process cache with an Age header. Each committed block invalidates it. Concurrent requests share the read, even when truncated. Truncated results and a second overlapping write force no-store. Filtered, custom-limit and HRERA-disabled reads bypass it. |
 | `POST /api/v1/admin/content/run` | `X-Cron-Secret` | One bounded batch. Send the response `next_after` as the next request's `after` until `done` is true. |
 | `GET /api/v1/admin/content/review` | admin | Review queue, newest first. |
 | `PATCH /api/v1/admin/content/{id}/status` | admin | Approve, reject or send back to review. A block that failed validation cannot be approved. |

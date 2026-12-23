@@ -25,6 +25,7 @@ from app.services.ai.base import AIProvider, AIProviderConfig, AIProviderError
 from app.services.content import dedupe, validator
 from app.services.content.facts import FactSheet, build_locality_sheet, build_property_sheet
 from app.services.content.prompts import PROMPT_VERSION, SCHEMAS, build_messages
+from app.services.content.served import invalidate_served_keys
 
 logger = get_logger(__name__)
 
@@ -206,6 +207,8 @@ async def _store(db: AsyncSession, values: dict[str, Any]) -> None:
         stmt.on_conflict_do_update(index_elements=["entity_type", "slug", "locale"], set_=changes)
     )
     await db.commit()
+    # A later locale can fail after this block is already visible.
+    invalidate_served_keys()
 
 
 async def _note_failure(db: AsyncSession, entity_type: str, slug: str, locale: str, notes: list[str]) -> None:

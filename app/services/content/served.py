@@ -23,7 +23,8 @@ SERVED_TTL_S = 300.0
 # Bound the hot, unfiltered manifest independently of the longer-lived key set.
 MANIFEST_TTL_S = 15
 _manifest: tuple[float, ContentManifest] | None = None
-_manifest_lock = asyncio.Lock()
+_ManifestRead = tuple[ContentManifest, int | None]
+_pending: asyncio.Future[_ManifestRead | None] | None = None
 # After a failed refresh (for example a full pool), waiters fail fast for this long instead of
 # each waiting through another pool timeout.
 FAILED_REFRESH_HOLD_S = 5.0
@@ -35,7 +36,8 @@ _lock = asyncio.Lock()
 
 
 def invalidate_served_keys() -> None:
-    global _cache, _generation, _manifest
+    global _cache, _generation, _manifest, _pending
+    _pending = None
     _cache = None
     _manifest = None
     _generation += 1
@@ -90,17 +92,49 @@ async def served_keys(db: AsyncSession) -> frozenset[tuple[str, str, str]]:
 
 async def default_manifest(
     load: Callable[[], Awaitable[ContentManifest]],
-) -> tuple[ContentManifest, int]:
-    """Share only complete, public default reads. Invalidation wins over an in-flight load."""
-    global _manifest
-    async with _manifest_lock:
-        if _manifest is not None:
-            at, snapshot = _manifest
-            age = time.monotonic() - at
-            if age < MANIFEST_TTL_S:
-                return snapshot, int(age)
-        generation = _generation
+) -> _ManifestRead:
+    """Coalesce concurrent reads. Only complete, current results have a cacheable age."""
+    generation = _generation
+    result = await _manifest_once(load)
+    # Retry one overlapping write. Under continuous writes, return no-store
+    # instead of keeping the connection busy indefinitely.
+    if generation != _generation:
+        return await _manifest_once(load)
+    return result
+
+
+async def _manifest_once(load: Callable[[], Awaitable[ContentManifest]]) -> _ManifestRead:
+    global _manifest, _pending
+    # Only the owning request touches its session. A cancelled waiter must not
+    # cancel the read. If the owner disconnects, another request takes over.
+    while _pending is not None:
+        shared = await asyncio.shield(_pending)
+        if shared is not None:
+            return shared
+    now = time.monotonic()
+    if _manifest is not None:
+        at, snapshot = _manifest
+        if now - at < MANIFEST_TTL_S:
+            return snapshot, int(now - at)
+
+    pending: asyncio.Future[_ManifestRead | None] = asyncio.get_running_loop().create_future()
+    _pending = pending
+    try:
         snapshot = await load()
-        if generation == _generation and not snapshot.truncated:
+        age: int | None = None
+        # A write detaches this read so subsequent requests see the new generation.
+        if _pending is pending and not snapshot.truncated:
             _manifest = (time.monotonic(), snapshot)
-        return snapshot, 0
+            age = 0
+        pending.set_result((snapshot, age))
+        return snapshot, age
+    except asyncio.CancelledError:
+        pending.set_result(None)
+        raise
+    except Exception as exc:
+        pending.set_exception(exc)
+        pending.exception()  # observe the exception even when there are no waiters
+        raise
+    finally:
+        if _pending is pending:
+            _pending = None

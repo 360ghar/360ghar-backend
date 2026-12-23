@@ -439,7 +439,6 @@ async def get_unified_properties_optimized(
 
 async def landing_counts(db: AsyncSession, city: str) -> list[LandingCount]:
     """One grouped read for the city and all-city links on an empty landing page."""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     public, _, _ = await PropertyQueryBuilder(UnifiedPropertyFilter()).build(db)
     local, _, _ = await PropertyQueryBuilder(UnifiedPropertyFilter(city=city)).build(db)
     stmt = (
@@ -453,7 +452,11 @@ async def landing_counts(db: AsyncSession, city: str) -> list[LandingCount]:
         .group_by(Property.purpose, Property.property_type)
         .order_by(Property.purpose, Property.property_type)
     )
-    result = await execute_with_transient_retry(
-        db, lambda: db.execute(stmt), operation_name="landing_counts"
-    )
-    return [LandingCount.model_validate(row) for row in result.mappings()]
+
+    async def read_counts() -> list[LandingCount]:
+        # A transient connection failure rolls back transaction-local settings.
+        await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
+        result = await db.execute(stmt)
+        return [LandingCount.model_validate(row) for row in result.mappings()]
+
+    return await execute_with_transient_retry(db, read_counts, operation_name="landing_counts")

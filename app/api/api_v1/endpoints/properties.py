@@ -69,6 +69,7 @@ from app.services.property import (
 from app.services.property.search import landing_counts
 from app.services.property.search_orchestration import (
     build_property_search_filters,
+    property_read_errors,
     run_property_search,
 )
 from app.services.swipe import get_user_like_for_property
@@ -413,8 +414,11 @@ async def get_landing_counts(
     city: str = Query(..., min_length=1, max_length=100, pattern=r"\S"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Public totals grouped by purpose and property type, including city alias matches."""
-    return await landing_counts(db, city)
+    """Public counts by purpose and type, including city aliases. Absent groups have zero homes."""
+    with property_read_errors(
+        "get_landing_counts", None, "Listing counts are temporarily unavailable. Please retry shortly."
+    ):
+        return await landing_counts(db, city)
 
 
 async def _listing_page(

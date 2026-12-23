@@ -4275,7 +4275,7 @@
           "properties"
         ],
         "summary": "Get Landing Counts",
-        "description": "Public totals grouped by purpose and property type, including city alias matches.",
+        "description": "Public counts by purpose and type, including city aliases. Absent groups have zero homes.",
         "operationId": "get_landing_counts_api_v1_properties_landing_counts_get",
         "parameters": [
           {
