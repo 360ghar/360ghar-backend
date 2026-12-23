@@ -657,6 +657,30 @@ async def test_worker_recover_includes_the_sweep(
     assert (await _job(committed_session_factory, job_id)).external_id == external_id
 
 
+async def _move_and_read_links(db, tid, uid, scene_id, x, z):
+    from app.models.tours import Hotspot, Scene
+    from app.schemas.tour_geo import ScenePositionsPut
+    from app.services.tour.positions import put_scene_positions
+
+    await put_scene_positions(
+        db,
+        tid,
+        uid,
+        ScenePositionsPut.model_validate(
+            {"items": [{"scene_id": scene_id, "x": x, "y": 1.5, "z": z}]}
+        ),
+    )
+    return (
+        await db.scalars(
+            select(Hotspot)
+            .join(Scene, Hotspot.scene_id == Scene.id)
+            .where(Scene.tour_id == tid)
+            .order_by(Scene.order_index)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+
+
 @pytest.mark.parametrize(
     "change", ["success", "stale", "stale_pending", "missing", "removed_world", "no_draft"]
 )
@@ -772,6 +796,10 @@ async def test_render_confirm_and_materialize(
             assert directions[render_room_key("a")]["yaw"] == 0
             assert directions[render_room_key("b")]["yaw"] == -180
             assert {r.title for r in rooms} == {"Room 1", "Room 2"}
+            # Plan links aim through the opening, independent of room-centre corrections.
+            second = next(r for r in rooms if r.room_key == render_room_key("b"))
+            links = await _move_and_read_links(db, tid, uid, second.id, 3, 3)
+            assert [h.position["yaw"] for h in links] == [0, -180]
         else:
             assert not rooms and world.status == WorldStatus.failed
 
@@ -1048,7 +1076,8 @@ async def test_video_forward_motion_and_yaw_match_the_plan(
                     if tracked
                     else {}
                 ),
-                "headings": [30, 0],
+                # Phone panoramas face world forward. Native 360 frames retain their yaw.
+                "headings": [0 if tracked else 30, 0],
                 "splat_count": 32000,
             },
         },
@@ -1065,7 +1094,9 @@ async def test_video_forward_motion_and_yaw_match_the_plan(
         ).all()
         assert len(rows) == 2
         assert rows[1][0].position_m["z"] == 2
-        assert [marker["yaw"] for _, marker in rows] == [-30, -180]
+        second = rows[1][0].id
+        heading = 0 if tracked else 30
+        assert [marker["yaw"] for _, marker in rows] == [-heading, -180]
         from app.models.tour_v2 import PlanModel
 
         plan = await db.scalar(select(PlanModel).where(PlanModel.tour_id == tid))
@@ -1075,3 +1106,17 @@ async def test_video_forward_motion_and_yaw_match_the_plan(
             assert not (await apply_gpu_event(db, event)).applied
         else:
             assert not plan
+
+        from app.schemas.tour import HotspotPositionUpdate
+        from app.services.tour.hotspots import update_hotspot_position
+
+        # Both directions initially follow the camera centres. An owner edit
+        # detaches just that marker from subsequent position corrections.
+        links = await _move_and_read_links(db, tid, committed_user.id, second, 1.5, 1.5)
+        assert [h.position["yaw"] for h in links] == pytest.approx([45 - heading, -135])
+        await update_hotspot_position(
+            db, links[0].id, committed_user.id, HotspotPositionUpdate(yaw=12, pitch=-8)
+        )
+        links = await _move_and_read_links(db, tid, committed_user.id, second, -1.5, 1.5)
+        assert [h.position["yaw"] for h in links] == pytest.approx([12, 135])
+        assert links[0].position["pitch"] == -8

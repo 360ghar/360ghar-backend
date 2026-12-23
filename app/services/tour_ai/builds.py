@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ConflictException, ValidationException
 from app.models.enums import (
     AIJobType,
+    HotspotAutoSource,
     HotspotType,
     SceneProvenance,
     TourStatus,
@@ -336,6 +337,8 @@ async def materialize(db: AsyncSession, job: AIJob, result: dict[str, Any]) -> N
                     scene_id=scenes[i].id,
                     target_scene_id=scenes[j].id,
                     type=HotspotType.navigation,
+                    # Video links follow scene centres. A plan link stays on its doorway.
+                    auto_source=None if drawing else HotspotAutoSource.geometry,
                     position={"yaw": yaw, "pitch": -10},
                     title=scenes[j].title,
                 )

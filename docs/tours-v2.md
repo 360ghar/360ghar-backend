@@ -1188,6 +1188,8 @@ The server sets `auto_source`; no request body accepts it. Clients show
 | `POST /scenes/{scene_id}/hotspots` (owner) | `manual` |
 | Owner applies AI suggestions; AI tour plan and spatial connect | `llm` |
 | Sequential fallback links at yaw 0 | `geometry` |
+| Generated phone and 360 video navigation links | `geometry`. Correcting a scene position or heading updates both directions unless the owner has moved the marker. |
+| Links through floor-plan doorways | `null`. Keep the doorway bearing when the owner moves a room marker. |
 | `PATCH /hotspots/{id}` with `position` or `target_scene_id`, or `PUT /hotspots/{id}/position` (the confirm action) | `manual` |
 | `PATCH` of other fields only | unchanged |
 | `duplicate_tour` | copied |
