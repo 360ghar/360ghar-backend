@@ -81290,6 +81290,17 @@
             "type": "integer",
             "title": "User Id"
           },
+          "media_release_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Release Ready"
+          },
           "moderation_status": {
             "$ref": "#/components/schemas/TourModerationStatus",
             "default": "none"
@@ -83343,6 +83354,17 @@
           "user_id": {
             "type": "integer",
             "title": "User Id"
+          },
+          "media_release_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Release Ready"
           },
           "moderation_status": {
             "$ref": "#/components/schemas/TourModerationStatus",
