@@ -29,7 +29,6 @@ from app.api.api_v1.dependencies.auth import (
     get_current_user,
     get_current_user_optional,
     get_current_user_short_session,
-    get_current_user_sse,
 )
 from app.infrastructure.errors import (
     ErrorEnvelope,
@@ -53,7 +52,6 @@ _REQUIRED_AUTH = frozenset(
     {
         get_current_user,
         get_current_cached_active_user,
-        get_current_user_sse,
         get_current_user_short_session,
     }
 )

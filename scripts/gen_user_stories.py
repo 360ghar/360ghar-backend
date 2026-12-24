@@ -59,7 +59,7 @@ def role_of(deps: list[str]) -> str:
         return "Admin"
     if "get_current_agent" in deps:
         return "Agent / RM"
-    if "get_current_active_user" in deps or "get_current_user" in deps or "get_current_user_sse" in deps:
+    if "get_current_active_user" in deps or "get_current_user" in deps:
         return "Authenticated user"
     if "get_current_user_optional" in deps:
         return "Public (auth optional)"

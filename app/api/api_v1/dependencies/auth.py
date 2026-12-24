@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import sentry_sdk
-from fastapi import Depends, Header, HTTPException, Query, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -157,76 +159,44 @@ def _parse_bearer_token(authorization: str | None) -> str:
     return token
 
 
-async def get_current_user(
-    request: Request,
-    authorization: str | None = Header(None),
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Resolve the current user from the Authorization bearer token."""
-    token = _parse_bearer_token(authorization)
-
-    try:
-        supabase_user_data = await verify_supabase_token(token)
-        if _is_failure(supabase_user_data):
-            token_suffix = token[-8:] if len(token) > 8 else token
-            reason = supabase_user_data.get("reason")
-            if reason == AuthFailureReason.PROVIDER_UNREACHABLE.value:
-                logger.warning(
-                    "Auth provider unreachable (suffix=%s): %s",
-                    token_suffix,
-                    supabase_user_data.get("error"),
-                    extra={
-                        "reason": "auth_provider_unreachable",
-                        "token_suffix": token_suffix,
-                    },
-                )
-                raise _provider_unavailable_response()
-            logger.warning(
-                "Auth provider error (suffix=%s): %s",
-                token_suffix,
-                supabase_user_data.get("error"),
-                extra={"reason": "auth_provider_error", "token_suffix": token_suffix},
-            )
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "code": "TOKEN_INVALID",
-                    "message": "Invalid or expired token",
-                },
-            )
-        if not supabase_user_data:
-            token_suffix = token[-8:] if len(token) > 8 else token
-            logger.info(
-                "Invalid or expired token (suffix=%s)",
-                token_suffix,
-                extra={"reason": "token_invalid_or_expired", "token_suffix": token_suffix},
-            )
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "code": "TOKEN_INVALID",
-                    "message": "Invalid or expired token",
-                },
-            )
-
-        db_user = await get_or_create_user_from_supabase(db, supabase_user_data)
-        # Touch all column attrs before commit so a later session invalidate
-        # (transient retry) does not force a refresh that raises DetachedInstanceError.
-        _eager_load_user_columns(db_user)
-        # Auth sync uses a transaction-scoped advisory lock. It is independent
-        # from endpoint business writes, so release it before endpoint logic runs.
-        # Commit ends the txn so Supavisor can free the backend until the next
-        # query; connection-level statement_timeout still applies.
-        await db.commit()
-        request.state.user_id = getattr(db_user, "id", None)
-        # Store raw Supabase user data so endpoints that need identity
-        # metadata can read it without a second round-trip.
-        request.state.supabase_user_data = supabase_user_data
-        _set_sentry_user(db_user)
-        logger.debug(
-            "User authenticated successfully", extra={"user_id": getattr(db_user, "id", None)}
+async def _verified_claims(token: str) -> dict[str, Any]:
+    """Return the Supabase user behind a token, or raise 503 (provider down) or 401."""
+    token_suffix = token[-8:] if len(token) > 8 else token
+    claims = await verify_supabase_token(token)
+    if claims and not _is_failure(claims):
+        return claims
+    if not claims:
+        logger.info(
+            "Invalid or expired token (suffix=%s)",
+            token_suffix,
+            extra={"reason": "token_invalid_or_expired", "token_suffix": token_suffix},
         )
-        return db_user
+    elif claims.get("reason") == AuthFailureReason.PROVIDER_UNREACHABLE.value:
+        logger.warning(
+            "Auth provider unreachable (suffix=%s): %s",
+            token_suffix,
+            claims.get("error"),
+            extra={"reason": "auth_provider_unreachable", "token_suffix": token_suffix},
+        )
+        raise _provider_unavailable_response()
+    else:
+        logger.warning(
+            "Auth provider error (suffix=%s): %s",
+            token_suffix,
+            claims.get("error"),
+            extra={"reason": "auth_provider_error", "token_suffix": token_suffix},
+        )
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"code": "TOKEN_INVALID", "message": "Invalid or expired token"},
+    )
+
+
+@contextmanager
+def _mapped_auth_errors() -> Iterator[None]:
+    """Turn an unexpected failure into 503 when the database is at fault, otherwise 401."""
+    try:
+        yield
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -256,18 +226,49 @@ async def get_current_user(
         ) from exc
 
 
+def _require_active(user: Any) -> None:
+    if not getattr(user, "is_active", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "USER_INACTIVE", "message": "Inactive user"},
+        )
+
+
+async def get_current_user(
+    request: Request,
+    authorization: str | None = Header(None),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Resolve the current user from the Authorization bearer token."""
+    token = _parse_bearer_token(authorization)
+
+    with _mapped_auth_errors():
+        supabase_user_data = await _verified_claims(token)
+        db_user = await get_or_create_user_from_supabase(db, supabase_user_data)
+        # Touch all column attrs before commit so a later session invalidate
+        # (transient retry) does not force a refresh that raises DetachedInstanceError.
+        _eager_load_user_columns(db_user)
+        # Auth sync uses a transaction-scoped advisory lock. It is independent
+        # from endpoint business writes, so release it before endpoint logic runs.
+        # Commit ends the txn so Supavisor can free the backend until the next
+        # query; connection-level statement_timeout still applies.
+        await db.commit()
+        request.state.user_id = getattr(db_user, "id", None)
+        # Store raw Supabase user data so endpoints that need identity
+        # metadata can read it without a second round-trip.
+        request.state.supabase_user_data = supabase_user_data
+        _set_sentry_user(db_user)
+        logger.debug(
+            "User authenticated successfully", extra={"user_id": getattr(db_user, "id", None)}
+        )
+        return db_user
+
+
 async def get_current_active_user(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Return the current user only if active."""
-    if not getattr(current_user, "is_active", False):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "USER_INACTIVE",
-                "message": "Inactive user",
-            },
-        )
+    _require_active(current_user)
     return current_user
 
 
@@ -279,172 +280,39 @@ async def get_current_cached_active_user(
     """Resolve active user through a short-lived local auth snapshot cache."""
     token = _parse_bearer_token(authorization)
 
-    try:
-        supabase_user_data = await verify_supabase_token(token)
-        if _is_failure(supabase_user_data):
-            token_suffix = token[-8:] if len(token) > 8 else token
-            reason = supabase_user_data.get("reason")
-            if reason == AuthFailureReason.PROVIDER_UNREACHABLE.value:
-                logger.warning(
-                    "Auth provider unreachable (suffix=%s): %s",
-                    token_suffix,
-                    supabase_user_data.get("error"),
-                    extra={
-                        "reason": "auth_provider_unreachable",
-                        "token_suffix": token_suffix,
-                    },
-                )
-                raise _provider_unavailable_response()
-            logger.warning(
-                "Auth provider error (suffix=%s): %s",
-                token_suffix,
-                supabase_user_data.get("error"),
-                extra={"reason": "auth_provider_error", "token_suffix": token_suffix},
-            )
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "code": "TOKEN_INVALID",
-                    "message": "Invalid or expired token",
-                },
-            )
-        if not supabase_user_data:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "code": "TOKEN_INVALID",
-                    "message": "Invalid or expired token",
-                },
-            )
-
+    with _mapped_auth_errors():
+        supabase_user_data = await _verified_claims(token)
         supabase_user_id = str(supabase_user_data.get("id") or "")
-        if supabase_user_id:
-            cached_user = await get_cached_auth_user(supabase_user_id)
-            if cached_user is not None:
-                if not cached_user.is_active:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail={
-                            "code": "USER_INACTIVE",
-                            "message": "Inactive user",
-                        },
-                    )
-                request.state.user_id = cached_user.id
-                request.state.supabase_user_data = supabase_user_data
-                _set_sentry_user(cached_user)
-                return cached_user
+        snapshot = await get_cached_auth_user(supabase_user_id) if supabase_user_id else None
+        if snapshot is None:
+            db_user = await get_or_create_user_from_supabase(db, supabase_user_data)
+            _eager_load_user_columns(db_user)
+            await db.commit()
+            snapshot = snapshot_from_user(db_user)
+            await cache_auth_user(snapshot)
 
-        db_user = await get_or_create_user_from_supabase(db, supabase_user_data)
-        _eager_load_user_columns(db_user)
-        await db.commit()
-        snapshot = snapshot_from_user(db_user)
-        await cache_auth_user(snapshot)
-
-        if not snapshot.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "code": "USER_INACTIVE",
-                    "message": "Inactive user",
-                },
-            )
+        _require_active(snapshot)
         request.state.user_id = snapshot.id
         request.state.supabase_user_data = supabase_user_data
         _set_sentry_user(snapshot)
         return snapshot
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        if is_transient_db_error(exc) or is_statement_timeout(exc):
-            logger.warning(
-                "Cached authentication DB sync temporarily unavailable: %s",
-                exc,
-                exc_info=True,
-                extra={
-                    "reason": "authentication_db_unavailable",
-                    "error_type": type(exc).__name__,
-                },
-            )
-            raise _auth_db_unavailable_response(exc) from exc
-        logger.error(
-            "Cached authentication error: %s",
-            exc,
-            exc_info=True,
-            extra={"reason": "authentication_exception", "error_type": type(exc).__name__},
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "AUTHENTICATION_FAILED",
-                "message": "Authentication failed",
-            },
-        ) from exc
 
 
-async def get_current_user_sse(
+async def get_current_user_short_session(
     request: Request,
     authorization: str | None = Header(None),
-    token: str | None = Query(None),
 ) -> User:
-    """Resolve the current user from Bearer header or ``?token=`` query param.
+    """Resolve the current user without holding a request DB session open.
 
-    Browser ``EventSource`` cannot set custom headers, so SSE consumers pass
-    the access token as a query parameter instead.  This dependency checks the
-    query param first and falls back to the standard ``Authorization`` header.
-
-    Uses a short-lived background-pool session instead of ``Depends(get_db)``
-    so the main connection pool is not exhausted by long-running SSE streams.
-    The session is closed immediately after authentication completes.
+    Uses a short-lived background-pool session that closes before endpoint logic
+    runs, so endpoints that open their own session (e.g. tour generation) do not
+    hold the main connection pool for the whole request. The token is read from the
+    header only, never from a query value.
     """
-    resolved_token: str | None = token
+    token = _parse_bearer_token(authorization)
 
-    if not resolved_token:
-        resolved_token = _parse_bearer_token(authorization)
-
-    try:
-        supabase_user_data = await verify_supabase_token(resolved_token)
-        if _is_failure(supabase_user_data):
-            token_suffix = resolved_token[-8:] if len(resolved_token) > 8 else resolved_token
-            reason = supabase_user_data.get("reason")
-            if reason == AuthFailureReason.PROVIDER_UNREACHABLE.value:
-                logger.warning(
-                    "SSE auth provider unreachable (suffix=%s): %s",
-                    token_suffix,
-                    supabase_user_data.get("error"),
-                    extra={
-                        "reason": "auth_provider_unreachable",
-                        "token_suffix": token_suffix,
-                    },
-                )
-                raise _provider_unavailable_response()
-            logger.warning(
-                "SSE auth provider error (suffix=%s): %s",
-                token_suffix,
-                supabase_user_data.get("error"),
-                extra={"reason": "auth_provider_error", "token_suffix": token_suffix},
-            )
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "code": "TOKEN_INVALID",
-                    "message": "Invalid or expired token",
-                },
-            )
-        if not supabase_user_data:
-            token_suffix = resolved_token[-8:] if len(resolved_token) > 8 else resolved_token
-            logger.info(
-                "Invalid or expired token (suffix=%s)",
-                token_suffix,
-                extra={"reason": "token_invalid_or_expired", "token_suffix": token_suffix},
-            )
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "code": "TOKEN_INVALID",
-                    "message": "Invalid or expired token",
-                },
-            )
-
+    with _mapped_auth_errors():
+        supabase_user_data = await _verified_claims(token)
         session_factory = get_bg_session_factory()
         async with session_factory() as db:
             try:
@@ -457,75 +325,14 @@ async def get_current_user_sse(
                 raise
         request.state.user_id = getattr(db_user, "id", None)
         _set_sentry_user(db_user)
-        logger.debug(
-            "SSE user authenticated successfully", extra={"user_id": getattr(db_user, "id", None)}
-        )
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        if is_transient_db_error(exc) or is_statement_timeout(exc):
-            logger.warning(
-                "SSE authentication DB sync temporarily unavailable: %s",
-                exc,
-                exc_info=True,
-                extra={
-                    "reason": "authentication_db_unavailable",
-                    "error_type": type(exc).__name__,
-                },
-            )
-            raise _auth_db_unavailable_response(exc) from exc
-        logger.error(
-            "SSE authentication error: %s",
-            exc,
-            exc_info=True,
-            extra={"reason": "authentication_exception", "error_type": type(exc).__name__},
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "AUTHENTICATION_FAILED",
-                "message": "Authentication failed",
-            },
-        ) from exc
-
-    if not getattr(db_user, "is_active", False):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "USER_INACTIVE",
-                "message": "Inactive user",
-            },
-        )
-    return db_user
-
-
-async def get_current_user_short_session(
-    request: Request,
-    authorization: str | None = Header(None),
-) -> User:
-    """Resolve the current user without holding a request DB session open.
-
-    Shares the short-lived background-pool resolution used by the SSE
-    dependency (token verify -> bg session user sync -> expunge), so endpoints
-    that open their own session (e.g. tour generation) do not hold the main
-    connection pool for the whole request.
-
-    Header-only. ``token=None`` is passed on purpose: left out, the SSE
-    ``Query(None)`` default object is truthy and is used as the token. A
-    ``?token=`` query value is never read here.
-    """
-    return await get_current_user_sse(request, authorization=authorization, token=None)
+        return db_user
 
 
 async def get_current_active_user_short_session(
     current_user: User = Depends(get_current_user_short_session),
 ) -> User:
     """Return the current user only if active, without a long request DB session."""
-    if not getattr(current_user, "is_active", False):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "USER_INACTIVE", "message": "Inactive user"},
-        )
+    _require_active(current_user)
     return current_user
 
 
@@ -541,28 +348,9 @@ async def get_current_user_optional(
     try:
         token = _parse_bearer_token(authorization)
 
-        supabase_user_data = await verify_supabase_token(token)
-        if _is_failure(supabase_user_data):
-            token_suffix = token[-8:] if len(token) > 8 else token
-            reason = supabase_user_data.get("reason")
-            if reason == AuthFailureReason.PROVIDER_UNREACHABLE.value:
-                logger.warning(
-                    "Optional auth provider unreachable (suffix=%s): %s",
-                    token_suffix,
-                    supabase_user_data.get("error"),
-                    extra={
-                        "reason": "auth_provider_unreachable",
-                        "token_suffix": token_suffix,
-                    },
-                )
-                return None
-            logger.warning(
-                "Optional auth provider error (suffix=%s)",
-                token_suffix,
-                extra={"reason": "auth_provider_error", "token_suffix": token_suffix},
-            )
-            return None
-        if not supabase_user_data:
+        try:
+            supabase_user_data = await _verified_claims(token)
+        except HTTPException:
             return None
 
         db_user = await get_or_create_user_from_supabase(db, supabase_user_data)
