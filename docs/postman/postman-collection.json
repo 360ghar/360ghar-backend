@@ -2081,108 +2081,6 @@
           "response": []
         },
         {
-          "name": "Assign Agent (Auto)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Status code is 200', function () {",
-                  "    pm.response.to.have.status(200);",
-                  "});",
-                  "",
-                  "if (pm.response.code === 200) {",
-                  "    const response = pm.response.json();",
-                  "    pm.environment.set('assigned_agent_id', response.agent.id);",
-                  "    console.log('Assigned Agent:', response.agent.name);",
-                  "}"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/agents/assign/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "agents",
-                "assign",
-                ""
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "List Available Agents",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/agents/available/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "agents",
-                "available",
-                ""
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Get Agents by Type",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/agents/types/general",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "agents",
-                "types",
-                "general"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Get Agents by Specialization",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/agents/specializations/property_search",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "agents",
-                "specializations",
-                "property_search"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
           "name": "Get Agent Details",
           "request": {
             "method": "GET",
@@ -2218,28 +2116,6 @@
                 "agents",
                 "{{my_agent_id}}",
                 "stats",
-                ""
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Get Agent Visits",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/agents/{{my_agent_id}}/visits/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "agents",
-                "{{my_agent_id}}",
-                "visits",
                 ""
               ]
             }

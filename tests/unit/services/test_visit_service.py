@@ -314,27 +314,6 @@ class TestMarkVisitCompleted:
         assert result is False
 
 
-class TestGetAgentVisits:
-    """Tests for get_agent_visits function."""
-
-    @pytest.mark.asyncio
-    async def test_get_agent_visits_paginated(
-        self,
-        db_session: AsyncSession,
-        test_agent,
-    ):
-        """Test getting paginated agent visits."""
-        from app.services.visit import get_agent_visits
-
-        result_items, result_next, result_total = await get_agent_visits(
-            db_session, test_agent.id, cursor_payload={}, limit=10
-        )
-
-        assert isinstance(result_items, list)
-        assert result_next is None or isinstance(result_next, dict)
-        assert result_total is None
-
-
 class TestGetAllVisits:
     """Tests for get_all_visits function."""
 

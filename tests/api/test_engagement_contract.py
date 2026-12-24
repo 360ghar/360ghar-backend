@@ -123,48 +123,6 @@ def test_every_visit_route_returns_the_visit_schema(test_app):
     assert not contact_fields & set(VisitSchema.model_fields)
 
 
-async def test_agent_visit_route_hides_counterparty_contact(
-    test_app, client: AsyncClient, db_session
-):
-    agent = await AgentFactory.create(db_session)
-    customer = await UserFactory.create(db_session, agent_id=agent.id)
-    other = await UserFactory.create(db_session)
-    prop = await _property(db_session, owner=customer)
-    await VisitFactory.create(
-        db_session,
-        user=customer,
-        property_obj=prop,
-        agent_id=agent.id,
-        counterparty_user_id=other.id,
-    )
-
-    _cached_as(test_app, customer)
-    _act_as(test_app, customer, get_current_active_user)
-    response = await client.get(f"/api/v1/agents/{agent.id}/visits")
-
-    assert response.status_code == 200, response.text
-    item = response.json()["items"][0]
-    assert set(item["counterparty_user"]) == PUBLIC_REF_KEYS
-    assert other.email not in response.text
-
-
-async def test_agent_visit_route_limits_a_customer_to_own_visits(
-    test_app, client: AsyncClient, db_session
-):
-    agent = await AgentFactory.create(db_session)
-    customer = await UserFactory.create(db_session, agent_id=agent.id)
-    stranger = await UserFactory.create(db_session, agent_id=agent.id)
-    prop = await _property(db_session, owner=stranger)
-    own = await VisitFactory.create(db_session, user=customer, property_obj=prop, agent_id=agent.id)
-    await VisitFactory.create(db_session, user=stranger, property_obj=prop, agent_id=agent.id)
-
-    _act_as(test_app, customer, get_current_active_user)
-    response = await client.get(f"/api/v1/agents/{agent.id}/visits")
-
-    assert response.status_code == 200, response.text
-    assert [item["id"] for item in response.json()["items"]] == [own.id]
-
-
 async def test_create_visit_stores_and_returns_time_slot_label(
     test_app, client: AsyncClient, db_session
 ):

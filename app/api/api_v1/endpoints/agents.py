@@ -10,10 +10,8 @@ from app.api.api_v1.dependencies.auth import (
 )
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException
-from app.models.enums import AgentType
 from app.schemas.agent import (
     Agent,
-    AgentAssignment,
     AgentAvailabilityUpdate,
     AgentCreate,
     AgentSystemStats,
@@ -23,26 +21,19 @@ from app.schemas.agent import (
 )
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.user import User as UserSchema
-from app.schemas.visit import Visit as VisitSchema
 from app.services.agent import (
-    assign_agent_to_user,
     create_agent,
     delete_agent,
     get_agent_by_id,
     get_agent_with_stats,
-    get_agents_by_specialization_paginated,
-    get_agents_by_type_paginated,
     get_all_agents_paginated,
-    get_available_agents_paginated,
     get_system_stats,
     get_user_agent,
     get_workload_distribution_paginated,
     update_agent,
     update_agent_availability,
 )
-from app.services.property import attach_owner_agents, load_viewer
-from app.services.visibility import Viewer, mask_visits_contacts
-from app.services.visit import get_agent_visits
+from app.services.visibility import Viewer
 
 router = APIRouter()
 
@@ -57,127 +48,10 @@ async def get_my_agent(
     current_user: UserSchema = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)
 ):
     """Get the current user's assigned agent. Reading never assigns an agent."""
-    agent = await get_user_agent(db, current_user.id, auto_assign=False)
+    agent = await get_user_agent(db, current_user.id)
     if not agent:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No agent assigned yet")
     return agent
-
-
-@router.post("/assign", response_model=AgentAssignment, summary="Assign agent to me")
-async def assign_my_agent(
-    agent_id: int | None = None,
-    current_user: UserSchema = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Assign an agent to the current user (auto-assign if no agent_id provided)"""
-    assignment = await assign_agent_to_user(db, current_user.id, agent_id)
-    if not assignment:
-        # Empty inventory is a business state, not an infra outage.
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "code": "NO_AGENTS_AVAILABLE",
-                "message": "No agents available at the moment",
-            },
-        )
-    return assignment
-
-
-# Public agent information endpoints
-@router.get("/available", response_model=CursorPage[Agent], summary="List available agents")
-async def list_available_agents(
-    specialization: str | None = Query(None, description="Filter by specialization"),
-    agent_type: str | None = Query(None, description="Filter by agent type"),
-    page: CursorParams = Depends(),
-    current_user: UserSchema = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Get list of available agents with optional filters"""
-    filters = {"specialization": specialization, "agent_type": agent_type}
-    cursor_payload = page.decoded(filters)
-    if specialization:
-        rows, next_payload, total = await get_agents_by_specialization_paginated(
-            db,
-            cursor_payload=cursor_payload,
-            limit=page.limit,
-            with_total=page.include_total,
-            specialization=specialization,
-        )
-    else:
-        rows, next_payload, total = await get_available_agents_paginated(
-            db,
-            cursor_payload=cursor_payload,
-            limit=page.limit,
-            with_total=page.include_total,
-            agent_type=agent_type,
-        )
-    return build_cursor_page(
-        [Agent.model_validate(r) for r in rows],
-        limit=page.limit,
-        next_payload=next_payload,
-        total=total,
-        filters=filters,
-    )
-
-
-@router.get("/types/{agent_type}", response_model=CursorPage[Agent], summary="List agents by type")
-async def get_agents_by_agent_type(
-    agent_type: str,
-    page: CursorParams = Depends(),
-    current_user: UserSchema = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Get agents by type (general, specialist, senior)"""
-    valid_types = {t.value for t in AgentType}
-    if agent_type not in valid_types:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Invalid agent_type. Must be one of: {', '.join(sorted(valid_types))}",
-        )
-    filters = {"agent_type": agent_type}
-    rows, next_payload, total = await get_agents_by_type_paginated(
-        db,
-        cursor_payload=page.decoded(filters),
-        limit=page.limit,
-        with_total=page.include_total,
-        agent_type=agent_type,
-    )
-    return build_cursor_page(
-        [Agent.model_validate(r) for r in rows],
-        limit=page.limit,
-        next_payload=next_payload,
-        total=total,
-        filters=filters,
-    )
-
-
-@router.get(
-    "/specializations/{specialization}",
-    response_model=CursorPage[Agent],
-    summary="List agents by specialization",
-)
-async def get_agents_by_agent_specialization(
-    specialization: str,
-    page: CursorParams = Depends(),
-    current_user: UserSchema = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Get agents by specialization - returns all active agents"""
-    filters = {"specialization": specialization}
-    rows, next_payload, total = await get_agents_by_specialization_paginated(
-        db,
-        cursor_payload=page.decoded(filters),
-        limit=page.limit,
-        with_total=page.include_total,
-        specialization=specialization,
-    )
-    return build_cursor_page(
-        [Agent.model_validate(r) for r in rows],
-        limit=page.limit,
-        next_payload=next_payload,
-        total=total,
-        filters=filters,
-    )
 
 
 # System monitoring endpoints (must be before /{agent_id})
@@ -261,62 +135,6 @@ async def get_agent_statistics(
     if not agent_with_stats:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
     return agent_with_stats
-
-
-@router.get(
-    "/{agent_id}/visits", response_model=CursorPage[VisitSchema], summary="Get agent visit history"
-)
-async def get_agent_visit_history(
-    agent_id: int,
-    page: CursorParams = Depends(),
-    current_user: UserSchema = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Get visits handled by a specific agent.
-
-    Authorization:
-    - Admin users see every visit of any agent.
-    - Agent users see the visits of their own agent.
-    - Customers see only their own visits (as visitor or counterparty) with their assigned agent.
-    """
-    viewer = Viewer.from_user(current_user)
-    filters = {"agent_id": agent_id}
-    cursor_payload = page.decoded(filters)
-
-    party_user_id: int | None = None
-    if viewer.is_admin:
-        pass
-    elif viewer.is_agent:
-        if current_user.agent_id != agent_id:
-            raise ForbiddenException(
-                detail="You can only view your own agent visits", error_code="FORBIDDEN"
-            )
-    else:
-        user_agent = await get_user_agent(db, current_user.id, auto_assign=False)
-        if user_agent is None or user_agent.id != agent_id:
-            raise ForbiddenException(
-                detail="You don't have permission to view this agent's visits",
-                error_code="FORBIDDEN",
-            )
-        party_user_id = current_user.id
-
-    rows, next_payload, total = await get_agent_visits(
-        db,
-        agent_id,
-        cursor_payload,
-        page.limit,
-        page.include_total,
-        party_user_id=party_user_id,
-    )
-    visits = [VisitSchema.model_validate(r, from_attributes=True) for r in rows]
-    await attach_owner_agents(db, [v.property for v in visits])
-    return build_cursor_page(
-        mask_visits_contacts(visits, await load_viewer(db, current_user)),
-        limit=page.limit,
-        next_payload=next_payload,
-        total=total,
-        filters=filters,
-    )
 
 
 # Admin endpoints

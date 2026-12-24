@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -11,12 +10,8 @@ from app.models.agents import Agent
 from app.models.enums import (
     AgentType,
     ExperienceLevel,
-    PropertyPurpose,
-    PropertyType,
     UserRole,
-    VisitStatus,
 )
-from app.models.properties import Property, Visit
 from app.models.users import User
 
 pytestmark = pytest.mark.asyncio
@@ -174,51 +169,6 @@ async def three_users(db_session) -> list[User]:
     return users
 
 
-@pytest_asyncio.fixture
-async def agent_with_three_visits(db_session, three_agents) -> tuple[Agent, list[Visit]]:
-    """Seed an agent with 3 visits."""
-    agent = three_agents[0]
-    prop_user = User(
-        supabase_user_id=str(uuid.uuid4()),
-        email="visit_user_pg@example.com",
-        phone="+919880000099",
-        full_name="Visit User PG",
-        role=UserRole.user.value,
-        is_active=True,
-        is_verified=True,
-    )
-    db_session.add(prop_user)
-    await db_session.flush()
-    await db_session.refresh(prop_user)
-
-    prop = Property(
-        title="Visit Test Property",
-        property_type=PropertyType.apartment,
-        purpose=PropertyPurpose.rent,
-        base_price=10000,
-        owner_id=prop_user.id,
-    )
-    db_session.add(prop)
-    await db_session.flush()
-    await db_session.refresh(prop)
-
-    visits = []
-    base_date = datetime.now(timezone.utc) + timedelta(days=10)
-    for i in range(3):
-        visit = Visit(
-            user_id=prop_user.id,
-            property_id=prop.id,
-            agent_id=agent.id,
-            scheduled_date=base_date + timedelta(days=i),
-            status=VisitStatus.requested,
-        )
-        db_session.add(visit)
-        await db_session.flush()
-        await db_session.refresh(visit)
-        visits.append(visit)
-    return agent, visits
-
-
 # ---------------------------------------------------------------------------
 # Tests: GET /api/v1/agents (admin — list all agents)
 # ---------------------------------------------------------------------------
@@ -250,39 +200,6 @@ async def test_agents_list_include_total(admin_client: AsyncClient, three_agents
 
 async def test_agents_list_invalid_cursor(admin_client: AsyncClient) -> None:
     r = await admin_client.get("/api/v1/agents?cursor=garbage!!!")
-    assert r.status_code == 400, r.text
-    assert r.json()["error"]["code"] == "INVALID_CURSOR"
-
-
-# ---------------------------------------------------------------------------
-# Tests: GET /api/v1/agents/available
-# ---------------------------------------------------------------------------
-
-
-async def test_available_agents_cursor_paginates(user_client: AsyncClient, three_agents: list[Agent]) -> None:
-    r1 = await user_client.get("/api/v1/agents/available?limit=2")
-    assert r1.status_code == 200, r1.text
-    body1 = r1.json()
-    assert set(body1) >= {"items", "next_cursor", "has_more", "limit"}
-    assert len(body1["items"]) == 2
-    assert body1["has_more"] is True
-
-    r2 = await user_client.get(f"/api/v1/agents/available?limit=2&cursor={body1['next_cursor']}")
-    assert r2.status_code == 200, r2.text
-    body2 = r2.json()
-    ids1 = {item["id"] for item in body1["items"]}
-    ids2 = {item["id"] for item in body2["items"]}
-    assert ids1.isdisjoint(ids2)
-
-
-async def test_available_agents_include_total(user_client: AsyncClient, three_agents: list[Agent]) -> None:
-    r = await user_client.get("/api/v1/agents/available?limit=2&include_total=true")
-    assert r.status_code == 200, r.text
-    assert r.json()["total"] >= 3
-
-
-async def test_available_agents_invalid_cursor(user_client: AsyncClient) -> None:
-    r = await user_client.get("/api/v1/agents/available?cursor=garbage!!!")
     assert r.status_code == 400, r.text
     assert r.json()["error"]["code"] == "INVALID_CURSOR"
 
@@ -395,39 +312,3 @@ async def test_users_list_filter_combined(admin_client: AsyncClient, mixed_users
     # user is active+unassigned but not phone_verified).
     assert body["total"] == 1
     assert body["items"][0]["id"] == next(u for u in mixed_users if u.agent_id is None and u.is_active and u.phone_verified).id
-
-
-# ---------------------------------------------------------------------------
-# Tests: GET /api/v1/agents/{agent_id}/visits
-# ---------------------------------------------------------------------------
-
-
-async def test_agent_visits_cursor_paginates(admin_client: AsyncClient, agent_with_three_visits) -> None:
-    agent, visits = agent_with_three_visits
-    r1 = await admin_client.get(f"/api/v1/agents/{agent.id}/visits?limit=2")
-    assert r1.status_code == 200, r1.text
-    body1 = r1.json()
-    assert set(body1) >= {"items", "next_cursor", "has_more", "limit"}
-    assert len(body1["items"]) == 2
-    assert body1["has_more"] is True
-
-    r2 = await admin_client.get(f"/api/v1/agents/{agent.id}/visits?limit=2&cursor={body1['next_cursor']}")
-    assert r2.status_code == 200, r2.text
-    body2 = r2.json()
-    ids1 = {item["id"] for item in body1["items"]}
-    ids2 = {item["id"] for item in body2["items"]}
-    assert ids1.isdisjoint(ids2)
-
-
-async def test_agent_visits_include_total(admin_client: AsyncClient, agent_with_three_visits) -> None:
-    agent, visits = agent_with_three_visits
-    r = await admin_client.get(f"/api/v1/agents/{agent.id}/visits?limit=2&include_total=true")
-    assert r.status_code == 200, r.text
-    assert r.json()["total"] >= 3
-
-
-async def test_agent_visits_invalid_cursor(admin_client: AsyncClient, three_agents: list[Agent]) -> None:
-    agent = three_agents[0]
-    r = await admin_client.get(f"/api/v1/agents/{agent.id}/visits?cursor=garbage!!!")
-    assert r.status_code == 400, r.text
-    assert r.json()["error"]["code"] == "INVALID_CURSOR"

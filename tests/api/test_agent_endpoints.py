@@ -14,7 +14,6 @@ from httpx import AsyncClient
 from app.models.enums import AgentType, ExperienceLevel
 from app.schemas.agent import (
     Agent,
-    AgentAssignment,
     AgentStats,
     AgentSystemStats,
     AgentWithStats,
@@ -40,18 +39,6 @@ def create_mock_agent(agent_id: int = 1, name: str = "Test Agent") -> Agent:
         user_satisfaction_rating=4.5,
         created_at=datetime.now(timezone.utc),
         updated_at=None,
-    )
-
-
-def create_mock_assignment(user_id: int = 1, agent: Agent = None) -> AgentAssignment:
-    """Create a mock agent assignment."""
-    if agent is None:
-        agent = create_mock_agent()
-    return AgentAssignment(
-        user_id=user_id,
-        agent=agent,
-        assigned_at=datetime.now(timezone.utc),
-        assignment_reason="auto_assigned",
     )
 
 
@@ -96,25 +83,6 @@ def create_mock_system_stats() -> AgentSystemStats:
         total_visits=90,
         total_revenue=450000.0,
     )
-
-
-class TestGetAvailableAgentsEndpoint:
-    """Tests for GET /api/v1/agents/available/ endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_get_available_agents_list(self, authenticated_client: AsyncClient):
-        """Test getting available agents list."""
-        with patch(
-            "app.api.api_v1.endpoints.agents.get_available_agents_paginated",
-            new_callable=AsyncMock,
-        ) as mock_get:
-            mock_get.return_value = ([], None, None)
-
-            response = await authenticated_client.get("/api/v1/agents/available/")
-
-            assert response.status_code == 200
-            data = response.json()
-            assert "items" in data
 
 
 class TestGetAllAgentsEndpoint:
@@ -202,63 +170,6 @@ class TestGetAssignedAgentEndpoint:
             assert response.status_code == 404
 
 
-class TestAssignAgentEndpoint:
-    """Tests for POST /api/v1/agents/assign/ endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_assign_agent_auto(self, authenticated_client: AsyncClient):
-        """Test auto-assigning agent."""
-        with patch(
-            "app.api.api_v1.endpoints.agents.assign_agent_to_user",
-            new_callable=AsyncMock,
-        ) as mock_assign:
-            mock_assign.return_value = create_mock_assignment(user_id=1)
-
-            response = await authenticated_client.post("/api/v1/agents/assign/")
-
-            assert response.status_code == 200
-            data = response.json()
-            assert "agent" in data
-            assert data["user_id"] == 1
-
-    @pytest.mark.asyncio
-    async def test_assign_specific_agent(self, authenticated_client: AsyncClient):
-        """Test assigning specific agent."""
-        with patch(
-            "app.api.api_v1.endpoints.agents.assign_agent_to_user",
-            new_callable=AsyncMock,
-        ) as mock_assign:
-            agent = create_mock_agent(42, "Specific Agent")
-            mock_assign.return_value = create_mock_assignment(user_id=1, agent=agent)
-
-            response = await authenticated_client.post(
-                "/api/v1/agents/assign/",
-                params={"agent_id": 42},
-            )
-
-            assert response.status_code == 200
-            data = response.json()
-            assert data["agent"]["id"] == 42
-
-    @pytest.mark.asyncio
-    async def test_assign_agent_unavailable(self, authenticated_client: AsyncClient):
-        """Test when no agents are available."""
-        with patch(
-            "app.api.api_v1.endpoints.agents.assign_agent_to_user",
-            new_callable=AsyncMock,
-        ) as mock_assign:
-            mock_assign.return_value = None
-
-            response = await authenticated_client.post("/api/v1/agents/assign/")
-
-            # Empty inventory is a business state (404), not infra outage (503)
-            assert response.status_code == 404
-            body = response.json()
-            assert body.get("error", {}).get("code") == "NO_AGENTS_AVAILABLE" or (
-                "No agents available" in str(body)
-            )
-
-
 class TestGetAgentWithStatsEndpoint:
     """Tests for GET /api/v1/agents/{agent_id}/stats/ endpoint."""
 
@@ -290,23 +201,6 @@ class TestGetAgentWithStatsEndpoint:
             response = await admin_authenticated_client.get("/api/v1/agents/99999/stats/")
 
             assert response.status_code == 404
-
-
-class TestGetAgentsByTypeEndpoint:
-    """Tests for GET /api/v1/agents/types/{agent_type} endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_get_agents_by_type(self, authenticated_client: AsyncClient):
-        """Test getting agents by type."""
-        with patch(
-            "app.api.api_v1.endpoints.agents.get_agents_by_type_paginated",
-            new_callable=AsyncMock,
-        ) as mock_get:
-            mock_get.return_value = ([], None, None)
-
-            response = await authenticated_client.get("/api/v1/agents/types/general")
-
-            assert response.status_code == 200
 
 
 class TestGetSystemStatsEndpoint:

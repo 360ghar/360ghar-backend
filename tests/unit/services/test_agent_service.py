@@ -7,48 +7,6 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-class TestGetAllAgents:
-    """Tests for get_all_agents function."""
-
-    @pytest.mark.asyncio
-    async def test_get_all_agents(self, db_session: AsyncSession, test_agents):
-        """Test getting all agents."""
-        from app.services.agent import get_all_agents
-
-        result = await get_all_agents(db_session)
-
-        assert len(result) >= len(test_agents)
-
-
-class TestGetActiveAgents:
-    """Tests for get_active_agents function."""
-
-    @pytest.mark.asyncio
-    async def test_get_active_agents(self, db_session: AsyncSession, test_agents):
-        """Test getting only active agents."""
-        from app.services.agent import get_active_agents
-
-        result = await get_active_agents(db_session)
-
-        for agent in result:
-            assert agent.is_active is True
-
-
-class TestGetAvailableAgents:
-    """Tests for get_available_agents function."""
-
-    @pytest.mark.asyncio
-    async def test_get_available_agents(self, db_session: AsyncSession, test_agents):
-        """Test getting available agents."""
-        from app.services.agent import get_available_agents
-
-        result = await get_available_agents(db_session)
-
-        for agent in result:
-            assert agent.is_active is True
-            assert agent.is_available is True
-
-
 class TestGetAgentById:
     """Tests for get_agent_by_id function."""
 
@@ -162,7 +120,7 @@ class TestGetUserAgent:
         """Test getting agent for user with assigned agent."""
         from app.services.agent import get_user_agent
 
-        result = await get_user_agent(db_session, test_user_with_agent.id, auto_assign=False)
+        result = await get_user_agent(db_session, test_user_with_agent.id)
 
         assert result is not None
 
@@ -176,9 +134,9 @@ class TestGetUserAgent:
         from app.services.agent import get_user_agent
 
         # Disable auto-assign
-        result = await get_user_agent(db_session, test_user.id, auto_assign=False)
+        result = await get_user_agent(db_session, test_user.id)
 
-        # User has no agent assigned and auto_assign=False, so result should be None
+        # User has no agent assigned , so result should be None
         assert result is None
 
 
@@ -334,17 +292,3 @@ class TestAgentPagination:
         assert isinstance(rows, list)
         assert next_payload is None or isinstance(next_payload, dict)
         assert count_total is None
-
-    @pytest.mark.asyncio
-    async def test_get_available_agents_paginated(self, db_session: AsyncSession, test_agents):
-        """Test paginated available agents."""
-        from app.services.agent import get_available_agents_paginated
-
-        rows, next_payload, count_total = await get_available_agents_paginated(
-            db_session, cursor_payload={}, limit=10
-        )
-
-        assert isinstance(rows, list)
-        for agent in rows:
-            assert agent.is_active is True
-            assert agent.is_available is True

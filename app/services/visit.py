@@ -487,35 +487,6 @@ async def reschedule_visit(db: AsyncSession, visit_id: int, new_date: datetime, 
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
-async def get_agent_visits(
-    db: AsyncSession,
-    agent_id: int,
-    cursor_payload: dict,
-    limit: int = 20,
-    with_total: bool = False,
-    party_user_id: int | None = None,
-) -> tuple[list[Visit], dict | None, int | None]:
-    """Get visits handled by an agent (keyset-paginated).
-
-    ``party_user_id`` narrows the list to visits where that user is the visitor or the
-    counterparty. Customers pass their own id, so they see only their own visits.
-    """
-    where = [Visit.agent_id == agent_id]
-    if party_user_id is not None:
-        where.append(or_(Visit.user_id == party_user_id, Visit.counterparty_user_id == party_user_id))
-
-    stmt = select(Visit).options(*_visit_load_options()).where(*where)
-    return await list_keyset(
-        db,
-        stmt,
-        sort_col=Visit.scheduled_date,
-        id_col=Visit.id,
-        cursor_payload=cursor_payload,
-        limit=limit,
-        with_total=with_total,
-        operation_name="visit_agent_list",
-    )
-
 async def mark_visit_completed(db: AsyncSession, visit_id: int, notes: str | None = None, feedback: str | None = None):
     """Mark a visit as completed.
 

@@ -20,121 +20,6 @@ from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_va
 logger = get_logger(__name__)
 
 
-async def get_all_agents(db: AsyncSession) -> list[AgentSchema]:
-    """Get all agents"""
-    stmt = select(Agent)
-    result = await db.execute(stmt)
-    agents = result.scalars().all()
-    return [AgentSchema.model_validate(agent) for agent in agents]
-
-async def get_active_agents(db: AsyncSession) -> list[AgentSchema]:
-    """Get all active agents"""
-    stmt = select(Agent).where(Agent.is_active)
-    result = await db.execute(stmt)
-    agents = result.scalars().all()
-    return [AgentSchema.model_validate(agent) for agent in agents]
-
-async def get_available_agents(db: AsyncSession) -> list[AgentSchema]:
-    """Get all available agents (active and available)"""
-    stmt = select(Agent).where(and_(Agent.is_active, Agent.is_available))
-    result = await db.execute(stmt)
-    agents = result.scalars().all()
-    return [AgentSchema.model_validate(agent) for agent in agents]
-
-async def get_available_agents_paginated(
-    db: AsyncSession,
-    *,
-    cursor_payload: dict,
-    limit: int = 20,
-    with_total: bool = False,
-    agent_type: str | None = None,
-) -> tuple[list[Agent], dict | None, int | None]:
-    """Paginated available agents, optionally filtered by type."""
-    stmt = select(Agent).where(and_(Agent.is_active, Agent.is_available))
-    if agent_type:
-        stmt = stmt.where(Agent.agent_type == agent_type)
-
-    count_total = None
-    if with_total:
-        count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
-        count_total = count_result.scalar_one()
-
-    predicate = keyset_filter(Agent.created_at, Agent.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Agent.created_at.desc(), Agent.id.desc()).limit(limit + 1)
-    result = await db.execute(stmt)
-    rows = list(result.scalars().all())
-
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].created_at), rows[-1].id)
-
-    return rows, next_payload, count_total
-
-
-async def get_agents_by_type_paginated(
-    db: AsyncSession,
-    *,
-    cursor_payload: dict,
-    limit: int = 20,
-    with_total: bool = False,
-    agent_type: str,
-) -> tuple[list[Agent], dict | None, int | None]:
-    stmt = select(Agent).where(and_(Agent.is_active, Agent.agent_type == agent_type))
-
-    count_total = None
-    if with_total:
-        count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
-        count_total = count_result.scalar_one()
-
-    predicate = keyset_filter(Agent.created_at, Agent.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Agent.created_at.desc(), Agent.id.desc()).limit(limit + 1)
-    result = await db.execute(stmt)
-    rows = list(result.scalars().all())
-
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].created_at), rows[-1].id)
-
-    return rows, next_payload, count_total
-
-
-async def get_agents_by_specialization_paginated(
-    db: AsyncSession,
-    *,
-    cursor_payload: dict,
-    limit: int = 20,
-    with_total: bool = False,
-    specialization: str,
-) -> tuple[list[Agent], dict | None, int | None]:
-    # We don't currently track specialization in DB; return active agents paginated
-    stmt = select(Agent).where(Agent.is_active)
-
-    count_total = None
-    if with_total:
-        count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
-        count_total = count_result.scalar_one()
-
-    predicate = keyset_filter(Agent.created_at, Agent.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Agent.created_at.desc(), Agent.id.desc()).limit(limit + 1)
-    result = await db.execute(stmt)
-    rows = list(result.scalars().all())
-
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].created_at), rows[-1].id)
-
-    return rows, next_payload, count_total
-
-
 async def get_all_agents_paginated(
     db: AsyncSession,
     *,
@@ -229,11 +114,8 @@ async def delete_agent(db: AsyncSession, agent_id: int) -> bool:
     await db.flush()
     return True
 
-async def get_user_agent(db: AsyncSession, user_id: int, auto_assign: bool = False) -> AgentSchema | None:
-    """Get the assigned agent for a user. Pass auto_assign=True to assign one when none exists.
-
-    Reads default to no assignment, so a GET never writes.
-    """
+async def get_user_agent(db: AsyncSession, user_id: int) -> AgentSchema | None:
+    """Get the assigned agent for a user, or None. Never assigns one."""
     # Check if user already has an agent
     user_stmt = select(User).where(User.id == user_id)
     user_result = await db.execute(user_stmt)
@@ -245,13 +127,6 @@ async def get_user_agent(db: AsyncSession, user_id: int, auto_assign: bool = Fal
         agent = agent_result.scalar_one_or_none()
         if agent:
             return AgentSchema.model_validate(agent)
-
-    # Auto-assign if requested and no agent exists
-    if auto_assign:
-        logger.info("Auto-assigning agent for user %s", user_id)
-        assignment = await assign_agent_to_user(db, user_id)
-        if assignment:
-            return assignment.agent
 
     return None
 
