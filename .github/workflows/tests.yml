@@ -47,13 +47,32 @@ jobs:
       - name: Check docs/openapi.json is up to date
         run: uv run python scripts/generate_openapi.py --check
 
+  widgets:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: chatgpt-widgets
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      # No lock file is committed, so this is `install`, not `ci`.
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
   test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Shards balanced by test count (~513 each, total 2051)
+          # A new test directory or top-level tests/unit file must be added to a shard here.
           - shard: 0
             name: mcp
             paths: "tests/unit/mcp tests/mcp tests/unit/test_mcp_utils.py tests/unit/app"
@@ -65,7 +84,7 @@ jobs:
             paths: "tests/api tests/pm tests/integration tests/e2e tests/unit/utils tests/flatmates"
           - shard: 3
             name: core-models
-            paths: "tests/unit/core tests/unit/models tests/unit/schemas tests/middleware tests/unit/test_seed_data_shape.py"
+            paths: "tests/unit/core tests/unit/models tests/unit/schemas tests/middleware tests/regression tests/unit/worker tests/unit/test_capture_schemas.py tests/unit/test_deeplinks.py tests/unit/test_deeplinks_tours.py tests/unit/test_run_supabase_migrations.py tests/unit/test_seed_data_shape.py tests/unit/test_wiki_splat_lab.py"
     name: Test (shard ${{ matrix.shard }} - ${{ matrix.name }})
 
     services:
@@ -179,7 +198,6 @@ jobs:
           COVERAGE_FILE: .coverage.${{ matrix.shard }}
         run: |
           uv run pytest ${{ matrix.paths }} \
-            --ignore=tests/unit/core/test_docs_contracts.py \
             -v \
             --cov=app \
             --cov-report=xml:coverage.xml \

@@ -134,7 +134,11 @@ Copy `.env.example` to `.env` and configure. Key variable groups:
 ### CI/CD Pipeline
 GitHub Actions (`.github/workflows/tests.yml`) runs on push/PR to `main`/`develop`:
 1. **test** — PostGIS + Redis services, `pytest` per shard, then a `coverage-check` job that combines the shard data and fails under 60% (a temporary floor, the target is 90), Codecov upload
-2. **lint** — `ruff check app/` and `mypy app/`
+2. **lint** — `ruff check app/`, `mypy app/` and `scripts/generate_openapi.py --check`
+3. **widgets** — `chatgpt-widgets` typecheck and `npm test`
+4. **schema-drift** — applies every migration to an empty database, compares it with the models and runs `tests/contract`
+
+Not run by CI: `workers/gpu/tests` (its own Python 3.13 project).
 
 ### Deployment
 - **Railway**: the `web` service (API) does not read `railway.toml` (`usesConfigAsCode: false`, checked 2026-12-22). Its settings and variables live in the Railway service settings; `railway.toml` is a record only. The `web` pre-deploy command `python scripts/run_supabase_migrations.py` applies new migrations before each deploy; a failed migration fails the deploy. Current settings are in `docs/tours-v2.md` ("Railway setup")
