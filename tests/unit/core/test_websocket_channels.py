@@ -7,7 +7,6 @@ covered in ``test_websocket_job_polling.py``.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -19,7 +18,6 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.api.api_v1.endpoints import websocket as ws_module
-from app.core.websocket import ConnectionManager
 from app.schemas.realtime import (
     ClientAuthFrame,
     JobUpdateData,
@@ -191,35 +189,6 @@ def test_job_channel_answers_ping(client):
         ws.receive_text()  # snapshot
         ws.send_text("ping")
         assert ws.receive_text() == "pong"
-
-
-@pytest.mark.asyncio
-async def test_job_snapshot_lock_is_scoped_per_job():
-    manager = ConnectionManager()
-    entered = asyncio.Event()
-    release = asyncio.Event()
-
-    async def hold_snapshot(job_id: str) -> None:
-        async with manager.job_snapshot_section(job_id):
-            entered.set()
-            await release.wait()
-
-    first = asyncio.create_task(hold_snapshot("job-a"))
-    await entered.wait()
-
-    async def acquire_other_job() -> bool:
-        async with manager.job_snapshot_section("job-b"):
-            return True
-
-    assert await asyncio.wait_for(acquire_other_job(), timeout=0.1)
-
-    same_job = asyncio.create_task(hold_snapshot("job-a"))
-    await asyncio.sleep(0)
-    assert not same_job.done()
-
-    release.set()
-    await asyncio.wait_for(first, timeout=0.1)
-    await asyncio.wait_for(same_job, timeout=0.1)
 
 
 def test_tour_channel_is_not_mounted():

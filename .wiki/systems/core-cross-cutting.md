@@ -13,11 +13,10 @@ app/core/
 ├── jwt_verification.py  # Local JWKS-based JWT verification + token cache
 ├── database.py          # Async engine, bg engine, session factories, Base
 ├── http.py              # 6 shared httpx.AsyncClient singletons
-├── sse.py               # SSEEventBus per-user pub/sub
 ├── logging.py           # Structured logging, request ID context var, filters
 ├── db_resilience.py     # Transient error detection + retry-with-rollback
 ├── exceptions.py        # BaseAPIException hierarchy
-├── websocket.py         # ConnectionManager for job/user WS
+├── websocket.py         # Frame builders for job/user WS
 ├── utils.py             # utc_now, make_tz_aware
 ├── constants.py         # Vision provider defaults, valid providers
 └── cache/               # See cache-subsystem.md
@@ -34,10 +33,9 @@ app/core/
 | `AsyncSessionLocal` / `AsyncSessionLocalBG` | `app/core/database.py` | Session factories for request and background work |
 | Shared httpx clients | `app/core/http.py` | `get_scraper_client`, `get_blog_client`, `get_general_client`, `get_tour_host_client`, `get_atlas_client`, `get_supabase_auth_http_client` |
 | `Flatmates realtime publisher` | `app/services/flatmates/realtime.py` | Supabase private Broadcast publisher with after-commit queue |
-| `SSEEventBus` / `sse_bus` | `app/core/sse.py` | Legacy per-user pub/sub for non-flatmates streaming surfaces |
 | `execute_with_transient_retry` | `app/core/db_resilience.py` | One retry with rollback on transient DB errors; fast-fail on pool exhaustion |
 | `BaseAPIException` | `app/core/exceptions.py` | Standardized `{error: {code, message, details}}` exception hierarchy |
-| `ConnectionManager` / `manager` | `app/core/websocket.py` | Job and user WebSocket connection registry |
+| `job_frame` / `user_notification_frame` | `app/core/websocket.py` | WebSocket frame builders |
 
 ## How it works
 
@@ -89,10 +87,6 @@ Flatmates app-wide realtime uses Supabase Realtime private Broadcast channels. S
 
 The agent chat stream (`POST /api/v1/agent/chat`, `/agent/chat-public`) emits typed frames defined in `app/schemas/ai_agent.py`: `conversation_info`, `text_chunk`, `tool_call_start`, `tool_call_end`, `widget`, `done`, `error`. Each frame is `{event, data}`; `AgentStreamFrame` is the union. Error frames carry a fixed message and a code (`AGENT_ERROR` or `STREAM_ERROR`); exception text is logged only. The reply and its widget rows are saved before `done` or `error` is sent. `tool_call_start` and `tool_call_end` carry `call_id`; `tool_call_end.success` is false for a failed tool result. The OpenAPI document publishes the frame union as `AgentStreamEvent` with one component per frame (`ConversationInfoFrame` to `ErrorFrame`).
 
-### SSE event bus
-
-`SSEEventBus` in `app/core/sse.py` remains available for non-flatmates streaming surfaces. It maps `user_id` to a list of `asyncio.Queue` objects (one per active SSE response). `emit` is non-blocking: when a queue is full it drops the oldest item and pushes the new one. Every 10 emits the bus reaps dead queues (full for 3 consecutive cycles, or inactive for 30 minutes). A global subscriber cap of 500 prevents unbounded growth.
-
 ### Logging
 
 `app/core/logging.py` defines a request ID `ContextVar` (`_current_request_id`), a `RequestIDFilter` that injects the request ID into log records, a `ColorFormatter` for terminal output, and helpers `set_request_id` / `reset_request_id` / `get_request_id`. The request ID middleware sets the context var at request start and resets it in a `finally` block via `reset_request_id(token)`. `app/infrastructure/request_context.py` re-exports these helpers so infrastructure code does not need to import directly from `core/logging` (and so the cycle that previously existed is broken).
@@ -107,7 +101,7 @@ The agent chat stream (`POST /api/v1/agent/chat`, `/agent/chat-public`) emits ty
 
 ### WebSockets
 
-`ConnectionManager` in `app/core/websocket.py` tracks two registries: `job_connections` (job_id to a set of websockets, for AI job progress) and `user_connections` (user_id to a set of websockets, for notifications). It exposes `connect_job`/`connect_user`, `disconnect_*`, `send_job_update`, `send_user_notification`, `broadcast_job_completion`/`broadcast_job_error`, and `job_snapshot_section` — the send-lock section the job endpoint holds while it re-reads the job and sends the initial snapshot, so a broadcast is either included in the re-read or delivered after the snapshot frame (never dropped on an unregistered socket or overtaken by a stale snapshot). Dead connections are cleaned up on send failure. A global `manager` instance is shared across the app.
+`app/core/websocket.py` builds the typed job and notification frames. The routes in `app/api/api_v1/endpoints/websocket.py` read the `ai_jobs` rows on a timer and send a frame when something changed, because jobs end in the worker process, which has no sockets.
 
 ## Integration points
 
@@ -132,9 +126,8 @@ The agent chat stream (`POST /api/v1/agent/chat`, `/agent/chat-public`) emits ty
 | `app/core/jwt_verification.py` | Local JWKS verification, token cache |
 | `app/core/database.py` | Engines, session factories, `Base`, pool choice and budget validation |
 | `app/core/http.py` | Six shared httpx clients |
-| `app/core/sse.py` | `SSEEventBus` per-user pub/sub |
 | `app/core/logging.py` | Request ID context, filters, formatters |
 | `app/core/db_resilience.py` | Transient error detection + retry |
 | `app/core/exceptions.py` | `BaseAPIException` hierarchy |
-| `app/core/websocket.py` | WebSocket connection manager |
+| `app/core/websocket.py` | WebSocket frame builders |
 | `app/core/utils.py` | `utc_now`, `make_tz_aware` |

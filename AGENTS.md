@@ -234,12 +234,11 @@ app/
 ├── mcp/                    # MCP servers (user_server, admin package, chatgpt widgets)
 │   ├── tool_ops/           # Shared tool business logic (properties, leases, rent, maintenance, bookings, dashboard)
 │   └── chatgpt/            # ChatGPT-specific tools (discovery, visits, PM split modules) + response formatter
-├── core/                   # Config, auth, database, exceptions, logging, websocket, SSE
+├── core/                   # Config, auth, database, exceptions, logging, websocket
 │   ├── cache/              # Cache subsystem (memory + Redis backends, decorators, PropertyCacheManager)
 │   ├── http.py             # Shared httpx.AsyncClient singletons (scraper, blog, general, tour host, Atlas, Supabase auth)
 │   ├── constants.py        # Vision provider defaults, valid providers
 │   ├── db_resilience.py    # Transient DB error detection + retry-with-rollback
-│   ├── sse.py              # Legacy SSE event bus for non-flatmates streaming surfaces
 │   ├── logging.py          # Structured logging, RequestIDFilter, request-id context vars
 │   └── utils.py            # UTC helpers, timezone awareness
 ├── middleware/             # Rate limiting (sliding window), security headers, request ID, request logging, trailing slash
@@ -310,10 +309,9 @@ async def get_properties(
 | Config re-exports | `app/config/settings.py`, `app/config/constants.py` |
 | App constants | `app/core/constants/` |
 | Core utilities | `app/core/utils.py` |
-| SSE event bus | `app/core/sse.py` |
 | Logging + request ID | `app/core/logging.py` |
 | DB resilience | `app/core/db_resilience.py` |
-| WebSocket manager | `app/core/websocket.py` |
+| WebSocket frames | `app/core/websocket.py` |
 | Cache subsystem | `app/core/cache/` |
 | Migrations | `supabase/migrations/` |
 | Vector embeddings | `app/vector/` |

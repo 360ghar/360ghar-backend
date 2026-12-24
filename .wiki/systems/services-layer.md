@@ -86,7 +86,6 @@ graph TD
     Service --> Models["app/models ORM"]
     Service --> AI["app/services/ai<br/>Gemini/GLM providers"]
     Service --> Cache["app/core/cache<br/>CacheManager + decorators"]
-    Service --> SSE["app/core/sse<br/>emit after commit"]
     MCP["app/mcp tool"] --> ToolOps["app/mcp/tool_ops"]
     ToolOps --> Service
     AIAgent["app/services/ai_agent"] --> ToolBridge["tool_bridge"]

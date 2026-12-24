@@ -42,7 +42,6 @@ from app.core.websocket import (
     job_completed_notification,
     job_failed_notification,
     job_frame,
-    manager,
     user_notification_frame,
 )
 from app.models.enums import AIJobStatus
@@ -406,9 +405,7 @@ async def websocket_user_updates(websocket: WebSocket):
 
     First frame from the client: ``{"type": "auth", "token": "<JWT>"}``. Job
     notices (``job_completed``, ``job_failed``) come from a read of the
-    caller's jobs every ``USER_JOB_POLL_INTERVAL_S`` seconds. Other
-    notifications that this process sends through the connection manager
-    still arrive.
+    caller's jobs every ``USER_JOB_POLL_INTERVAL_S`` seconds.
     """
     await websocket.accept()
     user_id = await _authenticate(websocket)
@@ -416,7 +413,6 @@ async def websocket_user_updates(websocket: WebSocket):
         await _close(websocket, WS_CLOSE_UNAUTHORIZED, "Invalid or expired token")
         return
 
-    await manager.connect_user(websocket, user_id)
     try:
         await websocket.send_text(
             ControlFrame(
@@ -428,5 +424,3 @@ async def websocket_user_updates(websocket: WebSocket):
         logger.debug("WebSocket disconnected for user %s", user_id)
     except Exception as e:
         logger.error("WebSocket error for user %s: %s", user_id, e, exc_info=True)
-    finally:
-        await manager.disconnect_user(websocket, user_id)

@@ -32,7 +32,7 @@ File: `docs/adrs/003-event-driven-side-effects.md`
 
 **Decision.** Introduce a simple in-process event bus that decouples primary business operations from their side effects. Operations emit events; registered handlers react asynchronously in background tasks. Handler failures are isolated from the primary operation. Optional Redis pub/sub extension for multi-process dispatch.
 
-**Status.** Accepted. The `SSEEventBus` in `app/core/sse.py` is a per-user pub/sub for real-time UI updates, not the general-purpose event bus this ADR describes. The notification dispatcher (`app/services/notification_dispatcher.py`) still runs inline. Migration to the event bus is pending.
+**Status.** Accepted. No event bus exists yet. The notification dispatcher (`app/services/notification_dispatcher.py`) still runs inline. Migration to the event bus is pending.
 
 ## ADR 004: Adapter Pattern for External Services
 
@@ -46,7 +46,7 @@ File: `docs/adrs/004-external-service-adapters.md`
 
 ## Cross-cutting theme
 
-All four ADRs push in the same direction: decouple. Decouple domains from each other (ADR 001), services from persistence (ADR 002), primary operations from side effects (ADR 003), and business code from external services (ADR 004). The codebase has the seams in place (`app/modules/`, `app/shared/`, `BaseRepository`, `SSEEventBus`, shared httpx clients) but the migration is incremental.
+All four ADRs push in the same direction: decouple. Decouple domains from each other (ADR 001), services from persistence (ADR 002), primary operations from side effects (ADR 003), and business code from external services (ADR 004). The codebase has the seams in place (`app/modules/`, `app/shared/`, `BaseRepository`, shared httpx clients) but the migration is incremental.
 
 ## Tours v2 P1
 

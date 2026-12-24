@@ -14,12 +14,11 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from unittest.mock import AsyncMock, create_autospec, patch
+from unittest.mock import create_autospec, patch
 
 import pytest
 from sqlalchemy import select
 
-from app.core.websocket import manager as ws_manager
 from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, TourStatus, TourVisibility
 from app.models.tours import AIJob, FloorPlan, Scene, Tour
 from app.schemas.tour import TourGenerationRequest
@@ -377,7 +376,7 @@ def test_enqueue_cases_cover_every_legacy_type():
 DESCRIPTION_RESULT = {"descriptions": [{"scene_id": "scene-1", "description": "A bright hall."}]}
 
 
-async def test_update_job_status_sends_no_socket_frames(db_session, test_user):
+async def test_update_job_status_stores_the_final_status(db_session, test_user):
     jobs = [
         AIJob(
             id=str(uuid.uuid4()),
@@ -392,17 +391,9 @@ async def test_update_job_status_sends_no_socket_frames(db_session, test_user):
     db_session.add_all(jobs)
     await db_session.flush()
 
-    with (
-        patch.object(ws_manager, "send_job_update", AsyncMock()) as send_update,
-        patch.object(ws_manager, "broadcast_job_completion", AsyncMock()) as completion,
-        patch.object(ws_manager, "broadcast_job_error", AsyncMock()) as error,
-        patch.object(ws_manager, "send_user_notification", AsyncMock()) as notification,
-    ):
-        await update_job_status(db_session, jobs[0].id, "processing", 50)
-        await update_job_status(db_session, jobs[0].id, "completed", 100, result=DESCRIPTION_RESULT)
-        await update_job_status(db_session, jobs[1].id, "failed", error_message="boom")
+    await update_job_status(db_session, jobs[0].id, "processing", 50)
+    await update_job_status(db_session, jobs[0].id, "completed", 100, result=DESCRIPTION_RESULT)
+    await update_job_status(db_session, jobs[1].id, "failed", error_message="boom")
 
-    for mock in (send_update, completion, error, notification):
-        mock.assert_not_called()
     assert (await _stored_job(db_session, jobs[0].id)).status == "completed"
     assert (await _stored_job(db_session, jobs[1].id)).status == "failed"

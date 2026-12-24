@@ -35,7 +35,7 @@ From top to bottom:
 - `app/services/` — the largest layer. Async-first service classes that hold business rules. Includes domain packages (`flatmates/`, `data_hub/`, `ai/`, `ai_agent/`, `blog_service/`, `notifications/`, `tour/`, `tour_ai/`, `property/`, `pm_*`).
 - `app/repositories/` — complex queries factored out of services (`BaseRepository`, `PropertyRepository`, `PropertyQueryBuilder`).
 - `app/models/` — 96 ORM tables across 22 model files, plus 100 enums in `enums.py`.
-- `app/core/` — cross-cutting: `config.py`, `auth.py`, `database.py`, `cache/`, `http.py`, `sse.py`, `logging.py`, `db_resilience.py`, `websocket.py`, `exceptions.py`, `utils.py`.
+- `app/core/` — cross-cutting: `config.py`, `auth.py`, `database.py`, `cache/`, `http.py`, `logging.py`, `db_resilience.py`, `websocket.py`, `exceptions.py`, `utils.py`.
 - `app/vector/` — pgvector embedding store, sync scheduler, and backfill.
 - `app/mcp/` — MCP servers and shared tool logic (see below).
 

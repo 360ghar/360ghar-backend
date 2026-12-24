@@ -12,15 +12,14 @@ import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
-from starlette.websockets import WebSocketDisconnect, WebSocketState
+from starlette.websockets import WebSocketDisconnect
 
 from app.api.api_v1.endpoints import websocket as ws_module
 from app.core.websocket import (
-    ConnectionManager,
     job_completed_notification,
     job_failed_notification,
 )
@@ -236,17 +235,6 @@ def _finished(job_id: str, status: str, completed_at: datetime, error: str | Non
     return SimpleNamespace(id=job_id, status=status, error_message=error, completed_at=completed_at)
 
 
-async def _old_broadcast_data(method: str, *args: Any) -> dict[str, Any]:
-    """What ``ConnectionManager`` sends to a user socket for a finished job."""
-    manager = ConnectionManager()
-    socket = MagicMock()
-    socket.client_state = WebSocketState.CONNECTED
-    socket.send_text = AsyncMock()
-    await manager.connect_user(socket, 7)
-    await getattr(manager, method)(*args)
-    return json.loads(socket.send_text.call_args.args[0])
-
-
 async def test_ws_user_sends_job_notices_from_poll(fast_polls):
     rows = [
         _finished("job-done", "completed", T0 + timedelta(seconds=1)),
@@ -266,16 +254,21 @@ async def test_ws_user_sends_job_notices_from_poll(fast_polls):
     notices = socket.frames("notification")
     assert len(notices) == 2  # no repeat on later polls
     done, bad = notices
-    old_done = await _old_broadcast_data("broadcast_job_completion", "job-done", 7, {"ok": 1})
-    old_bad = await _old_broadcast_data("broadcast_job_error", "job-bad", 7, "AI model failed")
-    for new, old in ((done, old_done), (bad, old_bad)):
-        assert new["type"] == old["type"] == "notification"
-        assert set(new["data"]) == set(old["data"])
-        assert {k: new["data"][k] for k in ("id", "type", "title", "message")} == {
-            k: old["data"][k] for k in ("id", "type", "title", "message")
-        }
-    assert done["data"]["created_at"] == "2026-12-17T09:00:01Z"
-    assert bad["data"]["created_at"] == "2026-12-17T09:00:02Z"
+    assert done["type"] == bad["type"] == "notification"
+    assert done["data"] == {
+        "id": "job-done",
+        "type": "job_completed",
+        "title": "Processing complete",
+        "message": "Your tour job has finished.",
+        "created_at": "2026-12-17T09:00:01Z",
+    }
+    assert bad["data"] == {
+        "id": "job-bad",
+        "type": "job_failed",
+        "title": "Processing failed",
+        "message": "AI model failed",
+        "created_at": "2026-12-17T09:00:02Z",
+    }
 
 
 async def test_ws_user_reads_only_after_the_connect_time(fast_polls):
