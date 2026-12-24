@@ -20,13 +20,6 @@ class SwipeOut(BaseModel):
     is_liked: bool
 
 
-class SwipeStats(BaseModel):
-    total_swipes: int
-    liked_count: int
-    disliked_count: int
-    like_percentage: float
-
-
 class BatchRemoveRequest(WriteModel):
     property_ids: list[int] = Field(..., max_length=100)
 

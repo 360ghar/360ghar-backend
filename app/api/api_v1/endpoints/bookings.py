@@ -45,8 +45,6 @@ from app.services.booking import (
     get_all_bookings,
     get_booking,
     get_user_bookings,
-    get_user_past_bookings,
-    get_user_upcoming_bookings,
     process_payment,
     update_booking,
 )
@@ -205,74 +203,6 @@ async def get_my_bookings(
             exc,
             endpoint="bookings_list",
             detail="Bookings are temporarily unavailable. Please retry shortly.",
-            extra={"user": current_user.id},
-        )
-        raise
-
-
-@router.get("/upcoming", response_model=CursorPage[Booking], summary="List upcoming bookings")
-async def get_upcoming_bookings(
-    page: CursorParams = Depends(),
-    current_user: AuthUserSnapshot = Depends(get_current_cached_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """List upcoming bookings."""
-    filters: dict = {}
-    cursor_payload = page.decoded(filters)
-    try:
-        rows, next_payload, total = await get_user_upcoming_bookings(
-            db,
-            current_user.id,
-            cursor_payload=cursor_payload,
-            limit=page.limit,
-            with_total=page.include_total,
-        )
-        return build_cursor_page(
-            _bookings_out(rows, Viewer.from_user(current_user)),
-            limit=page.limit,
-            next_payload=next_payload,
-            total=total,
-            filters=filters,
-        )
-    except Exception as exc:
-        raise_read_service_unavailable(
-            exc,
-            endpoint="bookings_upcoming",
-            detail="Upcoming bookings are temporarily unavailable. Please retry shortly.",
-            extra={"user": current_user.id},
-        )
-        raise
-
-
-@router.get("/past", response_model=CursorPage[Booking], summary="List past bookings")
-async def get_past_bookings(
-    page: CursorParams = Depends(),
-    current_user: AuthUserSnapshot = Depends(get_current_cached_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """List past bookings."""
-    filters: dict = {}
-    cursor_payload = page.decoded(filters)
-    try:
-        rows, next_payload, total = await get_user_past_bookings(
-            db,
-            current_user.id,
-            cursor_payload=cursor_payload,
-            limit=page.limit,
-            with_total=page.include_total,
-        )
-        return build_cursor_page(
-            _bookings_out(rows, Viewer.from_user(current_user)),
-            limit=page.limit,
-            next_payload=next_payload,
-            total=total,
-            filters=filters,
-        )
-    except Exception as exc:
-        raise_read_service_unavailable(
-            exc,
-            endpoint="bookings_past",
-            detail="Past bookings are temporarily unavailable. Please retry shortly.",
             extra={"user": current_user.id},
         )
         raise

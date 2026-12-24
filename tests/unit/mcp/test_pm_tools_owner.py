@@ -53,19 +53,6 @@ def _build_user():
     )
 
 
-def _build_charge(*, amount_due, amount_paid, status):
-    return SimpleNamespace(
-        id=1,
-        lease_id=11,
-        billing_month=date(2026, 2, 1),
-        due_date=date(2026, 2, 5),
-        amount_due=amount_due,
-        amount_paid=amount_paid,
-        status=status,
-        late_fee_assessed=0,
-    )
-
-
 def _build_payment():
     """A real RentPayment row (unsaved), so the serializer reads the ORM columns."""
     from app.models.enums import PaymentMethod, RentPaymentStatus

@@ -217,56 +217,6 @@ async def get_user_bookings(
         operation_name="booking_user_list",
     )
 
-async def get_user_upcoming_bookings(
-    db: AsyncSession,
-    user_id: int,
-    cursor_payload: dict,
-    limit: int = 20,
-    with_total: bool = False,
-) -> tuple[list, dict | None, int | None]:
-    """Get upcoming bookings for a user (keyset-paginated)."""
-    now = datetime.now(timezone.utc)
-    stmt = select(Booking).options(*_booking_load_options()).where(
-        Booking.user_id == user_id,
-        Booking.check_in_date > now,
-        Booking.booking_status.in_([BookingStatus.confirmed, BookingStatus.pending])
-    )
-    return await list_keyset(
-        db,
-        stmt,
-        sort_col=Booking.check_in_date,
-        id_col=Booking.id,
-        cursor_payload=cursor_payload,
-        limit=limit,
-        with_total=with_total,
-        operation_name="booking_upcoming_list",
-        descending=False,
-    )
-
-async def get_user_past_bookings(
-    db: AsyncSession,
-    user_id: int,
-    cursor_payload: dict,
-    limit: int = 20,
-    with_total: bool = False,
-) -> tuple[list, dict | None, int | None]:
-    """Get past bookings for a user (keyset-paginated)."""
-    now = datetime.now(timezone.utc)
-    stmt = select(Booking).options(*_booking_load_options()).where(
-        Booking.user_id == user_id,
-        Booking.check_out_date < now
-    )
-    return await list_keyset(
-        db,
-        stmt,
-        sort_col=Booking.check_out_date,
-        id_col=Booking.id,
-        cursor_payload=cursor_payload,
-        limit=limit,
-        with_total=with_total,
-        operation_name="booking_past_list",
-    )
-
 async def _lock_booking(db: AsyncSession, booking_id: int) -> Booking | None:
     """Read current payment and refund state even if the route loaded this row earlier."""
     return await db.get(Booking, booking_id, with_for_update=True, populate_existing=True)

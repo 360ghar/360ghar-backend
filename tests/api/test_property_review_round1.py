@@ -383,7 +383,7 @@ async def _semantic_sold_listing(db_session, owner, monkeypatch):
     return sold
 
 
-SEMANTIC_STATUS_PARAMS = {"q": "sunny balcony", "status": "sold"}
+SEMANTIC_STATUS_PARAMS = {"q": "sunny balcony", "semantic_search": True, "status": "sold"}
 
 
 async def test_semantic_search_status_hides_unavailable_from_anonymous(
@@ -391,7 +391,7 @@ async def test_semantic_search_status_hides_unavailable_from_anonymous(
 ):
     sold = await _semantic_sold_listing(db_session, test_user, monkeypatch)
 
-    resp = await client.get("/api/v1/properties/semantic-search", params=SEMANTIC_STATUS_PARAMS)
+    resp = await client.get("/api/v1/properties", params=SEMANTIC_STATUS_PARAMS)
 
     assert sold.id not in _ids(resp)
 
@@ -402,7 +402,7 @@ async def test_semantic_search_status_hides_unavailable_from_owner(
     sold = await _semantic_sold_listing(db_session, test_user, monkeypatch)
 
     resp = await user_client.get(
-        "/api/v1/properties/semantic-search", params=SEMANTIC_STATUS_PARAMS
+        "/api/v1/properties", params=SEMANTIC_STATUS_PARAMS
     )
 
     assert sold.id not in _ids(resp)
@@ -415,7 +415,7 @@ async def test_semantic_search_status_lists_unavailable_for_admin(
     sold = await _semantic_sold_listing(db_session, test_user, monkeypatch)
 
     resp = await admin_client.get(
-        "/api/v1/properties/semantic-search", params=SEMANTIC_STATUS_PARAMS
+        "/api/v1/properties", params=SEMANTIC_STATUS_PARAMS
     )
 
     assert sold.id in _ids(resp)

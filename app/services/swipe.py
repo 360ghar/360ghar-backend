@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import and_, case, desc, func, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -21,7 +21,7 @@ def _property_swipe_scope(user_id: int) -> tuple:
     """Predicates for the caller's property swipes.
 
     Flatmates peer swipes share the user_swipes table (target_type='user', target_user_id
-    set, property_id NULL). They are not property swipes, so undo, toggle, stats, batch
+    set, property_id NULL). They are not property swipes, so toggle, batch
     remove and the feed never read them.
     """
     return (
@@ -246,35 +246,6 @@ async def get_swipe_history(
     return swipes, next_payload, count_total
 
 
-async def undo_last_swipe(db: AsyncSession, user_id: int):
-    """Undo last swipe"""
-    stmt = (
-        select(UserSwipe)
-        .where(*_property_swipe_scope(user_id))
-        .order_by(desc(UserSwipe.created_at))
-        .limit(1)
-    )
-
-    result = await db.execute(stmt)
-    last_swipe = result.scalar_one_or_none()
-
-    if last_swipe:
-        # Use savepoint to ensure like count decrement + delete are atomic
-        async with db.begin_nested():
-            if last_swipe.is_liked:
-                update_stmt = (
-                    update(Property)
-                    .where(Property.id == last_swipe.property_id)
-                    .values(like_count=func.greatest(func.coalesce(Property.like_count, 0) - 1, 0))
-                )
-                await db.execute(update_stmt)
-            await db.delete(last_swipe)
-        await db.flush()
-        return last_swipe
-
-    return None
-
-
 async def toggle_swipe(db: AsyncSession, swipe_id: int, user_id: int):
     """Toggle swipe like status"""
     swipe = await db.get(UserSwipe, swipe_id)
@@ -304,34 +275,6 @@ async def toggle_swipe(db: AsyncSession, swipe_id: int, user_id: int):
         return {"id": swipe.id, "new_status": swipe.is_liked, "property_id": swipe.property_id}
 
     return None
-
-
-async def get_swipe_stats(db: AsyncSession, user_id: int):
-    """Get swipe statistics"""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
-    stmt = select(
-        func.count(UserSwipe.id).label("total_swipes"),
-        func.sum(case((UserSwipe.is_liked, 1), else_=0)).label("liked_count"),
-        func.sum(case((~UserSwipe.is_liked, 1), else_=0)).label("disliked_count"),
-    ).where(*_property_swipe_scope(user_id))
-
-    result = await execute_with_transient_retry(
-        db,
-        lambda: db.execute(stmt),
-        operation_name="swipe_stats",
-    )
-    stats = result.one()
-
-    total = stats.total_swipes or 0
-    liked = stats.liked_count or 0
-    disliked = stats.disliked_count or 0
-
-    return {
-        "total_swipes": total,
-        "liked_count": liked,
-        "disliked_count": disliked,
-        "like_percentage": (liked / total * 100) if total > 0 else 0,
-    }
 
 
 async def get_user_like_for_property(

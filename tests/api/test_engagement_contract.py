@@ -676,15 +676,6 @@ async def test_batch_remove_lists_the_ids_it_did_not_remove(
     assert response.json() == {"removed_count": 1, "failed_property_ids": [not_swiped.id]}
 
 
-async def test_undo_without_a_swipe_is_404(test_app, client: AsyncClient, db_session):
-    user = await UserFactory.create(db_session)
-    _act_as(test_app, user, get_current_active_user)
-
-    response = await client.delete("/api/v1/swipes/undo")
-
-    assert response.status_code == 404, response.text
-
-
 # -------------------------------------------------------------- removed
 
 
@@ -823,7 +814,7 @@ async def test_flatmates_peer_swipe_is_ignored_by_property_swipe_routes(
 ):
     """A flatmates peer swipe (target_type='user') is not a property swipe.
 
-    The feed, stats, toggle, batch-remove and undo never read or change it.
+    The feed, toggle and batch-remove never read or change it.
     """
     user = await UserFactory.create(db_session)
     peer = await UserFactory.create(db_session)
@@ -832,7 +823,6 @@ async def test_flatmates_peer_swipe_is_ignored_by_property_swipe_routes(
     _act_as(test_app, user, get_current_active_user)
     liked = await client.post("/api/v1/swipes", json={"property_id": prop.id, "is_liked": True})
     assert liked.status_code == 201, liked.text
-    # The newest row in the table is the peer swipe. Undo must still skip it.
     peer_swipe = UserSwipe(
         user_id=user.id,
         property_id=None,
@@ -848,11 +838,7 @@ async def test_flatmates_peer_swipe_is_ignored_by_property_swipe_routes(
 
     _cached_as(test_app, user)
     feed = await client.get("/api/v1/swipes")
-    stats = await client.get("/api/v1/swipes/stats")
     assert [item["id"] for item in feed.json()["items"]] == [prop.id], feed.text
-    assert stats.status_code == 200, stats.text
-    assert stats.json()["total_swipes"] == 1, stats.text
-    assert stats.json()["liked_count"] == 1, stats.text
 
     _act_as(test_app, user, get_current_active_user)
     toggled = await client.put(f"/api/v1/swipes/{peer_id}/toggle")
@@ -860,9 +846,6 @@ async def test_flatmates_peer_swipe_is_ignored_by_property_swipe_routes(
 
     removed = await client.post("/api/v1/swipes/batch-remove", json={"property_ids": [prop.id]})
     assert removed.json() == {"removed_count": 1, "failed_property_ids": []}, removed.text
-
-    undo = await client.delete("/api/v1/swipes/undo")
-    assert undo.status_code == 404, undo.text
 
     await db_session.refresh(peer_swipe)
     assert peer_swipe.is_liked is True

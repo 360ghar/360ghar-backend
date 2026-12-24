@@ -505,50 +505,6 @@ async def _listing_page(
 
 
 @router.get(
-    "/semantic-search", response_model=CursorPage[Property], summary="Semantic property search"
-)
-async def semantic_property_search(
-    filters: UnifiedPropertyFilter = Depends(build_property_filters),
-    page: CursorParams = Depends(),
-    current_user: UserSchema | None = Depends(get_current_user_optional),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Perform semantic (vector-powered) property search.
-    Combines vector similarity with traditional filters and returns relevance scores.
-    """
-    user_id = current_user.id if current_user else None
-
-    logger.info(
-        "Semantic property search request",
-        extra={"user": user_id or "anonymous", "query": filters.search_query},
-    )
-
-    binding = _filter_binding(filters)
-    cursor_payload = page.decoded(binding)
-    rows, next_payload, total = await run_property_search(
-        db,
-        filters,
-        user_id,
-        cursor_payload,
-        page.limit,
-        with_total=page.include_total,
-        semantic_required=True,
-        force_semantic_relevance=True,
-        endpoint_name="semantic_property_search",
-        unavailable_detail="Semantic search is temporarily unavailable. Please retry shortly.",
-    )
-    await attach_tour_links(db, rows)
-    return build_cursor_page(
-        mask_owner_contacts(rows, await load_viewer(db, current_user)),
-        limit=page.limit,
-        next_payload=next_payload,
-        total=total,
-        filters=binding,
-    )
-
-
-@router.get(
     "/recommendations", response_model=CursorPage[Property], summary="List recommended properties"
 )
 async def get_recommendations(

@@ -287,26 +287,6 @@ class TestListProperties:
         assert response.json()["error"]["message"] == "semantic_search requires a search query (q)"
 
     @pytest.mark.asyncio
-    async def test_semantic_search_uses_shared_orchestration(self, client: AsyncClient):
-        """Dedicated semantic endpoint should force semantic relevance search."""
-        with patch(
-            "app.api.api_v1.endpoints.properties.run_property_search",
-            new_callable=AsyncMock,
-        ) as mock_search:
-            mock_search.return_value = ([], None, None)
-
-            response = await client.get(
-                "/api/v1/properties/semantic-search",
-                params={"q": "sunny balcony"},
-            )
-
-            assert response.status_code == 200
-            filters = mock_search.await_args.args[1]
-            assert filters.search_query == "sunny balcony"
-            assert mock_search.await_args.kwargs["semantic_required"] is True
-            assert mock_search.await_args.kwargs["force_semantic_relevance"] is True
-
-    @pytest.mark.asyncio
     async def test_list_properties_returns_503_for_transient_db_error(self, client: AsyncClient):
         """Transient DB failures should map to 503."""
         with patch(

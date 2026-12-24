@@ -85,18 +85,15 @@ def _error_fields(response) -> set[str]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "path", ["/api/v1/users/notification-settings", "/api/v1/users/notifications"]
-)
-async def test_flatmates_app_body_is_rejected_for_the_whole_request(
-    authenticated_client, path
-) -> None:
+async def test_flatmates_app_body_is_rejected_for_the_whole_request(authenticated_client) -> None:
     """The flatmates app sends five removed keys. The PUT fails and stores nothing."""
     with patch(
         "app.api.api_v1.endpoints.users.update_user_notification_settings",
         new_callable=AsyncMock,
     ) as mock_update:
-        response = await authenticated_client.put(path, json=FLATMATES_APP_BODY)
+        response = await authenticated_client.put(
+            "/api/v1/users/notification-settings", json=FLATMATES_APP_BODY
+        )
 
     assert response.status_code == 422
     fields = _error_fields(response)

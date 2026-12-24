@@ -13,7 +13,7 @@ Ghar Core is the property marketplace at the heart of 360 Ghar: listing, discove
 ```
 app/api/api_v1/endpoints/
 ├── properties.py          # list, get, create, update, delete, /me, recommendations
-├── swipes.py              # swipe, history, stats, undo, batch unswipe
+├── swipes.py              # swipe, history, toggle, batch unswipe
 ├── visits.py              # schedule, list, reschedule, cancel, complete
 └── agents.py              # agent CRUD, assignment, workload, system stats
 app/services/
@@ -24,7 +24,7 @@ app/services/
 │   ├── recommendations.py # available-property recs with anon cache
 │   └── helpers.py         # build_location_wkt, listing contract validation
 ├── visibility.py          # viewer identity, owner contact masking, listing_preferences allowlist
-├── swipe.py               # record_swipe, history, stats, toggle, undo
+├── swipe.py               # record_swipe, history, toggle, batch remove
 ├── visit.py               # visit CRUD + flatmate-meeting context validation
 └── agent/                 # crud, analytics, interactions submodules
 app/repositories/

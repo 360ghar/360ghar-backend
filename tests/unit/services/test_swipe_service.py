@@ -174,38 +174,6 @@ class TestGetSwipeHistory:
             assert swipe.is_liked is True
 
 
-class TestUndoLastSwipe:
-    """Tests for undo_last_swipe function."""
-
-    @pytest.mark.asyncio
-    async def test_undo_last_swipe(
-        self,
-        db_session: AsyncSession,
-        test_user,
-        test_swipe,
-    ):
-        """Test undoing last swipe."""
-        from app.services.swipe import undo_last_swipe
-
-        result = await undo_last_swipe(db_session, test_user.id)
-
-        assert result is not None
-        assert result.user_id == test_user.id
-
-    @pytest.mark.asyncio
-    async def test_undo_last_swipe_no_swipes(
-        self,
-        db_session: AsyncSession,
-        test_user_2,
-    ):
-        """Test undoing swipe when none exist."""
-        from app.services.swipe import undo_last_swipe
-
-        result = await undo_last_swipe(db_session, test_user_2.id)
-
-        assert result is None
-
-
 class TestToggleSwipe:
     """Tests for toggle_swipe function."""
 
@@ -238,42 +206,6 @@ class TestToggleSwipe:
         result = await toggle_swipe(db_session, test_swipe.id, test_user_2.id)
 
         assert result is None
-
-
-class TestGetSwipeStats:
-    """Tests for get_swipe_stats function."""
-
-    @pytest.mark.asyncio
-    async def test_get_swipe_stats(
-        self,
-        db_session: AsyncSession,
-        test_user,
-        test_swipes,
-    ):
-        """Test getting swipe statistics."""
-        from app.services.swipe import get_swipe_stats
-
-        result = await get_swipe_stats(db_session, test_user.id)
-
-        assert "total_swipes" in result
-        assert "liked_count" in result
-        assert "disliked_count" in result
-        assert "like_percentage" in result
-        assert result["total_swipes"] == len(test_swipes)
-
-    @pytest.mark.asyncio
-    async def test_get_swipe_stats_no_swipes(
-        self,
-        db_session: AsyncSession,
-        test_user_2,
-    ):
-        """Test getting stats with no swipes."""
-        from app.services.swipe import get_swipe_stats
-
-        result = await get_swipe_stats(db_session, test_user_2.id)
-
-        assert result["total_swipes"] == 0
-        assert result["like_percentage"] == 0
 
 
 class TestGetUserLikeForProperty:

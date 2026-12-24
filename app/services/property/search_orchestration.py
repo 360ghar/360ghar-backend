@@ -137,8 +137,6 @@ async def run_property_search(
     limit: int,
     *,
     with_total: bool = False,
-    semantic_required: bool = False,
-    force_semantic_relevance: bool = False,
     endpoint_name: str = "property_search",
     unavailable_detail: str = "Property search is temporarily unavailable. Please retry shortly.",
 ) -> tuple[list[PropertySchema], dict | None, int | None]:
@@ -153,18 +151,8 @@ async def run_property_search(
     transaction (and a Supavisor client) before the cache check; it now runs
     from the nightly cron endpoint ``POST /flatmates/maintenance/pause-stale-listings``.
     """
-    if semantic_required and not filters.search_query:
-        raise BadRequestException(detail="A search query (q) is required for semantic search")
     if filters.semantic_search and not filters.search_query:
         raise BadRequestException(detail="semantic_search requires a search query (q)")
-
-    if force_semantic_relevance:
-        filters = filters.model_copy(
-            update={
-                "semantic_search": True,
-                "sort_by": SortBy.relevance,
-            }
-        )
 
     with property_read_errors(endpoint_name, user_id, unavailable_detail):
         rows, next_payload, total = await get_unified_properties_optimized(

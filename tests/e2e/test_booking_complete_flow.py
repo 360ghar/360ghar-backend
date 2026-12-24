@@ -318,21 +318,6 @@ class TestBookingListingFlow:
             data = response.json()
             assert "items" in data
 
-    @pytest.mark.asyncio
-    async def test_list_upcoming_bookings(self, authenticated_client: AsyncClient):
-        """Test listing upcoming bookings."""
-        with patch(
-            "app.api.api_v1.endpoints.bookings.get_user_upcoming_bookings",
-            new_callable=AsyncMock,
-        ) as mock_list:
-            mock_list.return_value = ([], None, None)
-
-            response = await authenticated_client.get(
-                "/api/v1/bookings/upcoming/",
-            )
-
-            assert response.status_code == 200
-
 
 class TestBookingStatusTransitions:
     @pytest.mark.asyncio

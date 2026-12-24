@@ -208,40 +208,6 @@ class TestGetUserBookings:
         assert len(rows) == 0
 
 
-class TestGetUserUpcomingBookings:
-    """Tests for get_user_upcoming_bookings function."""
-
-    @pytest.mark.asyncio
-    async def test_get_upcoming_bookings(
-        self,
-        db_session: AsyncSession,
-        test_user,
-        test_bookings,
-    ):
-        """Test getting upcoming bookings."""
-        from app.services.booking import get_user_upcoming_bookings
-
-        rows, _next, _total = await get_user_upcoming_bookings(db_session, test_user.id, cursor_payload={}, limit=100)
-        assert isinstance(rows, list)
-
-
-class TestGetUserPastBookings:
-    """Tests for get_user_past_bookings function."""
-
-    @pytest.mark.asyncio
-    async def test_get_past_bookings(
-        self,
-        db_session: AsyncSession,
-        test_user,
-        test_bookings,
-    ):
-        """Test getting past bookings."""
-        from app.services.booking import get_user_past_bookings
-
-        rows, _next, _total = await get_user_past_bookings(db_session, test_user.id, cursor_payload={}, limit=100)
-        assert isinstance(rows, list)
-
-
 class TestBookingStatusTransitions:
     """Tests for booking status transitions."""
 

@@ -140,9 +140,7 @@ All endpoints are prefixed with `/api/v1`.
 ### ↔️ Swipes (`/swipes`)
 - `POST /`: Record property swipe (like/pass)
 - `GET /`: Get swipe history with full search and filtering capabilities
-- `DELETE /undo/`: Undo last swipe action
 - `PUT /{swipe_id}/toggle/`: Toggle like status of previously swiped property
-- `GET /stats/`: Get user swipe statistics
 
 ### 📅 Visits (`/visits`)
 - `POST /`: Schedule property visit
@@ -428,7 +426,7 @@ Additional endpoints:
 - **Semantic Search**: Hybrid vector + text relevance scoring for richer discovery
 - **Advanced Filtering**: Support for 25+ property filters
 - **Pagination**: Efficient cursor-based pagination for large datasets
-- **Endpoints**: `GET /api/v1/properties` (set `semantic_search=true&q=` for hybrid) and `GET /api/v1/properties/semantic-search` (pure semantic + filters)
+- **Endpoints**: `GET /api/v1/properties` (set `semantic_search=true&q=` for hybrid)
 
 ### Agent Management
 - **Auto-Assignment**: Round-robin agent assignment based on workload

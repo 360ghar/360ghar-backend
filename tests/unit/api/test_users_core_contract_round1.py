@@ -445,9 +445,7 @@ def _route(path: str, method: str) -> APIRoute:
     )
 
 
-def test_notification_compat_route_returns_the_notification_resource() -> None:
-    """(14) PUT /users/notifications and PUT /users/notification-settings share one shape."""
-    assert _route("/notifications", "PUT").response_model is NotificationSettings
+def test_notification_settings_put_returns_the_notification_resource() -> None:
     assert _route("/notification-settings", "PUT").response_model is NotificationSettings
 
 

@@ -14,12 +14,6 @@ from app.schemas.property import Property, PropertyCreate, PropertyUpdate
 # Both are valid rejection paths — we catch either.
 
 
-def _assert_validation_error(exc_info):
-    """Assert that either a pydantic ValidationError or ValidationException was raised."""
-    # Both are acceptable — the important thing is that validation fails
-    pass
-
-
 class TestPropertyCreate:
     """Tests for PropertyCreate schema validation."""
 

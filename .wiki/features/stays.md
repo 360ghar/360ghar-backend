@@ -52,7 +52,7 @@ graph TD
 
 The critical business rule, documented in [AGENTS.md](../../AGENTS.md), is that **overlapping bookings are allowed**. `check_availability` only verifies the property exists and that the guest count fits `max_occupancy`. There are no date-overlap conflict checks, no double-booking guards, and no DB exclusion constraints on bookings. The same property can be shown to and booked by multiple people for the same or overlapping dates. Do not add such guards without explicit instruction.
 
-`get_user_bookings`, `get_user_upcoming_bookings`, and `get_user_past_bookings` all return the 3-tuple shape `(items, next_payload, total)` using keyset pagination on `(created_at, id)` descending, consistent with the [Ghar Core](ghar-core.md) pagination refactor. Admin and agent access flows through `can_access_booking` in `pm_authz.py`.
+`get_user_bookings` returns the 3-tuple shape `(items, next_payload, total)` using keyset pagination on `(created_at, id)` descending, consistent with the [Ghar Core](ghar-core.md) pagination refactor. Admin and agent access flows through `can_access_booking` in `pm_authz.py`.
 
 A cancelled, completed or checked-out booking retains its dates, guest count and payment record. Changing dates or guests on these bookings returns HTTP 400 with `BOOKING_NOT_EDITABLE`. A note or a repeat of the same values leaves the price untouched. The service locks and refreshes the booking before edits, cancellation or manual payment.
 

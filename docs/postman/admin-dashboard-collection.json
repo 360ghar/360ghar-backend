@@ -523,42 +523,6 @@
           "response": []
         },
         {
-          "name": "🔔 Update Notifications (Compat)",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email_notifications\": true,\n  \"push_notifications\": true\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/users/notifications/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "users",
-                "notifications",
-                ""
-              ]
-            },
-            "description": "Compatibility endpoint: stores an arbitrary JSON blob in users.notification_settings."
-          },
-          "response": []
-        },
-        {
           "name": "🔒 Get Privacy Settings",
           "request": {
             "method": "GET",
@@ -611,42 +575,6 @@
               ]
             },
             "description": "Update privacy controls (profile visibility, location sharing, etc.)."
-          },
-          "response": []
-        },
-        {
-          "name": "🔒 Update Privacy (Compat)",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"profile_visibility\": \"private\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/users/privacy/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "users",
-                "privacy",
-                ""
-              ]
-            },
-            "description": "Compatibility endpoint: stores an arbitrary JSON blob in users.privacy_settings."
           },
           "response": []
         }
@@ -1308,82 +1236,6 @@
             "description": "Get personalized property recommendations"
           },
           "response": []
-        },
-        {
-          "name": "🧠 Semantic Property Search",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/properties/semantic-search?q=luxury apartment&page=1&limit=20&lat=28.446400&lng=77.011711&radius=5&property_type=apartment&purpose=rent&price_min=20000&price_max=50000&city=Gurgaon",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "properties",
-                "semantic-search"
-              ],
-              "query": [
-                {
-                  "key": "q",
-                  "value": "luxury apartment",
-                  "description": "Required"
-                },
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "limit",
-                  "value": "20"
-                },
-                {
-                  "key": "lat",
-                  "value": "28.446400",
-                  "disabled": true
-                },
-                {
-                  "key": "lng",
-                  "value": "77.011711",
-                  "disabled": true
-                },
-                {
-                  "key": "radius",
-                  "value": "5",
-                  "disabled": true
-                },
-                {
-                  "key": "property_type",
-                  "value": "apartment",
-                  "disabled": true
-                },
-                {
-                  "key": "purpose",
-                  "value": "rent",
-                  "disabled": true
-                },
-                {
-                  "key": "price_min",
-                  "value": "20000",
-                  "disabled": true
-                },
-                {
-                  "key": "price_max",
-                  "value": "50000",
-                  "disabled": true
-                },
-                {
-                  "key": "city",
-                  "value": "Gurgaon",
-                  "disabled": true
-                }
-              ]
-            },
-            "description": "Vector-powered semantic search. Requires q. Returns relevance_score and vector_distance when available."
-          },
-          "response": []
         }
       ]
     },
@@ -1492,28 +1344,6 @@
           "response": []
         },
         {
-          "name": "↩️ Undo Last Swipe",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/swipes/undo/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "swipes",
-                "undo",
-                ""
-              ]
-            },
-            "description": "Undo the most recent swipe for the current user."
-          },
-          "response": []
-        },
-        {
           "name": "🔁 Toggle Swipe Like",
           "request": {
             "method": "PUT",
@@ -1533,28 +1363,6 @@
               ]
             },
             "description": "Toggle like/unlike for a swipe by swipe_id."
-          },
-          "response": []
-        },
-        {
-          "name": "📊 Swipe Stats",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/swipes/stats/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "swipes",
-                "stats",
-                ""
-              ]
-            },
-            "description": "Get swipe statistics for the current user."
           },
           "response": []
         }
@@ -2171,50 +1979,6 @@
               ]
             },
             "description": "Cancel a booking (booking owner only)."
-          },
-          "response": []
-        },
-        {
-          "name": "📆 My Upcoming Bookings",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/bookings/upcoming/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "bookings",
-                "upcoming",
-                ""
-              ]
-            },
-            "description": "Get upcoming bookings for the current user."
-          },
-          "response": []
-        },
-        {
-          "name": "📜 My Past Bookings",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/bookings/past/",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "bookings",
-                "past",
-                ""
-              ]
-            },
-            "description": "Get past bookings for the current user."
           },
           "response": []
         },

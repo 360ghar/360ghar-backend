@@ -51,7 +51,6 @@ from app.api.api_v1.endpoints import (
     properties,
     public,
     scenes,
-    stays_chat,
     swipes,
     tour_builds,
     # 360 Virtual Tours
@@ -95,7 +94,6 @@ api_router.include_router(nl_search.router, prefix="/properties", tags=["propert
 api_router.include_router(properties.router, prefix="/properties", tags=["properties"])
 api_router.include_router(visits.router, prefix="/visits", tags=["visits"])
 api_router.include_router(leads.router, prefix="/leads", tags=["leads"])
-api_router.include_router(stays_chat.router, prefix="/bookings", tags=["bookings"])
 api_router.include_router(bookings.router, prefix="/bookings", tags=["bookings"])
 api_router.include_router(swipes.router, prefix="/swipes", tags=["swipes"])
 api_router.include_router(agents.router, prefix="/agents", tags=["agents"])

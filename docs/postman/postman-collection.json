@@ -595,36 +595,6 @@
           "response": []
         },
         {
-          "name": "Update Notifications (Compat)",
-          "request": {
-            "method": "PUT",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/users/notifications",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "users",
-                "notifications"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"push_notifications\": true,\n  \"email_notifications\": true\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "description": "Compatibility endpoint for stays app. Accepts partial notification settings."
-          },
-          "response": []
-        },
-        {
           "name": "Get Privacy Settings",
           "request": {
             "method": "GET",
@@ -670,36 +640,6 @@
                 }
               }
             }
-          },
-          "response": []
-        },
-        {
-          "name": "Update Privacy (Compat)",
-          "request": {
-            "method": "PUT",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/users/privacy",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "users",
-                "privacy"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"profile_visibility\": \"public\",\n  \"location_sharing\": true\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "description": "Compatibility endpoint for stays app."
           },
           "response": []
         }
@@ -994,63 +934,6 @@
                   "key": "limit",
                   "value": "20",
                   "description": "Items per page"
-                }
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Semantic Property Search",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/properties/semantic-search?q=2%20bhk%20in%20Koramangala&semantic_search=true&sort_by=relevance",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "properties",
-                "semantic-search"
-              ],
-              "query": [
-                {
-                  "key": "q",
-                  "value": "2 bhk in Koramangala with parking",
-                  "description": "Required search query used for embeddings"
-                },
-                {
-                  "key": "semantic_search",
-                  "value": "true",
-                  "description": "Enable hybrid vector similarity + text search"
-                },
-                {
-                  "key": "city",
-                  "value": "Bengaluru",
-                  "description": "Optional city filter",
-                  "disabled": true
-                },
-                {
-                  "key": "price_max",
-                  "value": "60000",
-                  "description": "Optional price ceiling",
-                  "disabled": true
-                },
-                {
-                  "key": "sort_by",
-                  "value": "relevance",
-                  "description": "Use relevance to combine vector and text scores"
-                },
-                {
-                  "key": "page",
-                  "value": "1"
-                },
-                {
-                  "key": "limit",
-                  "value": "10"
                 }
               ]
             }
@@ -1423,46 +1306,6 @@
           "response": []
         },
         {
-          "name": "Get Swipe Stats",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/swipes/stats",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "swipes",
-                "stats"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Undo Last Swipe",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/swipes/undo",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "swipes",
-                "undo"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
           "name": "Toggle Swipe Like",
           "request": {
             "method": "PUT",
@@ -1796,46 +1639,6 @@
                 "v1",
                 "bookings",
                 ""
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Get Upcoming Bookings",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/bookings/upcoming",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "bookings",
-                "upcoming"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Get Past Bookings",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/bookings/past",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "bookings",
-                "past"
               ]
             }
           },

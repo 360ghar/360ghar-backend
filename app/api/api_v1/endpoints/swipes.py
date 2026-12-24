@@ -22,7 +22,6 @@ from app.schemas.swipe import (
     BatchRemoveResult,
     SwipeCreate,
     SwipeOut,
-    SwipeStats,
 )
 from app.schemas.user import User as UserSchema
 from app.services.auth_user_cache import AuthUserSnapshot
@@ -30,9 +29,7 @@ from app.services.property import attach_owner_agents, load_viewer
 from app.services.swipe import (
     batch_unswipe,
     get_swipe_history,
-    get_swipe_stats,
     toggle_swipe,
-    undo_last_swipe,
     upsert_property_swipe,
 )
 from app.services.visibility import mask_owner_contacts
@@ -159,19 +156,6 @@ async def get_user_swipe_history(
         raise
 
 
-@router.delete("/undo", status_code=204, summary="Undo last swipe")
-async def undo_last_swipe_endpoint(
-    current_user: UserSchema = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)
-):
-    """Undo the last swipe for the user. Returns 204, or 404 when there is nothing to undo."""
-    undone_swipe = await undo_last_swipe(db, current_user.id)
-
-    if not undone_swipe:
-        raise HTTPException(status_code=404, detail="No swipes to undo")
-
-    return Response(status_code=204)
-
-
 @router.put("/{swipe_id}/toggle", response_model=SwipeOut, summary="Toggle swipe like")
 async def toggle_swipe_like(
     swipe_id: int,
@@ -186,24 +170,6 @@ async def toggle_swipe_like(
     return SwipeOut(
         id=result["id"], property_id=result["property_id"], is_liked=result["new_status"]
     )
-
-
-@router.get("/stats", response_model=SwipeStats, summary="Get swipe statistics")
-async def get_user_swipe_statistics(
-    current_user: AuthUserSnapshot = Depends(get_current_cached_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Get user's swipe statistics"""
-    try:
-        return SwipeStats(**await get_swipe_stats(db, current_user.id))
-    except Exception as exc:
-        raise_read_service_unavailable(
-            exc,
-            endpoint="swipe_stats",
-            detail="Swipe statistics are temporarily unavailable. Please retry shortly.",
-            extra={"user": current_user.id},
-        )
-        raise
 
 
 @router.post("/batch-remove", response_model=BatchRemoveResult, summary="Batch remove swipes")
