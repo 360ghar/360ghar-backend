@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from html import unescape
 from typing import Any
 
@@ -109,6 +110,8 @@ def build_metadata(prop: dict[str, Any], amenities: list[str], tags: list[str]) 
             import datetime as _dt
             if isinstance(v, (_dt.datetime, _dt.date)):
                 return v.isoformat()
+            if isinstance(v, Decimal):  # NUMERIC columns; metadata is written as JSON
+                return float(v)
         except (TypeError, ValueError):
             pass
         return v

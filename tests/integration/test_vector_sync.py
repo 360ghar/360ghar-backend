@@ -1,0 +1,111 @@
+"""The incremental property embedding sync, run against real pgvector tables."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+
+from app.vector import sync
+from tests.fixtures.factories import PropertyFactory
+
+
+def _vector_for(title: str) -> list[float]:
+    """A 768-d vector that identifies the title it was made from."""
+    return [float(len(title))] + [0.0] * 767
+
+
+@pytest_asyncio.fixture
+async def vector_db(db_session, monkeypatch):
+    """The two sync tables (migration-only, so not in the model metadata) and a fake embedder."""
+    await db_session.execute(
+        text(
+            "CREATE TABLE property_embeddings (property_id BIGINT PRIMARY KEY, "
+            "embedding vector(768) NOT NULL, metadata JSONB NOT NULL, emb_text_hash TEXT NOT NULL, "
+            "created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ)"
+        )
+    )
+    await db_session.execute(
+        text("CREATE TABLE vector_sync_state (key TEXT PRIMARY KEY, last_watermark TIMESTAMPTZ)")
+    )
+    await db_session.execute(text("INSERT INTO vector_sync_state VALUES ('properties', NULL)"))
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    async def fake_embed(texts):
+        return [_vector_for(t.splitlines()[0]) for t in texts]
+
+    monkeypatch.setattr(sync, "AsyncSessionLocalBG", session)
+    monkeypatch.setattr(sync, "embed", fake_embed)
+    return db_session
+
+
+async def _stored(db) -> dict[int, float]:
+    rows = await db.execute(
+        text("SELECT property_id, (embedding::real[])[1] FROM property_embeddings")
+    )
+    return {pid: first for pid, first in rows.all()}
+
+
+@pytest.mark.asyncio
+async def test_a_priced_property_is_embedded(vector_db, test_property):
+    await vector_db.commit()
+
+    await sync.run_property_vector_sync()
+
+    prices = await vector_db.execute(
+        text("SELECT metadata->'base_price', metadata->'monthly_rent' FROM property_embeddings")
+    )
+    assert prices.one() == (float(test_property.base_price), 50000.0)
+
+
+@pytest.mark.asyncio
+async def test_changed_row_after_an_unchanged_row_gets_its_own_vector(vector_db, test_user):
+    db = vector_db
+    a = await PropertyFactory.create(db, owner=test_user, title="A")
+    b = await PropertyFactory.create(db, owner=test_user, title="BB")
+    await db.commit()
+    await sync.run_property_vector_sync()
+    before = await _stored(db)
+
+    # Both rows are touched, but only b's embedding text changes.
+    await db.execute(
+        text("UPDATE properties SET updated_at = now() + interval '1 hour' WHERE id = :id"),
+        {"id": a.id},
+    )
+    await db.execute(
+        text(
+            "UPDATE properties SET title = 'BBBBBBBB', updated_at = now() + interval '2 hours' "
+            "WHERE id = :id"
+        ),
+        {"id": b.id},
+    )
+    await db.commit()
+
+    stats = await sync.run_property_vector_sync()
+
+    after = await _stored(db)
+    assert after[a.id] == before[a.id]
+    assert after[b.id] != before[b.id]
+    assert stats == {"scanned": 2, "embedded": 1, "updated": 2}
+
+
+@pytest.mark.asyncio
+async def test_rows_that_share_a_timestamp_across_a_batch_edge_are_all_embedded(
+    vector_db, test_user, monkeypatch
+):
+    """A bulk UPDATE stamps every row with one transaction time, so a batch can end inside a tie."""
+    db = vector_db
+    ids = [(await PropertyFactory.create(db, owner=test_user, title=t)).id for t in "ABC"]
+    await db.execute(text("UPDATE properties SET updated_at = now()"))
+    await db.commit()
+    monkeypatch.setattr(sync.settings, "VECTOR_SYNC_BATCH_SIZE", 2)
+
+    await sync.run_property_vector_sync()
+    await sync.run_property_vector_sync()
+
+    assert sorted(await _stored(db)) == sorted(ids)

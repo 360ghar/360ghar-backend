@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -48,20 +48,11 @@ async def _fetch_changed_properties(db: AsyncSession, since: datetime | None, li
     stmt = select(*embedding_columns).select_from(Property)
 
     if since is not None:
-        stmt = stmt.where(
-            or_(
-                and_(
-                    Property.updated_at.is_not(None),
-                    Property.updated_at > since,
-                ),
-                and_(
-                    Property.updated_at.is_(None),
-                    Property.created_at > since,
-                ),
-            )
-        )
+        stmt = stmt.where(Property.updated_at > since)
 
-    stmt = stmt.order_by(Property.updated_at.asc().nullslast()).limit(limit)
+    # WITH TIES: one bulk UPDATE gives every row the same updated_at. The watermark
+    # moves to the batch maximum, so a batch must not end inside a group of equal values.
+    stmt = stmt.order_by(Property.updated_at).fetch(limit, with_ties=True)
     res = await db.execute(stmt)
     rows = res.mappings().all()
     return [dict(r) for r in rows]
@@ -144,11 +135,14 @@ async def _embed_texts(texts_to_embed: list[str]) -> list[list[float]]:
 
 
 async def _upsert_batch(db: AsyncSession, props: list[dict[str, Any]], metas: list[dict[str, Any]], hashes: list[str], need_embed_flags: list[bool], vectors: list[list[float]]) -> None:
-    """Upsert embeddings into DB — session held only for writes."""
+    """Upsert embeddings into DB — session held only for writes.
+
+    ``vectors`` holds one vector per True flag, in row order. An unchanged row takes none.
+    """
     vec_iter = iter(vectors)
     for p, meta, h, need_embed in zip(props, metas, hashes, need_embed_flags, strict=True):
         pid = int(p["id"])
-        emb = next(vec_iter) if need_embed and vectors else None
+        emb = next(vec_iter) if need_embed else None
         await upsert_embedding(db, pid, emb, meta, h)
 
 
@@ -201,28 +195,17 @@ async def run_property_vector_sync() -> dict[str, int | bool]:
     texts_to_embed = [t for t, f in zip(texts, need_embed_flags, strict=True) if f]
     vectors = await _embed_texts(texts_to_embed)
 
-    # Rebuild full vectors list aligned with props ordering
-    vec_iter = iter(vectors)
-    full_vectors: list[list[float]] = []
-    for need in need_embed_flags:
-        full_vectors.append(next(vec_iter) if need and vectors else [])
-
     # Phase 3: Upsert + watermark advance (new session, brief)
     async with AsyncSessionLocalBG() as db:
         try:
-            await _upsert_batch(db, changed, metas, hashes, need_embed_flags, full_vectors)
+            await _upsert_batch(db, changed, metas, hashes, need_embed_flags, vectors)
             await db.commit()
 
+            stats["embedded"] = len(vectors)
             stats["updated"] = len(changed)
 
-            timestamps = [t for p in changed if (t := p.get("updated_at") or p.get("created_at")) is not None]
-            new_wm = max(timestamps)
-            if isinstance(new_wm, datetime):
-                await write_watermark(db, new_wm)
-                await db.commit()
-            else:
-                await write_watermark(db, datetime.now(timezone.utc))
-                await db.commit()
+            await write_watermark(db, changed[-1]["updated_at"])
+            await db.commit()
         except Exception:
             logger.error("Vector sync phase 3 (upsert/watermark) failed", exc_info=True)
             await db.rollback()
