@@ -32,8 +32,6 @@ _SOURCES = [
     },
 ]
 
-# City detection keywords → canonical city name
-
 
 class AggregatorEauctionsScraper(BankAuctionSource):
     name = "aggregator_eauctions"
