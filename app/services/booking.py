@@ -3,13 +3,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.config import settings
-from app.core.db_resilience import apply_statement_timeout, execute_with_transient_retry
 from app.core.exceptions import (
     BadRequestException,
     BookingConflictError,
@@ -20,8 +19,8 @@ from app.models.bookings import Booking
 from app.models.enums import BookingStatus, PaymentStatus, PropertyPurpose
 from app.models.properties import Property
 from app.models.users import User
+from app.repositories.base import list_keyset
 from app.schemas.booking import BookingCreate, BookingPayment, BookingReview, BookingUpdate
-from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 
 logger = get_logger(__name__)
 
@@ -198,7 +197,6 @@ async def get_user_bookings(
     status: BookingStatus | None = None,
 ) -> tuple[list, dict | None, int | None]:
     """Get all bookings for a user (keyset-paginated), optionally by status."""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     # Eager-load the property so serialize_booking can embed it without an
     # async lazy-load (MissingGreenlet) when rendering the visit/booking widgets.
     stmt = (
@@ -208,32 +206,16 @@ async def get_user_bookings(
     )
     if status is not None:
         stmt = stmt.where(Booking.booking_status == status)
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="booking_user_list_count",
-        )
-        count_total = count_result.scalar_one()
-    predicate = keyset_filter(Booking.created_at, Booking.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Booking.created_at.desc(), Booking.id.desc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="booking_user_list_query",
-    )
-    rows = list(result.scalars().all())
-    rows, next_payload = trim_keyset_lookahead(
-        rows,
+        stmt,
+        sort_col=Booking.created_at,
+        id_col=Booking.id,
+        cursor_payload=cursor_payload,
         limit=limit,
-        sort_value=lambda booking: booking.created_at,
-        item_id=lambda booking: booking.id,
+        with_total=with_total,
+        operation_name="booking_user_list",
     )
-    return rows, next_payload, count_total
 
 async def get_user_upcoming_bookings(
     db: AsyncSession,
@@ -243,39 +225,23 @@ async def get_user_upcoming_bookings(
     with_total: bool = False,
 ) -> tuple[list, dict | None, int | None]:
     """Get upcoming bookings for a user (keyset-paginated)."""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     now = datetime.now(timezone.utc)
     stmt = select(Booking).options(*_booking_load_options()).where(
         Booking.user_id == user_id,
         Booking.check_in_date > now,
         Booking.booking_status.in_([BookingStatus.confirmed, BookingStatus.pending])
     )
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="booking_upcoming_list_count",
-        )
-        count_total = count_result.scalar_one()
-    predicate = keyset_filter(Booking.check_in_date, Booking.id, cursor_payload, descending=False)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Booking.check_in_date.asc(), Booking.id.asc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="booking_upcoming_list_query",
-    )
-    rows = list(result.scalars().all())
-    rows, next_payload = trim_keyset_lookahead(
-        rows,
+        stmt,
+        sort_col=Booking.check_in_date,
+        id_col=Booking.id,
+        cursor_payload=cursor_payload,
         limit=limit,
-        sort_value=lambda booking: booking.check_in_date,
-        item_id=lambda booking: booking.id,
+        with_total=with_total,
+        operation_name="booking_upcoming_list",
+        descending=False,
     )
-    return rows, next_payload, count_total
 
 async def get_user_past_bookings(
     db: AsyncSession,
@@ -285,38 +251,21 @@ async def get_user_past_bookings(
     with_total: bool = False,
 ) -> tuple[list, dict | None, int | None]:
     """Get past bookings for a user (keyset-paginated)."""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     now = datetime.now(timezone.utc)
     stmt = select(Booking).options(*_booking_load_options()).where(
         Booking.user_id == user_id,
         Booking.check_out_date < now
     )
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="booking_past_list_count",
-        )
-        count_total = count_result.scalar_one()
-    predicate = keyset_filter(Booking.check_out_date, Booking.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Booking.check_out_date.desc(), Booking.id.desc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="booking_past_list_query",
-    )
-    rows = list(result.scalars().all())
-    rows, next_payload = trim_keyset_lookahead(
-        rows,
+        stmt,
+        sort_col=Booking.check_out_date,
+        id_col=Booking.id,
+        cursor_payload=cursor_payload,
         limit=limit,
-        sort_value=lambda booking: booking.check_out_date,
-        item_id=lambda booking: booking.id,
+        with_total=with_total,
+        operation_name="booking_past_list",
     )
-    return rows, next_payload, count_total
 
 async def _lock_booking(db: AsyncSession, booking_id: int) -> Booking | None:
     """Read current payment and refund state even if the route loaded this row earlier."""
@@ -639,7 +588,6 @@ async def get_all_bookings(
 
     ``q`` matches the booking reference, the primary guest's name or email, or the property title.
     """
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     Owner = aliased(User)
 
     stmt = select(Booking).options(*_booking_load_options())
@@ -670,31 +618,13 @@ async def get_all_bookings(
 
     if filters:
         stmt = stmt.where(and_(*filters))
-
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="booking_all_list_count",
-        )
-        count_total = count_result.scalar_one()
-
-    predicate = keyset_filter(Booking.created_at, Booking.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Booking.created_at.desc(), Booking.id.desc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="booking_all_list_query",
-    )
-    rows = list(result.scalars().all())
-    rows, next_payload = trim_keyset_lookahead(
-        rows,
+        stmt,
+        sort_col=Booking.created_at,
+        id_col=Booking.id,
+        cursor_payload=cursor_payload,
         limit=limit,
-        sort_value=lambda booking: booking.created_at,
-        item_id=lambda booking: booking.id,
+        with_total=with_total,
+        operation_name="booking_all_list",
     )
-    return rows, next_payload, count_total

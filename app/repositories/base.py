@@ -7,11 +7,59 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.config import settings
+from app.core.db_resilience import apply_statement_timeout, execute_with_transient_retry
 from app.core.logging import get_logger
+from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 
 logger = get_logger(__name__)
 
 T = TypeVar("T")
+
+
+async def list_keyset(
+    db: AsyncSession,
+    stmt: Any,
+    *,
+    sort_col: Any,
+    id_col: Any,
+    cursor_payload: dict,
+    limit: int,
+    operation_name: str,
+    with_total: bool = False,
+    descending: bool = True,
+) -> tuple[list, dict | None, int | None]:
+    """Read one keyset page of an entity select: the rows, the next cursor payload and the total.
+
+    ``stmt`` carries the filters and load options only. ``operation_name`` is the log
+    prefix; the two reads add ``_count`` and ``_query``.
+    """
+    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
+    count_total = None
+    if with_total:
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        count_result = await execute_with_transient_retry(
+            db, lambda: db.execute(count_stmt), operation_name=f"{operation_name}_count"
+        )
+        count_total = count_result.scalar_one()
+    predicate = keyset_filter(sort_col, id_col, cursor_payload, descending=descending)
+    if predicate is not None:
+        stmt = stmt.where(predicate)
+    order = (
+        (sort_col.desc(), id_col.desc()) if descending else (sort_col.asc(), id_col.asc())
+    )
+    page_stmt = stmt.order_by(*order).limit(limit + 1)
+    result = await execute_with_transient_retry(
+        db, lambda: db.execute(page_stmt), operation_name=f"{operation_name}_query"
+    )
+    rows, next_payload = trim_keyset_lookahead(
+        result.scalars().all(),
+        limit=limit,
+        sort_value=lambda row: getattr(row, sort_col.key),
+        item_id=lambda row: getattr(row, id_col.key),
+    )
+    return rows, next_payload, count_total
+
 
 class BaseRepository(Generic[T]):
     """

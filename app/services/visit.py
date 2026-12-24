@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.config import settings
-from app.core.db_resilience import apply_statement_timeout, execute_with_transient_retry
 from app.core.exceptions import BadRequestException, ConflictException
 from app.core.logging import get_logger
 from app.models.agents import Agent
@@ -22,7 +21,7 @@ from app.models.enums import (
 from app.models.properties import Property, PropertyAmenity, Visit
 from app.models.social import UserMatch
 from app.models.users import User
-from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
+from app.repositories.base import list_keyset
 from app.schemas.visit import VisitCreate, VisitUpdate
 
 logger = get_logger(__name__)
@@ -251,36 +250,21 @@ async def get_user_visits(
     status: VisitStatus | None = None,
 ) -> tuple[list, dict | None, int | None]:
     """Get all visits for a user (keyset-paginated), optionally by status."""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     stmt = select(Visit).options(*_visit_load_options()).where(
         or_(Visit.user_id == user_id, Visit.counterparty_user_id == user_id)
     )
     if status is not None:
         stmt = stmt.where(Visit.status == status)
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="visit_user_list_count",
-        )
-        count_total = count_result.scalar_one()
-    predicate = keyset_filter(Visit.scheduled_date, Visit.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Visit.scheduled_date.desc(), Visit.id.desc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="visit_user_list_query",
+        stmt,
+        sort_col=Visit.scheduled_date,
+        id_col=Visit.id,
+        cursor_payload=cursor_payload,
+        limit=limit,
+        with_total=with_total,
+        operation_name="visit_user_list",
     )
-    rows = list(result.scalars().all())
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].scheduled_date), rows[-1].id)
-    return rows, next_payload, count_total
 
 async def get_user_upcoming_visits(
     db: AsyncSession,
@@ -290,7 +274,6 @@ async def get_user_upcoming_visits(
     with_total: bool = False,
 ) -> tuple[list, dict | None, int | None]:
     """Get upcoming visits for a user (keyset-paginated)."""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     now = datetime.now(timezone.utc)
     stmt = (
         select(Visit)
@@ -301,30 +284,17 @@ async def get_user_upcoming_visits(
             Visit.status.in_([VisitStatus.requested, VisitStatus.confirmed, VisitStatus.reschedule_suggested])
         )
     )
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="visit_upcoming_list_count",
-        )
-        count_total = count_result.scalar_one()
-    predicate = keyset_filter(Visit.scheduled_date, Visit.id, cursor_payload, descending=False)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Visit.scheduled_date.asc(), Visit.id.asc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="visit_upcoming_list_query",
+        stmt,
+        sort_col=Visit.scheduled_date,
+        id_col=Visit.id,
+        cursor_payload=cursor_payload,
+        limit=limit,
+        with_total=with_total,
+        operation_name="visit_upcoming_list",
+        descending=False,
     )
-    rows = list(result.scalars().all())
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].scheduled_date), rows[-1].id)
-    return rows, next_payload, count_total
 
 async def get_user_past_visits(
     db: AsyncSession,
@@ -334,7 +304,6 @@ async def get_user_past_visits(
     with_total: bool = False,
 ) -> tuple[list, dict | None, int | None]:
     """Get past visits for a user (keyset-paginated)."""
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     now = datetime.now(timezone.utc)
     stmt = (
         select(Visit)
@@ -344,30 +313,16 @@ async def get_user_past_visits(
             Visit.scheduled_date < now
         )
     )
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="visit_past_list_count",
-        )
-        count_total = count_result.scalar_one()
-    predicate = keyset_filter(Visit.scheduled_date, Visit.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Visit.scheduled_date.desc(), Visit.id.desc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="visit_past_list_query",
+        stmt,
+        sort_col=Visit.scheduled_date,
+        id_col=Visit.id,
+        cursor_payload=cursor_payload,
+        limit=limit,
+        with_total=with_total,
+        operation_name="visit_past_list",
     )
-    rows = list(result.scalars().all())
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].scheduled_date), rows[-1].id)
-    return rows, next_payload, count_total
 
 # Valid status transitions: only these changes are allowed via the generic update.
 _VALID_STATUS_TRANSITIONS: dict[VisitStatus, set[VisitStatus]] = {
@@ -545,40 +500,21 @@ async def get_agent_visits(
     ``party_user_id`` narrows the list to visits where that user is the visitor or the
     counterparty. Customers pass their own id, so they see only their own visits.
     """
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     where = [Visit.agent_id == agent_id]
     if party_user_id is not None:
         where.append(or_(Visit.user_id == party_user_id, Visit.counterparty_user_id == party_user_id))
 
     stmt = select(Visit).options(*_visit_load_options()).where(*where)
-
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count(Visit.id)).where(*where)
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="visit_agent_list_count",
-        )
-        count_total = count_result.scalar_one()
-
-    predicate = keyset_filter(Visit.scheduled_date, Visit.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Visit.scheduled_date.desc(), Visit.id.desc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="visit_agent_list_query",
+        stmt,
+        sort_col=Visit.scheduled_date,
+        id_col=Visit.id,
+        cursor_payload=cursor_payload,
+        limit=limit,
+        with_total=with_total,
+        operation_name="visit_agent_list",
     )
-    rows = list(result.scalars().all())
-
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].scheduled_date), rows[-1].id)
-
-    return rows, next_payload, count_total
 
 async def mark_visit_completed(db: AsyncSession, visit_id: int, notes: str | None = None, feedback: str | None = None):
     """Mark a visit as completed.
@@ -651,7 +587,6 @@ async def get_all_visits(
 
     ``q`` matches the property title, the visitor's name or the agent's name.
     """
-    await apply_statement_timeout(db, settings.DB_READ_STATEMENT_TIMEOUT_MS)
     Owner = aliased(User)
 
     stmt = select(Visit).options(*_visit_load_options())
@@ -683,29 +618,13 @@ async def get_all_visits(
 
     if filters:
         stmt = stmt.where(and_(*filters))
-
-    count_total = None
-    if with_total:
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        count_result = await execute_with_transient_retry(
-            db,
-            lambda: db.execute(count_stmt),
-            operation_name="visit_all_list_count",
-        )
-        count_total = count_result.scalar_one()
-
-    predicate = keyset_filter(Visit.scheduled_date, Visit.id, cursor_payload, descending=True)
-    if predicate is not None:
-        stmt = stmt.where(predicate)
-    stmt = stmt.order_by(Visit.scheduled_date.desc(), Visit.id.desc()).limit(limit + 1)
-    result = await execute_with_transient_retry(
+    return await list_keyset(
         db,
-        lambda: db.execute(stmt),
-        operation_name="visit_all_list_query",
+        stmt,
+        sort_col=Visit.scheduled_date,
+        id_col=Visit.id,
+        cursor_payload=cursor_payload,
+        limit=limit,
+        with_total=with_total,
+        operation_name="visit_all_list",
     )
-    rows = list(result.scalars().all())
-    next_payload = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        next_payload = keyset_payload(keyset_sort_value(rows[-1].scheduled_date), rows[-1].id)
-    return rows, next_payload, count_total
