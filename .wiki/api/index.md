@@ -35,9 +35,7 @@ All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter
 | (root) | oauth | `oauth/` | OAuth 2.1 endpoints for MCP. Mounted at root for MCP compatibility. |
 | `/pm/dashboard` | pm-dashboard | `pm_dashboard.py` | PM owner/agent overview. |
 | `/pm/properties` | pm-properties | `pm_properties.py` | Managed property CRUD. |
-| `/pm/assignments` | pm-assignments | `pm_assignments.py` | Owner-to-RM assignments. |
 | `/pm/applications`, `/pm/public` | pm-applications, pm-public | `pm_applications.py` | Rental applications. Public router for applicant-facing flows. |
-| `/pm/tenants` | pm-tenants | `pm_tenants.py` | Tenant management. |
 | `/pm/leases` | pm-leases | `pm_leases.py` | Lease lifecycle. |
 | `/pm/rent` | pm-rent | `pm_rent.py` | Rent charges and payments. |
 | `/pm/expenses` | pm-expenses | `pm_expenses.py` | Owner expenses. |

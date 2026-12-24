@@ -11,7 +11,7 @@ from app.models.pm_documents import Document as DocumentModel
 from app.models.users import User
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.pm_document import Document as DocumentSchema
-from app.schemas.pm_document import DocumentDownload, DocumentUpdate
+from app.schemas.pm_document import DocumentUpdate
 from app.services.pm_documents import (
     assert_can_access_document,
     create_document,
@@ -159,19 +159,3 @@ async def patch_document(
         shared_with_agent=payload.shared_with_agent,
     )
     return await _to_schema(db, doc, current_user)
-
-
-@router.get(
-    "/{document_id}/download", response_model=DocumentDownload, summary="Download property document"
-)
-async def download_document(
-    document_id: int,
-    current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Get a delivery URL for a document the caller may open."""
-    doc = await assert_can_access_document(db, actor=current_user, document_id=document_id)
-    url = await viewer_file_url(db, doc=doc, actor=current_user)
-    if url is None:
-        raise InsufficientPermissionsError("Not authorized to access this document")
-    return DocumentDownload(url=url)

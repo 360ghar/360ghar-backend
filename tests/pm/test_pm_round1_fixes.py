@@ -450,39 +450,6 @@ async def test_dashboard_activity_items_carry_title_description_and_datetime(tes
 # ---------------------------------------------------------------------------
 
 
-async def test_tenant_summary_reports_status_and_property_name(test_app, db_session):
-    owner = await _user(db_session, name="Owner")
-    other_owner = await _user(db_session, name="Other owner")
-    tenant = await _user(db_session, name="Tenant")
-    prop = await _property(db_session, owner)
-    prop.title = "Owner Flat"
-    lease = await _lease(db_session, owner, prop, tenant)
-
-    async with await _client(test_app, owner) as client:
-        active = await client.get("/api/v1/pm/tenants")
-        assert active.status_code == 200, active.text
-        row = next(i for i in active.json()["items"] if i["user_id"] == tenant.id)
-        assert row["status"] == "active"
-        assert row["property_name"] == "Owner Flat"
-
-    # The same tenant holds a lease with another owner. That owner's title must not show here.
-    other_prop = await _property(db_session, other_owner)
-    other_prop.title = "Other Flat"
-    await _lease(db_session, other_owner, other_prop, tenant)
-    async with await _client(test_app, owner) as client:
-        scoped = await client.get("/api/v1/pm/tenants")
-        row = next(i for i in scoped.json()["items"] if i["user_id"] == tenant.id)
-        assert row["property_name"] == "Owner Flat"
-
-    lease.status = LeaseStatus.terminated
-    await db_session.flush()
-    async with await _client(test_app, owner) as client:
-        vacated = await client.get("/api/v1/pm/tenants")
-        row = next(i for i in vacated.json()["items"] if i["user_id"] == tenant.id)
-        assert row["status"] == "vacated"
-        assert row["property_name"] is None
-
-
 # ---------------------------------------------------------------------------
 # Minor 8: a tenant claim waits for the owner. The owner settles it, or the tenant or owner removes it.
 # ---------------------------------------------------------------------------

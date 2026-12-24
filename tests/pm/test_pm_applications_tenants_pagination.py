@@ -1,31 +1,29 @@
-"""Cursor-pagination integration tests for pm/applications/forms,
-pm/applications, and pm/tenants.
+"""Cursor-pagination integration tests for pm/applications/forms and
+pm/applications.
 
 Each endpoint gets:
   - a page-walk test (limit=2, 3 seeded rows, has_more True, no overlap)
   - an invalid-cursor-400 test asserting error.code == "INVALID_CURSOR"
 
-For offset-fallback endpoints (list_applications, list_tenants):
+For the offset-fallback endpoint (list_applications):
   - at least one include_total assertion.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from app.models.enums import (
-    LeaseStatus,
     PropertyPurpose,
     PropertyType,
     RentalApplicationStatus,
     UserRole,
 )
-from app.models.pm_leases import Lease
 from app.models.pm_tenants import RentalApplication, RentalApplicationForm
 from app.models.properties import Property
 from app.models.users import User
@@ -161,64 +159,6 @@ async def seeded_applications(
 
 
 # ---------------------------------------------------------------------------
-# Fixtures for list_tenants (offset-fallback with group_by)
-# ---------------------------------------------------------------------------
-
-
-@pytest_asyncio.fixture
-async def seeded_tenants(db_session, pm_owner, pm_property) -> list[User]:
-    """Create 3 tenant users each with an active lease under pm_owner."""
-    tenant_users = []
-    today = date.today()
-
-    for i in range(3):
-        tenant = User(
-            supabase_user_id=str(uuid.uuid4()),
-            email=f"tenant_pag_{i}@example.com",
-            phone=f"+9190000{i:04d}",
-            full_name=f"Tenant User {i}",
-            role=UserRole.user.value,
-            is_active=True,
-            is_verified=True,
-        )
-        db_session.add(tenant)
-        await db_session.flush()
-
-        # One occupying lease per property (uq_leases_property_active): one unit per tenant.
-        unit = Property(
-            title=f"Unit {i} for tenant pagination",
-            property_type=PropertyType.apartment,
-            purpose=PropertyPurpose.rent,
-            base_price=25000,
-            owner_id=pm_owner.id,
-            is_managed=True,
-        )
-        db_session.add(unit)
-        await db_session.flush()
-
-        lease = Lease(
-            property_id=unit.id,
-            owner_id=pm_owner.id,
-            tenant_user_id=tenant.id,
-            tenant_name=f"Tenant User {i}",
-            tenant_phone=f"+9190000{i:04d}",
-            status=LeaseStatus.active,
-            start_date=today - timedelta(days=30),
-            end_date=today + timedelta(days=335),
-            monthly_rent=15000.0 + i * 500,
-            security_deposit=30000.0,
-            grace_period_days=5,
-            payment_due_day=1,
-        )
-        db_session.add(lease)
-        await db_session.flush()
-        await db_session.refresh(tenant)
-        tenant_users.append(tenant)
-
-    return tenant_users
-
-
-# ---------------------------------------------------------------------------
 # Tests: list_application_forms  (GET /pm/applications/forms)
 # ---------------------------------------------------------------------------
 
@@ -293,50 +233,5 @@ async def test_applications_include_total(
 
 async def test_applications_invalid_cursor_400(pm_client: AsyncClient) -> None:
     r = await pm_client.get("/api/v1/pm/applications?cursor=garbage!!!")
-    assert r.status_code == 400, r.text
-    assert r.json()["error"]["code"] == "INVALID_CURSOR"
-
-
-# ---------------------------------------------------------------------------
-# Tests: list_tenants  (GET /pm/tenants)
-# ---------------------------------------------------------------------------
-
-
-async def test_tenants_cursor_paginates(
-    pm_client: AsyncClient,
-    seeded_tenants: list[User],
-) -> None:
-    r1 = await pm_client.get("/api/v1/pm/tenants?limit=2")
-    assert r1.status_code == 200, r1.text
-    body1 = r1.json()
-    assert set(body1) >= {"items", "next_cursor", "has_more", "limit"}
-    assert len(body1["items"]) == 2
-    assert body1["has_more"] is True
-    assert body1["next_cursor"]
-
-    r2 = await pm_client.get(f"/api/v1/pm/tenants?limit=2&cursor={body1['next_cursor']}")
-    assert r2.status_code == 200, r2.text
-    body2 = r2.json()
-    assert body2["has_more"] is False
-    assert body2["next_cursor"] is None
-
-    ids1 = {item["user_id"] for item in body1["items"]}
-    ids2 = {item["user_id"] for item in body2["items"]}
-    assert ids1.isdisjoint(ids2)
-
-
-async def test_tenants_include_total(
-    pm_client: AsyncClient,
-    seeded_tenants: list[User],
-) -> None:
-    r = await pm_client.get("/api/v1/pm/tenants?limit=2&include_total=true")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert "total" in body
-    assert body["total"] == 3
-
-
-async def test_tenants_invalid_cursor_400(pm_client: AsyncClient) -> None:
-    r = await pm_client.get("/api/v1/pm/tenants?cursor=garbage!!!")
     assert r.status_code == 400, r.text
     assert r.json()["error"]["code"] == "INVALID_CURSOR"

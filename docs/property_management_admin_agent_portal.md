@@ -190,7 +190,7 @@ Tabs:
 9) Activity/audit
 
 API mapping:
-- Assignment: `POST/PATCH /api/v1/pm/assignments`
+- Assignment: `POST /api/v1/users/{user_id}/assign-agent`
 - Portfolio views: use `owner_id` filters across `/pm/*` list endpoints
 
 ### 5.3 Agents (Admin)
@@ -366,7 +366,6 @@ API mapping:
 - `POST /api/v1/pm/documents/upload`
 - `GET /api/v1/pm/documents`
 - `PATCH /api/v1/pm/documents/{id}`
-- `GET /api/v1/pm/documents/{id}/download`
 
 ### 5.11 Inspections (Admin)
 **Screen: Inspection Checklists**

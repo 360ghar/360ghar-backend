@@ -15,9 +15,7 @@ app/api/api_v1/endpoints/
 ├── pm_documents.py        # document upload, list, delete
 ├── pm_inspections.py      # move_in/move_out/routine inspections
 ├── pm_expenses.py         # expense tracking by category
-├── pm_tenants.py          # tenant list, status transitions
 ├── pm_applications.py     # rental applications + forms
-├── pm_assignments.py      # RM (agent) → owner assignments
 ├── pm_dashboard.py        # portfolio dashboard metrics
 └── pm_reports.py          # financial and occupancy reports
 app/services/
@@ -29,9 +27,7 @@ app/services/
 ├── pm_documents.py        # document storage
 ├── pm_inspections.py      # inspection checklists
 ├── pm_expenses.py         # expense CRUD
-├── pm_tenants.py          # tenant lifecycle
 ├── pm_applications.py     # rental applications
-├── pm_assignments.py      # RM assignments
 ├── pm_dashboard.py        # dashboard aggregation
 └── pm_reports.py          # report generation
 app/models/
@@ -86,8 +82,6 @@ Lease create accepts only `draft`, `pending_signature` and `active`. The ended s
 
 A property has at most one occupying lease, where occupying means `active` or `expiring_soon`. A tenant keeps access to the property and can submit maintenance while its lease is occupying (`pm_authz` uses the same set). The owner, agent and admin rent-due tools read unpaid `RentCharge` rows through `list_rent_charge_page` (`app/services/pm/rent_due.py`), with the same overdue and late-fee rules as the daily job. Owner contact on PM property responses is shown to the owner and admins only (`mask_owner_contact`). Lease create (when the new status is `active`) and renew (when it makes the new lease active) refuse a second occupying lease with 400. The partial unique index `uq_leases_property_active` covers the same set (migration `20261014005020`).
 
-Tenant contact fields (`full_name`, `phone`, `email`) on `GET /pm/tenants` and `GET /pm/tenants/{tenant_user_id}` come from the lease the owner typed (`tenant_name`, `tenant_phone`, `tenant_email`). The user account is not read. An owner can link any user id to a lease, so reading the account would expose that user's details. The detail returns 404 unless a lease in the caller's scope links the tenant.
-
 Documents are private Cloudinary uploads. A PDF is stored under the `raw` resource type. `file_url` is a signed delivery URL. It is signed with the resource type that Cloudinary stored, read from the stored URL. The signed URL does not expire.
 
 Legacy public URLs (decision, explicit exception). Documents uploaded before the private rule keep their stored public URL. A permitted viewer receives that URL, but the URL itself is public, so anyone who holds it can open the file. Re-uploading these rows to private storage is the follow-up. Until then, treat these rows as public.
@@ -121,8 +115,6 @@ New PM operations must go through `pm_authz` — never query `Lease` or `Mainten
 | `app/services/pm_documents.py` | Document storage |
 | `app/services/pm_inspections.py` | Inspection checklists |
 | `app/services/pm_expenses.py` | Expense tracking |
-| `app/services/pm_tenants.py` | Tenant lifecycle |
-| `app/services/pm_assignments.py` | RM assignments |
 | `app/api/api_v1/endpoints/pm_*.py` | 12 endpoint modules |
 | `app/mcp/tool_ops/{leases,rent,maintenance,dashboard}.py` | Shared MCP logic |
 | `app/mcp/chatgpt/pm_*.py` | ChatGPT-specific PM tool wrappers |

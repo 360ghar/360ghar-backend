@@ -565,22 +565,7 @@ GET /api/v1/pm/inspections?property_id=1
 ```
 
 **API:**
-```
-GET /api/v1/pm/tenants?limit=50&offset=0
-Response: [
-  {
-    "user_id": 45,
-    "full_name": "Rahul Sharma",
-    "phone": "+919876543210",
-    "email": "rahul@example.com",
-    "active_leases_count": 2,
-    "total_rent": 55000.00
-  },
-  ...
-]
-```
-
-**Note:** Only tenants with platform user accounts (`tenant_user_id`) appear here. Tenants from leases without `tenant_user_id` will be visible only in property detail > lease tab.
+No tenant list route: group `GET /api/v1/pm/leases` by tenant.
 
 #### 5.4.2 Tenant Detail Screen
 
@@ -601,26 +586,7 @@ Response: [
    - View Documents for this tenant
 
 **API:**
-```
-GET /api/v1/pm/tenants/{tenant_user_id}
-Response: {
-  "user_id": 45,
-  "full_name": "Rahul Sharma",
-  "phone": "+919876543210",
-  "email": "rahul@example.com",
-  "leases": [
-    {
-      "id": 10,
-      "property_title": "Green Valley Apt",
-      "status": "active",
-      "start_date": "2024-01-01",
-      "end_date": "2024-12-31",
-      "monthly_rent": 25000.00
-    },
-    ...
-  ]
-}
-```
+No tenant detail route: use the leases of the tenant from `GET /api/v1/pm/leases`.
 
 ---
 
@@ -1186,9 +1152,6 @@ Response: [
   },
   ...
 ]
-
-GET /api/v1/pm/documents/{document_id}/download
-Response: { "url": "https://storage.../signed-url" }
 ```
 
 #### 5.6.10 Inspections Screen
@@ -1399,23 +1362,6 @@ Response: {
 
 **APIs:**
 ```
-# Get/Set RM
-GET /api/v1/pm/assignments
-Response: {
-  "owner_user_id": 123,
-  "agent_id": 5,
-  "agent": {
-    "id": 5,
-    "name": "Vikram Singh",
-    "phone": "+919876543210"
-  }
-}
-
-POST /api/v1/pm/assignments
-Body: {
-  "agent_id": 5  // or null to unassign
-}
-
 # Profile
 GET /api/v1/users/profile/
 PUT /api/v1/users/profile/
@@ -1440,13 +1386,6 @@ Body: { "full_name": "...", "email": "..." }
 | GET | `/pm/properties/{id}` | Get property detail |
 | PATCH | `/pm/properties/{id}` | Update property settings |
 
-### 6.3 Assignments
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| POST | `/pm/assignments` | Set RM for owner |
-| GET | `/pm/assignments` | List assignments |
-| PATCH | `/pm/assignments/{owner_id}` | Update RM |
-
 ### 6.4 Applications
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
@@ -1458,12 +1397,6 @@ Body: { "full_name": "...", "email": "..." }
 | POST | `/pm/applications/{id}/decision` | Approve/reject application |
 | GET | `/pm/public/applications/{slug}` | Public form view |
 | POST | `/pm/public/applications/{slug}/submit` | Public form submit |
-
-### 6.5 Tenants
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| GET | `/pm/tenants` | List tenants |
-| GET | `/pm/tenants/{id}` | Get tenant detail |
 
 ### 6.6 Leases
 | Method | Endpoint | Purpose |
@@ -1505,7 +1438,6 @@ Body: { "full_name": "...", "email": "..." }
 | POST | `/pm/documents/upload` | Upload document |
 | GET | `/pm/documents` | List documents |
 | PATCH | `/pm/documents/{id}` | Update document |
-| GET | `/pm/documents/{id}/download` | Get download URL |
 
 ### 6.11 Inspections
 | Method | Endpoint | Purpose |

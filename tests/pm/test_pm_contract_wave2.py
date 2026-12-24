@@ -384,13 +384,6 @@ async def test_payment_method_is_an_enum(test_app, db_session, api_owner):
     assert r.status_code == 422, r.text
 
 
-async def test_tenant_detail_requires_a_lease_link(test_app, db_session, api_owner):
-    stranger = await _user(db_session, name="Stranger")
-    async with await _client(test_app, api_owner) as client:
-        r = await client.get(f"/api/v1/pm/tenants/{stranger.id}")
-    assert r.status_code == 404, r.text
-
-
 async def test_property_create_accepts_image_and_amenity_keys(test_app, db_session, api_owner):
     async with await _client(test_app, api_owner) as client:
         r = await client.post(

@@ -41,40 +41,6 @@ def _lease_body(property_id: int, *, status: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Finding 1 (blocker, be-pm-0): an owner who links any user id to a lease must not read that
-# user's account PII. The tenant detail and list return the contact fields the owner typed.
-# ---------------------------------------------------------------------------
-
-
-async def test_owner_cannot_read_a_linked_users_account_details(test_app, db_session):
-    owner = await _user(db_session, name="Owner")
-    account_holder = await _user(db_session, name="Account Holder")
-    prop = await _property(db_session, owner)
-    async with await _client(test_app, owner) as client:
-        created = await client.post(
-            "/api/v1/pm/leases",
-            json={**_lease_body(prop.id, status="active"), "tenant_user_id": account_holder.id},
-        )
-        assert created.status_code == 201, created.text
-
-        detail = await client.get(f"/api/v1/pm/tenants/{account_holder.id}")
-        assert detail.status_code == 200, detail.text
-        listing = await client.get("/api/v1/pm/tenants")
-        assert listing.status_code == 200, listing.text
-
-    for body in (detail.text, listing.text):
-        assert account_holder.email not in body
-        assert account_holder.phone not in body
-        assert "Account Holder" not in body
-
-    assert detail.json()["full_name"] == "Typed Tenant"
-    assert detail.json()["email"] == "typed@example.com"
-    row = next(i for i in listing.json()["items"] if i["user_id"] == account_holder.id)
-    assert row["full_name"] == "Typed Tenant"
-    assert row["phone"] == "+919000000001"
-
-
-# ---------------------------------------------------------------------------
 # Finding 4 (major, be-pm-10): expiring_soon still occupies the property.
 # ---------------------------------------------------------------------------
 
