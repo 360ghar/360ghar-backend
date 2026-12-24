@@ -1,8 +1,8 @@
 """Flatmate compatibility engine.
 
-The algorithm mirrors the web engine in
-``src/lib/compatibility/dimensions.ts`` so the backend, web, and mobile
-surfaces return consistent scores. It compares seven lifestyle dimensions with
+This engine is the reference. The web and mobile engines must give the same
+scores; ``scripts/gen_compatibility_golden.py`` writes the cases that all three
+are tested against. It compares seven lifestyle dimensions with
 weighted per-dimension scoring and produces an overall percentage, a per-dimension
 breakdown, and top-match chips.
 """
