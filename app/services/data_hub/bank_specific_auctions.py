@@ -213,7 +213,7 @@ class BankSpecificAuctionScraper(BankAuctionSource):
                 "karol bagh",
                 "lajpat nagar",
             ],
-            "Gurugram": ["gurugram", "gurgaon", "sector"],
+            "Gurugram": ["gurugram", "gurgaon"],
             "Noida": ["noida", "greater noida"],
             "Faridabad": ["faridabad"],
             "Ghaziabad": ["ghaziabad", "indirapuram", "vaishali"],

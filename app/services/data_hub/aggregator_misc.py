@@ -204,7 +204,7 @@ class AggregatorMiscAuctionScraper(BankAuctionSource):
                 "rohini",
                 "saket",
             ],
-            "Gurugram": ["gurugram", "gurgaon", "sector"],
+            "Gurugram": ["gurugram", "gurgaon"],
             "Noida": ["noida", "greater noida"],
             "Faridabad": ["faridabad"],
             "Ghaziabad": ["ghaziabad", "indirapuram", "vaishali"],

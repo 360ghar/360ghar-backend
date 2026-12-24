@@ -161,7 +161,7 @@ class DdaAuctionScraper(BankAuctionSource):
                 if val and not record["property_description"]:
                     record["property_description"] = val
             elif ("area" in h_lower or "size" in h_lower) and ("sq" in h_lower or "yard" in h_lower or "sqm" in h_lower or "sqyd" in h_lower or "ft" in h_lower or "meter" in h_lower):
-                area = _parse_area_sqft(val)
+                area = _parse_area_sqft(val, h_lower)
                 if area is not None:
                     record["area_sqft"] = area
 

@@ -173,7 +173,7 @@ class HsvpAuctionScraper(BankAuctionSource):
                 if val and not record["property_description"]:
                     record["property_description"] = val
             elif "area" in h_lower or "size" in h_lower or "sq" in h_lower or "yard" in h_lower or "sqm" in h_lower:
-                area = _parse_area_sqft(val)
+                area = _parse_area_sqft(val, h_lower)
                 if area is not None:
                     record["area_sqft"] = area
 

@@ -329,33 +329,32 @@ def _extract_city_from_text(text: str, known_cities: list[str]) -> str | None:
     return None
 
 
-def _parse_area_sqft(val: str) -> float | None:
-    """Parse area value and convert to sqft based on unit in the string."""
-    if not val:
-        return None
-    val_lower = val.lower()
-    # Extract numeric value
-    area_match = re.search(r"[\d,]+\.?\d*", val.replace(",", ""))
-    if not area_match:
-        return None
-    try:
-        area_val = float(area_match.group().replace(",", ""))
-    except ValueError:
-        return None
+# "sq ft", "Sq. Yds.", "sqmtr", "square metres": the letters after "sq" name the unit.
+_AREA_UNIT = re.compile(
+    r"sq(?:uare)?[\s.-]*(ft|feet|foot|yd|yard|m)|(gaj|yard|acre|hectare)", re.IGNORECASE
+)
+_AREA = re.compile(rf"(\d[\d,]*\.?\d*|\.\d+)\s*(?:{_AREA_UNIT.pattern})", re.IGNORECASE)
+_SQFT_PER_UNIT = {"yd": 9, "yard": 9, "gaj": 9, "m": 10.7639, "acre": 43560, "hectare": 107639}
 
-    # Detect unit from the value/string
-    if "sqyd" in val_lower or "sq.yd" in val_lower or "yard" in val_lower:
-        area_val *= 9  # 1 sqyd = 9 sqft
-    elif "sqm" in val_lower or "sq.m" in val_lower or "sq meter" in val_lower:
-        area_val *= 10.7639
-    elif "sqft" in val_lower or "sq.ft" in val_lower or "sq ft" in val_lower:
-        pass  # already in sqft
-    elif "acre" in val_lower:
-        area_val *= 43560
-    elif "hectare" in val_lower:
-        area_val *= 107639
-    # If no unit detected, assume sqft (common in Indian auctions)
-    return area_val
+
+def _parse_area_sqft(val: str, header: str = "") -> float | None:
+    """The first area in a cell, in sqft.
+
+    A cell without a unit takes the one in its column header, as in "Area (sqm)".
+    With no unit in either, assume sqft (common in Indian auctions).
+    """
+    match = _AREA.search(val)
+    if match:
+        return _to_sqft(match.group(1), match.group(2) or match.group(3))
+    number = re.search(r"\d[\d,]*\.?\d*|\.\d+", val)
+    if not number:
+        return None
+    unit = _AREA_UNIT.search(val) or _AREA_UNIT.search(header)
+    return _to_sqft(number.group(), unit.group(1) or unit.group(2) if unit else "ft")
+
+
+def _to_sqft(number: str, unit: str) -> float:
+    return float(number.replace(",", "")) * _SQFT_PER_UNIT.get(unit.lower(), 1)
 
 
 def _parse_notice_list_items(

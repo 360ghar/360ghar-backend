@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -18,6 +17,7 @@ from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
 from app.services.data_hub.utils import (
     BANK_AUCTION_DEFAULT_SET,
+    _parse_area_sqft,
     _parse_currency,
     address_hash,
     normalize_address,
@@ -293,11 +293,9 @@ class MdaAuctionScraper(BankAuctionSource):
                         or "sqyd" in h
                         or "size" in h
                     ):
-                        area_val = re.sub(r"[^\d.]", "", val.replace(",", ""))
-                        try:
-                            record["area_sqft"] = float(area_val)
-                        except ValueError:
-                            pass
+                        area = _parse_area_sqft(val, h)
+                        if area is not None:
+                            record["area_sqft"] = area
                     elif "type" in h or "category" in h:
                         ptype = _infer_property_type(val)
                         if ptype:

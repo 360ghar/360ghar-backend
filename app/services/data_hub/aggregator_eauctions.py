@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
-from app.services.data_hub.utils import _parse_currency
+from app.services.data_hub.utils import _parse_area_sqft, _parse_currency
 
 logger = logging.getLogger(__name__)
 
@@ -171,11 +171,9 @@ class AggregatorEauctionsScraper(BankAuctionSource):
             elif "type" in h or "category" in h:
                 record["property_type"] = val.lower().strip()
             elif "area" in h or "size" in h or "sqft" in h or "sqm" in h or "sqyd" in h:
-                area_val = re.sub(r"[^\d.]", "", val.replace(",", ""))
-                try:
-                    record["area_sqft"] = float(area_val)
-                except ValueError:
-                    pass
+                area = _parse_area_sqft(val, h)
+                if area is not None:
+                    record["area_sqft"] = area
 
         # Detect city from combined text if not explicitly set
         if not record.get("city"):

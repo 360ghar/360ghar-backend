@@ -145,7 +145,7 @@ class YeidaAuctionScraper(BankAuctionSource):
             elif "sector" in h_lower or "locality" in h_lower or "scheme" in h_lower:
                 record["locality"] = val
             elif ("area" in h_lower and ("sq" in h_lower or "size" in h_lower)) or "sqft" in h_lower or "sqm" in h_lower or "sqyd" in h_lower or "size" in h_lower:
-                area = _parse_area_sqft(val)
+                area = _parse_area_sqft(val, h_lower)
                 if area is not None:
                     record["area_sqft"] = area
             elif "type" in h_lower or "category" in h_lower:

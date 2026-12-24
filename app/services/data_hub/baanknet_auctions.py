@@ -123,7 +123,7 @@ class BaankNetAuctionScraper(BankAuctionSource):
         text_lower = text.lower()
         city_keywords = {
             "Delhi": ["delhi", "new delhi", "narela", "jhilmil", "nangloi", "dwarka", "rohini"],
-            "Gurugram": ["gurugram", "gurgaon", "sector"],
+            "Gurugram": ["gurugram", "gurgaon"],
             "Noida": ["noida", "greater noida"],
             "Faridabad": ["faridabad"],
             "Ghaziabad": ["ghaziabad", "indirapuram"],
