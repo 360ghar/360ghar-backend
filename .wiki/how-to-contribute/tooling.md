@@ -63,7 +63,7 @@ All three must pass before merge. The `test` job uses `uv sync --extra dev` to i
 
 - `db` — PostGIS 15
 - `redis` — Redis 7
-- `api` — the backend on hypercorn
+- `api` — the backend on uvicorn
 
 ```bash
 docker-compose up -d           # Start everything
@@ -90,7 +90,7 @@ The [`scripts/`](../../scripts/) directory holds operational scripts that are no
 
 | Script | Purpose |
 |---|---|
-| `scripts/optimize_seed_images.py` | Reduces seed image size to shrink the Docker image. Supports `--dry-run` for preview. |
+| `seed_data/optimize_media.py` | Reduces seed image size to shrink the Docker image. Supports `--dry-run` for preview. |
 
 Seed data scripts live separately in [`seed_data/`](../../seed_data/) and are documented in [development-workflow.md](development-workflow.md).
 

@@ -95,8 +95,8 @@ uv run python seed_data/generators/01_generate_seed_data.py      # Regenerate Ca
 uv run python seed_data/generators/02_generate_activity.py       # Regenerate Category 3 activity JSON
 
 # Optimize seed images (reduce Docker image size)
-uv run python scripts/optimize_seed_images.py                    # Full run
-uv run python scripts/optimize_seed_images.py --dry-run          # Preview only
+uv run python seed_data/optimize_media.py                    # Full run
+uv run python seed_data/optimize_media.py --dry-run          # Preview only
 
 # Clear all data
 uv run python seed_data/02_clear_data.py --confirm               # Wipe all seeded data
@@ -113,7 +113,7 @@ supabase db diff    # Check pending changes
 
 ### Docker
 ```bash
-docker-compose up -d           # Start PostGIS 15, Redis 7, and API (hypercorn)
+docker-compose up -d           # Start PostGIS 15, Redis 7, and API (uvicorn)
 docker-compose up -d db redis  # Start only database services for local dev
 ```
 
