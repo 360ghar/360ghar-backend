@@ -53,3 +53,25 @@ def test_linked_only_and_external_precedence():
     ):
         assert public_gallery_url(url, None) == url
         assert public_gallery_url(url, "linked") == url
+
+
+def test_gallery_release_requirements(monkeypatch):
+    from sqlalchemy.dialects import postgresql
+
+    from app.config import settings
+    from app.models.tours import Tour
+    from app.services.tour.publication import gallery_release_clause
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    tour = Tour()
+    assert not tour.media_release_ready
+    tour.release_generation = "release"
+    assert not tour.media_release_ready
+    tour.release_manifest = {"assets": {}}
+    assert tour.media_release_ready
+    sql = str(gallery_release_clause().compile(dialect=postgresql.dialect()))
+    assert "jsonb_typeof" in sql and "release_generation" in sql
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", False)
+    assert not tour.media_release_ready
+    assert str(gallery_release_clause()) == "false"

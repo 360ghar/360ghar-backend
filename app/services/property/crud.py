@@ -492,7 +492,7 @@ async def attach_tour_links(
         .scalar_subquery()
     )
     from app.services.tour.delivery import cover
-    from app.services.tour.publication import EMBED, public_gallery_url
+    from app.services.tour.publication import EMBED, gallery_release_clause, public_gallery_url
 
     preferred = Property.virtual_tour_url == EMBED + Tour.id
     # Listing cards expose only the link. Do not load manifests, the full
@@ -510,7 +510,8 @@ async def attach_tour_links(
             & Tour.deleted_at.is_(None)
             & (Tour.status == TourStatus.published)
             & (Tour.visibility == TourVisibility.public)
-            & publicly_visible_clause(),
+            & publicly_visible_clause()
+            & gallery_release_clause(),
         )
         .where(Property.id.in_(property_ids))
         .distinct(Property.id)

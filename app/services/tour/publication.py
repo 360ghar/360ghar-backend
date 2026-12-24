@@ -6,9 +6,11 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from pydantic import AnyHttpUrl, ValidationError
-from sqlalchemy import select
+from sqlalchemy import false, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
+from app.config import settings
 from app.core.exceptions import (
     ConflictException,
     PropertyNotFoundException,
@@ -78,6 +80,21 @@ def managed(url: str | None) -> bool:
         return False
 
 
+def gallery_release_clause() -> ColumnElement[bool]:
+    """Match delivery.for_public for production and locked media galleries.
+
+    JSONB can store JSON null separately from SQL NULL. Only a released
+    manifest object is valid when the media origin must be locked.
+    """
+    if settings.TOUR_MEDIA_ORIGIN_LOCKED:
+        return (
+            Tour.release_generation.is_not(None)
+            & (Tour.release_generation != "")
+            & (func.jsonb_typeof(Tour.release_manifest) == "object")
+        )
+    return false() if settings.ENVIRONMENT == "production" else true()
+
+
 def live(tour: Tour) -> bool:
     return (
         tour.deleted_at is None
@@ -105,6 +122,7 @@ async def locked_properties(db: AsyncSession, *ids: int | None) -> dict[int, Pro
 async def winner(db: AsyncSession, property_id: int, selected: str | None = None) -> str | None:
     stmt = select(Tour.id).where(
         Tour.property_id == property_id,
+        gallery_release_clause(),
         Tour.deleted_at.is_(None),
         Tour.status == TourStatus.published,
         Tour.visibility == TourVisibility.public,
@@ -143,7 +161,12 @@ async def sync_gallery(
     for pid, prop in props.items():
         if not managed(prop.virtual_tour_url):
             continue
-        if pid == current and live(tour) and tour.visibility == TourVisibility.public:
+        if (
+            pid == current
+            and live(tour)
+            and tour.visibility == TourVisibility.public
+            and tour.media_release_ready
+        ):
             if allow_admin or prop.owner_id == tour.user_id:
                 if promote:
                     prop.virtual_tour_url = own_url
