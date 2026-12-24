@@ -133,7 +133,6 @@ def _compiled(stmt: Any) -> str:
     [
         (developers_api.list_developers, {"q": None, "order_by": "name", "page": _page()}),
         (developers_api.get_developer, {"slug": "alpha-builders"}),
-        (developers_api.get_developer_score, {"slug": "alpha-builders"}),
     ],
 )
 async def test_developer_routes_fail_closed_before_database_query(
@@ -319,7 +318,20 @@ async def test_developer_detail_returns_the_score_and_a_capped_portfolio(
     assert detail.geographies == ["Gurugram"]
     assert detail.project_count == 9
     assert detail.complaint_count == 1
-    assert detail.score is not None and detail.score.total_score == 60.0
+    assert detail.score is not None
+    assert detail.score.model_dump(
+        include={
+            "delivery", "regulatory", "complaints", "financials", "market_reception", "total_score"
+        }
+    ) == {
+        "delivery": 80.0,
+        "regulatory": 70.0,
+        "complaints": 60.0,
+        "financials": 50.0,
+        "market_reception": 40.0,
+        "total_score": 60.0,
+    }
+    assert detail.score.computed_at == datetime(2026, 1, 2, tzinfo=UTC)
     assert [item.slug for item in detail.projects] == ["alpha-one"]
     portfolio_stmt = db.execute.await_args_list[4].args[0]
     assert f"LIMIT {developers_api.DEVELOPER_PROJECTS_LIMIT}" in _compiled(portfolio_stmt)
@@ -344,55 +356,3 @@ async def test_developer_detail_without_a_score_row(monkeypatch: pytest.MonkeyPa
     assert detail.score is None
     assert detail.total_score is None
     assert detail.projects == []
-
-
-@pytest.mark.asyncio
-async def test_developer_score_returns_404_for_an_unknown_slug(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(settings, "HRERA_DATA_ENABLED", True)
-    db = _routed_db({frozenset({"developers"}): [_FakeResult(scalar=None)]})
-
-    with pytest.raises(HTTPException) as exc_info:
-        await developers_api.get_developer_score("missing", db=db)
-
-    assert exc_info.value.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_developer_score_returns_404_when_no_score_row_exists(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(settings, "HRERA_DATA_ENABLED", True)
-    db = _routed_db(
-        {
-            frozenset({"developers"}): [_FakeResult(scalar=_developer())],
-            frozenset({"developer_scores"}): [_FakeResult(scalar=None)],
-        }
-    )
-
-    with pytest.raises(HTTPException) as exc_info:
-        await developers_api.get_developer_score("alpha-builders", db=db)
-
-    assert exc_info.value.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_developer_score_serializes_every_pillar(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "HRERA_DATA_ENABLED", True)
-    db = _routed_db(
-        {
-            frozenset({"developers"}): [_FakeResult(scalar=_developer())],
-            frozenset({"developer_scores"}): [_FakeResult(scalar=_score())],
-        }
-    )
-
-    score = await developers_api.get_developer_score("alpha-builders", db=db)
-
-    assert score.delivery == 80.0
-    assert score.regulatory == 70.0
-    assert score.complaints == 60.0
-    assert score.financials == 50.0
-    assert score.market_reception == 40.0
-    assert score.total_score == 60.0
-    assert score.computed_at == datetime(2026, 1, 2, tzinfo=UTC)

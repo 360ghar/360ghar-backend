@@ -51,7 +51,7 @@ app/api/api_v1/endpoints/data_hub/
 ├── router.py              # mounts all sub-routers
 ├── bank_auctions.py
 ├── rera.py                # register list, verify, builders
-├── projects.py            # project list/detail/nearby/price-history/documents/faq, map bbox
+├── projects.py            # project list/detail, map bbox
 ├── developers.py          # developer index, dossier, score
 ├── market.py              # micro-markets, market pulse
 ├── watchlist.py           # saved-project CRUD

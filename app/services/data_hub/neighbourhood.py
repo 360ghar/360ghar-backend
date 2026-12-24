@@ -32,13 +32,6 @@ _STALE_DAYS = 30  # days before score expires
 class NeighbourhoodScraper(BaseScraper):
     name = "neighbourhood"
 
-    def __init__(self, listing_ids: list[int] | None = None):
-        """
-        listing_ids: specific listings to score.
-        If None, the scheduler will score all stale/unscored listings.
-        """
-        self._listing_ids = listing_ids
-
     async def _scrape(self) -> list[dict]:
         """Fetch property coordinates, then score via Google Places."""
         api_key = getattr(settings, "GOOGLE_PLACES_API_KEY", None)
@@ -79,14 +72,6 @@ class NeighbourhoodScraper(BaseScraper):
         from app.models.properties import Property
 
         now = datetime.now(timezone.utc)
-
-        if self._listing_ids:
-            result = await db.execute(
-                select(Property.id, Property.latitude, Property.longitude).where(
-                    Property.id.in_(self._listing_ids)
-                )
-            )
-            return [(row.id, row.latitude, row.longitude) for row in result]
 
         # Unlinked scores have a NULL listing_id. NOT IN with even one NULL
         # excludes every listing, so test freshness per property instead.

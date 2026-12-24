@@ -601,10 +601,6 @@ class FaqItemResponse(BaseModel):
     answer: str
 
 
-class ProjectFaqResponse(BaseModel):
-    items: list[FaqItemResponse] = Field(default_factory=list)
-
-
 class ProjectSummaryResponse(BaseModel):
     """List-level project card. Field names are frozen: the web UI codes against them."""
 

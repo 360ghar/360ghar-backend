@@ -6,13 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.api_v1.dependencies.auth import get_current_admin
 from app.core.database import get_db
 from app.models.data_hub import NeighbourhoodScore
 from app.models.properties import Property
-from app.models.users import User
 from app.repositories.property_query_builder import public_listing_moderation
-from app.schemas.data_hub import NeighbourhoodScoreResponse, ScraperTriggerResult
+from app.schemas.data_hub import NeighbourhoodScoreResponse
 
 router = APIRouter()
 
@@ -63,21 +61,3 @@ async def get_neighbourhood_score(listing_id: int, db: AsyncSession = Depends(ge
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
-
-
-@router.post(
-    "/neighbourhood/{listing_id}/refresh",
-    response_model=ScraperTriggerResult,
-    summary="Refresh neighbourhood score",
-)
-async def refresh_neighbourhood_score(
-    listing_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin),
-):
-    """Trigger a neighbourhood score refresh for a listing (admin only)."""
-    from app.services.data_hub.neighbourhood import NeighbourhoodScraper
-
-    scraper = NeighbourhoodScraper(listing_ids=[listing_id])
-    result = await scraper.run(run_type="manual", triggered_by=current_user.id)
-    return ScraperTriggerResult(message="Neighbourhood refresh triggered", result=result)

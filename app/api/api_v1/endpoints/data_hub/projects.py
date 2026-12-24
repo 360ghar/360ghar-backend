@@ -1,4 +1,4 @@
-"""Project intelligence endpoints: list, detail, nearby, price history, documents, FAQ.
+"""Project intelligence endpoints: list and detail.
 
 Every route is gated on ``settings.HRERA_DATA_ENABLED`` through the shared
 ``_require_hrera_enabled`` helper, so turning the HRERA surface off turns these
@@ -53,7 +53,6 @@ from app.schemas.data_hub import (
     ProjectCostResponse,
     ProjectDetailResponse,
     ProjectDocumentResponse,
-    ProjectFaqResponse,
     ProjectPersonResponse,
     ProjectProfileResponse,
     ProjectSummaryResponse,
@@ -545,87 +544,3 @@ async def get_project(slug: str, db: AsyncSession = Depends(get_db)):
         price_history=[PricePointResponse.model_validate(row) for row in price_history],
         faq=build_project_faq(project, profile, cost, documents),
     )
-
-
-@router.get(
-    "/projects/{slug}/nearby",
-    response_model=list[ProjectSummaryResponse],
-    summary="List projects near a project",
-    responses={503: {"description": "HRERA surface turned off by configuration"}},
-)
-async def list_nearby_projects(slug: str, db: AsyncSession = Depends(get_db)):
-    """Projects in the same district, excluding the project itself, capped at a constant."""
-    _require_hrera_enabled()
-    row = await _load_project_row(db, slug)
-    project, _profile = row
-    return await serialize_summaries(db, await _nearby_rows(db, project))
-
-
-@router.get(
-    "/projects/{slug}/price-history",
-    response_model=list[PricePointResponse],
-    summary="List project price history",
-    responses={503: {"description": "HRERA surface turned off by configuration"}},
-)
-async def list_project_price_history(slug: str, db: AsyncSession = Depends(get_db)):
-    """Price points for one project, oldest quarter first."""
-    _require_hrera_enabled()
-    row = await _load_project_row(db, slug)
-    project, _profile = row
-    rows = await execute_safe(
-        db,
-        select(ProjectPriceHistory)
-        .where(ProjectPriceHistory.rera_project_id == project.id)
-        .order_by(
-            ProjectPriceHistory.quarter,
-            ProjectPriceHistory.unit_type,
-            ProjectPriceHistory.id,
-        ),
-        mode="scalars",
-    )
-    return [PricePointResponse.model_validate(price_point) for price_point in rows]
-
-
-@router.get(
-    "/projects/{slug}/documents",
-    response_model=list[ProjectDocumentResponse],
-    summary="List project documents",
-    responses={503: {"description": "HRERA surface turned off by configuration"}},
-)
-async def list_project_documents(slug: str, db: AsyncSession = Depends(get_db)):
-    """Documents filed for one project, in filing order."""
-    _require_hrera_enabled()
-    row = await _load_project_row(db, slug)
-    project, _profile = row
-    rows = await execute_safe(
-        db,
-        select(ReraProjectDocument)
-        .where(ReraProjectDocument.rera_project_id == project.id)
-        .order_by(ReraProjectDocument.ordinal, ReraProjectDocument.id),
-        mode="scalars",
-    )
-    return [ProjectDocumentResponse.model_validate(document) for document in rows]
-
-
-@router.get(
-    "/projects/{slug}/faq",
-    response_model=ProjectFaqResponse,
-    summary="Get project FAQ",
-    responses={503: {"description": "HRERA surface turned off by configuration"}},
-)
-async def get_project_faq(slug: str, db: AsyncSession = Depends(get_db)):
-    """Deterministic FAQ built from filed values. A question without an answer is dropped."""
-    _require_hrera_enabled()
-    row = await _load_project_row(db, slug)
-    project, profile = row
-    cost = await execute_safe(
-        db,
-        select(ReraProjectCost).where(ReraProjectCost.rera_project_id == project.id),
-        mode="one_or_none",
-    )
-    document_ids = await execute_safe(
-        db,
-        select(ReraProjectDocument.id).where(ReraProjectDocument.rera_project_id == project.id),
-        mode="scalars",
-    )
-    return ProjectFaqResponse(items=build_project_faq(project, profile, cost, document_ids))

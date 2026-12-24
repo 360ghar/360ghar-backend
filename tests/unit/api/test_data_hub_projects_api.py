@@ -215,10 +215,6 @@ def _compiled(stmt: Any) -> str:
     [
         (projects_api.list_projects, {**_BASE_LIST_KWARGS, "page": _page()}),
         (projects_api.get_project, {"slug": "alpha-one"}),
-        (projects_api.list_nearby_projects, {"slug": "alpha-one"}),
-        (projects_api.list_project_price_history, {"slug": "alpha-one"}),
-        (projects_api.list_project_documents, {"slug": "alpha-one"}),
-        (projects_api.get_project_faq, {"slug": "alpha-one"}),
     ],
 )
 async def test_project_routes_fail_closed_before_database_query(
@@ -546,50 +542,21 @@ async def test_project_detail_serializes_every_nested_section(
 
 
 @pytest.mark.asyncio
-async def test_nearby_excludes_the_project_itself(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "HRERA_DATA_ENABLED", True)
+async def test_nearby_excludes_the_project_itself() -> None:
     db = _routed_db(
         {
             frozenset({"rera_projects", "rera_project_profiles"}): [
-                _FakeResult(rows=[(_project(), None)]),
                 _FakeResult(rows=[(_project(id=2, slug="beta-two"), None)]),
-            ],
-            frozenset({"data_hub_evidence_assertions", "source_documents"}): [
-                _FakeResult(rows=[])
             ],
         }
     )
 
-    items = await projects_api.list_nearby_projects("alpha-one", db=db)
+    rows = await projects_api._nearby_rows(db, _project())
 
-    nearby_sql = str(db.execute.await_args_list[1].args[0])
+    nearby_sql = str(db.execute.await_args_list[0].args[0])
     assert "rera_projects.id !=" in nearby_sql
     assert "rera_projects.district =" in nearby_sql
-    assert [item.slug for item in items] == ["beta-two"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "endpoint",
-    [
-        projects_api.list_nearby_projects,
-        projects_api.list_project_price_history,
-        projects_api.list_project_documents,
-        projects_api.get_project_faq,
-    ],
-)
-async def test_project_subroutes_return_404_for_an_unknown_slug(
-    endpoint: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "HRERA_DATA_ENABLED", True)
-    db = _routed_db(
-        {frozenset({"rera_projects", "rera_project_profiles"}): [_FakeResult(rows=[])]}
-    )
-
-    with pytest.raises(HTTPException) as exc_info:
-        await endpoint("missing", db=db)
-
-    assert exc_info.value.status_code == 404
+    assert [project.slug for project, _profile in rows] == ["beta-two"]
 
 
 def test_empty_profile_produces_no_faq_items() -> None:
@@ -597,26 +564,6 @@ def test_empty_profile_produces_no_faq_items() -> None:
     items = projects_api.build_project_faq(_project(), None, None, [])
 
     assert items == []
-
-
-@pytest.mark.asyncio
-async def test_faq_route_returns_an_empty_list_without_a_profile(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(settings, "HRERA_DATA_ENABLED", True)
-    db = _routed_db(
-        {
-            frozenset({"rera_projects", "rera_project_profiles"}): [
-                _FakeResult(rows=[(_project(), None)])
-            ],
-            frozenset({"rera_project_costs"}): [_FakeResult(scalar=None)],
-            frozenset({"rera_project_documents"}): [_FakeResult(scalars=[])],
-        }
-    )
-
-    faq = await projects_api.get_project_faq("alpha-one", db=db)
-
-    assert faq.items == []
 
 
 def test_faq_skips_questions_whose_answer_is_missing() -> None:

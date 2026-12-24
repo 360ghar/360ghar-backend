@@ -124,7 +124,6 @@ US-126,Data Hub,data-hub,GET /api/v1/data-hub/gazette/{gazette_id},Public,"As pu
 US-127,Data Hub,data-hub,GET /api/v1/data-hub/jamabandi/captcha,Authenticated user,"As authenticated user, I want to get jamabandi captcha.",Proxy the Jamabandi CAPTCHA image.,,Pending,,,
 US-128,Data Hub,data-hub,POST /api/v1/data-hub/jamabandi/lookup,Authenticated user,"As authenticated user, I want to lookup jamabandi record.",Look up a land record (Nakal) via Jamabandi.,,Pending,,,
 US-129,Data Hub,data-hub,GET /api/v1/data-hub/neighbourhood/{listing_id},Public,"As public, I want to get neighbourhood score.",Get neighbourhood score for a property listing.,listing_id,Pending,,,
-US-130,Data Hub,data-hub,POST /api/v1/data-hub/neighbourhood/{listing_id}/refresh,Admin,"As admin, I want to refresh neighbourhood score.",Trigger a neighbourhood score refresh for a listing (admin only).,listing_id,Pending,,,
 US-131,Data Hub,data-hub,GET /api/v1/data-hub/rera-projects,Public,"As public, I want to list RERA projects.",List RERA projects with optional status filter and text search.,"status,q",Pending,,,
 US-132,Data Hub,data-hub,GET /api/v1/data-hub/rera-projects/verify/{rera_number},Public,"As public, I want to verify RERA number.","Verify a RERA number — returns validity, status, and project name.",rera_number,Pending,,,
 US-133,Data Hub,data-hub,GET /api/v1/data-hub/rera-projects/{rera_number},Public,"As public, I want to get RERA project.",Get a single RERA project by its RERA number.,rera_number,Pending,,,

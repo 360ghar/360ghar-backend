@@ -223,23 +223,3 @@ async def get_developer(slug: str, db: AsyncSession = Depends(get_db)):
         score=DeveloperScoreResponse.model_validate(score) if score is not None else None,
         projects=projects,
     )
-
-
-@router.get(
-    "/developers/{slug}/score",
-    response_model=DeveloperScoreResponse,
-    summary="Get developer score",
-    responses={503: {"description": "HRERA surface turned off by configuration"}},
-)
-async def get_developer_score(slug: str, db: AsyncSession = Depends(get_db)):
-    """Return the current five-pillar trust score for one developer."""
-    _require_hrera_enabled()
-    developer = await _load_developer(db, slug)
-    score = await execute_safe(
-        db,
-        select(DeveloperScore).where(DeveloperScore.developer_id == developer.id),
-        mode="one_or_none",
-    )
-    if score is None:
-        raise HTTPException(status_code=404, detail="Developer score not available")
-    return DeveloperScoreResponse.model_validate(score)
