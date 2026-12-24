@@ -167,12 +167,11 @@ async def sync_gallery(
     for pid, prop in props.items():
         if not managed(prop.virtual_tour_url):
             continue
-        if (
-            pid == current
-            and live(tour)
-            and tour.visibility == TourVisibility.public
-            and tour.media_release_ready
-        ):
+        if pid == current and live(tour) and tour.visibility == TourVisibility.public:
+            # Delivery can be temporarily disabled. Keep the owner's preference
+            # while the read projection filters out unplayable tours.
+            if not tour.media_release_ready:
+                continue
             if allow_admin or prop.owner_id == tour.user_id:
                 if promote:
                     prop.virtual_tour_url = own_url
