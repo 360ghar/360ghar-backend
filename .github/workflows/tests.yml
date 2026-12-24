@@ -65,7 +65,7 @@ jobs:
             paths: "tests/api tests/pm tests/integration tests/e2e tests/unit/utils tests/flatmates"
           - shard: 3
             name: core-models
-            paths: "tests/unit/core tests/unit/models tests/unit/schemas tests/middleware"
+            paths: "tests/unit/core tests/unit/models tests/unit/schemas tests/middleware tests/unit/test_seed_data_shape.py"
     name: Test (shard ${{ matrix.shard }} - ${{ matrix.name }})
 
     services:

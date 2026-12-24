@@ -6,25 +6,35 @@ Three-category architecture for populating the 360Ghar database with realistic d
 
 | Category | Directory | Source | Committed | Editable |
 |----------|-----------|--------|-----------|----------|
-| **1. Hardcoded** | `hardcoded/` | Team-curated (you) | Yes | Yes — JSON |
-| **2. Seed** | `seed/` | Deterministic generated | Yes | Yes — JSON |
+| **1. Hardcoded** | `hardcoded/` | Team-curated (local) | No | Yes — JSON |
+| **2. Seed** | `seed/` | Generated locally | No | Yes — JSON |
 | **3. Generated** | `generated/` | Simulated activity | No (gitignored) | No |
 
 ### Category 1: Hardcoded
 Team accounts, real property listings, amenity catalog, FAQs, pages, blog taxonomy, lifestyle catalogs. **Never overwritten by generators.**
 
 ### Category 2: Seed
-Synthetic but realistic data across ALL modules: users, properties, tours, PM leases/rent/maintenance, bookings, blog posts, data hub (circle rates, RERA, auctions, zoning, bank rates), and more. Generated once, committed, editable.
+Synthetic but realistic data across ALL modules: users, properties, tours, PM leases/rent/maintenance, bookings, blog posts, data hub (circle rates, RERA, auctions, zoning, bank rates), and more. Regenerate it locally after setting up the curated catalog.
 
 Example bug reports load only on loopback databases in development or test. New examples carry the `seed` tag and repeated loads skip matching examples. See [customer operations](../docs/customer-operations.md).
 
 ### Category 3: Generated
 Simulated user activity: swipes, matches, conversations, messages, visits, analytics, AI conversations, search history. Generated fresh each run from IDs in categories 1 & 2.
 
-## Quick Start
+## Check seed contracts in a clean checkout
 
 ```bash
-# 1. Load all data (uses committed JSON — deterministic, recommended)
+uv run --frozen --extra dev pytest --noconftest -q tests/unit/test_seed_data_shape.py
+```
+
+The five checks run both generators against fictional records from `tests/fixtures/seed_inputs/` in a temporary directory. Each generator runs in its own process with a fixed clock. The tests check users, auction alerts, app versions and rental application statuses. They also validate each corresponding local JSON file present, even in a partial catalog. An empty or malformed file fails the check.
+
+## Quick Start
+
+The loader requires the team's local catalog under `hardcoded/`. The tests never copy records there. Keep curated accounts and listings outside version control.
+
+```bash
+# 1. Load all data from an existing local catalog
 uv run python seed_data/01_load_all.py
 
 # 2. Or load selectively
@@ -33,16 +43,16 @@ uv run python seed_data/01_load_all.py --only hardcoded
 uv run python seed_data/01_load_all.py --skip-media
 uv run python seed_data/01_load_all.py --dry-run         # Validate schemas without DB writes
 
-# 3. Only if needed: regenerate JSON from generators (overwrites committed files)
+# 3. Regenerate local seed and activity JSON if needed
 uv run python seed_data/01_load_all.py --regenerate
 ```
 
 ## Adding Your Data
 
-### Team Accounts (hardcoded/users.json)
+### Team Accounts (hardcoded/01_users.json)
 Edit the file to add your team members. Fill `supabase_user_id` after creating Supabase Auth users. The loader auto-generates placeholder IDs if needed.
 
-### Real Properties (hardcoded/properties.json)
+### Real Properties (hardcoded/04_properties.json)
 Add your actual property listings with real descriptions, addresses, and pricing. Reference the owner by email using `owner_ref`.
 
 ### Media Files
@@ -63,7 +73,7 @@ The media loader uploads these to Cloudinary and resolves `media/` references in
 
 | Command | Description |
 |---------|-------------|
-| `uv run python seed_data/01_load_all.py` | Load all data (uses committed JSON) |
+| `uv run python seed_data/01_load_all.py` | Load all locally configured data |
 | `uv run python seed_data/01_load_all.py --regenerate` | Re-generate JSON from generators, then load |
 | `uv run python seed_data/01_load_all.py --only hardcoded` | Only team-curated data |
 | `uv run python seed_data/01_load_all.py --only hardcoded,seed` | Skip generated activity |
@@ -91,7 +101,7 @@ The media loader uploads these to Cloudinary and resolves `media/` references in
 
 JSON files use natural keys (email, phone, name, title) as references. The loader resolves these to actual DB IDs at insert time via the shared `IDMap`.
 
-Example: `owner_ref: "saksham1991999@gmail.com"` → resolved to `owner_id: 1` at load time.
+For example, `owner_ref: "owner@example.test"` resolves to the ID of that account at load time.
 
 ## Regenerating Data
 
