@@ -123,7 +123,7 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/property/keyset.py` | Keyset cursor predicate for property lists (sort keys, then id). `read_cursor_key` rejects a cursor whose shape, value types or ranges do not match the sort |
 | `app/services/flatmates/compatibility.py` | 7-dimension flatmate compatibility engine |
 | `app/services/core.py` | CoreService pattern reference |
-| `app/services/booking.py` | 360 Stays bookings (overlapping bookings allowed) |
+| `app/services/booking.py` | 360 Stays permits overlapping stays. The booking service serializes edits, cancellations and manual payments per booking and prevents repricing closed stays. |
 | `app/services/pm_authz.py` | PM authorization helpers |
 | `app/services/notification_config.py` | `NOTIFICATION_TYPES` registry |
 | `app/services/ai/` | AI provider factory, Gemini, GLM, vastu, image gen |

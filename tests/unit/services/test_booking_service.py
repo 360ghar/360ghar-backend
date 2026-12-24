@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import PropertyNotFoundException
+from app.core.exceptions import BadRequestException, PropertyNotFoundException
 from app.models.enums import BookingStatus, PaymentStatus
+from app.schemas.booking import BookingUpdate
+from app.services.booking import cancel_booking, update_booking
 
 
 class TestCreateBooking:
@@ -304,3 +306,37 @@ class TestAddReview:
         await db_session.refresh(test_booking)
         assert test_booking.guest_rating == 5
         assert test_booking.guest_review == "Great stay and smooth check-in."
+
+
+@pytest.mark.parametrize("status", [BookingStatus.cancelled, BookingStatus.completed, BookingStatus.checked_out])
+async def test_closed_stays_preserve_pricing_and_allow_notes(db_session, confirmed_booking, status):
+    booking = confirmed_booking
+    if status == BookingStatus.cancelled:
+        await cancel_booking(db_session, booking.id, "Plans changed")
+    else:
+        booking.booking_status = status
+        await db_session.flush()
+    payment = booking.payment_status
+    total = booking.total_amount
+    changes = {
+        "check_in_date": booking.check_in_date - timedelta(days=1),
+        "check_out_date": booking.check_out_date + timedelta(days=1),
+        "guests": booking.guests + 1,
+    }
+    for field, value in changes.items():
+        with pytest.raises(BadRequestException) as exc:
+            await update_booking(db_session, booking.id, BookingUpdate(**{field: value}))
+        assert exc.value.error_code == "BOOKING_NOT_EDITABLE"
+    await update_booking(db_session, booking.id, BookingUpdate(internal_notes="Archive", guests=booking.guests))
+    assert booking.internal_notes == "Archive"
+    assert (booking.booking_status, booking.payment_status, booking.total_amount) == (status, payment, total)
+
+
+async def test_active_stays_still_reprice(db_session, confirmed_booking):
+    booking = confirmed_booking
+    updated = await update_booking(
+        db_session, booking.id, BookingUpdate(check_out_date=booking.check_out_date + timedelta(days=4))
+    )
+    assert updated.nights == 7
+    assert updated.booking_status == BookingStatus.pending
+    assert updated.payment_status == PaymentStatus.pending

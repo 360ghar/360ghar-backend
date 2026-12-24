@@ -54,6 +54,8 @@ The critical business rule, documented in [AGENTS.md](../../AGENTS.md), is that 
 
 `get_user_bookings`, `get_user_upcoming_bookings`, and `get_user_past_bookings` all return the 3-tuple shape `(items, next_payload, total)` using keyset pagination on `(created_at, id)` descending, consistent with the [Ghar Core](ghar-core.md) pagination refactor. Admin and agent access flows through `can_access_booking` in `pm_authz.py`.
 
+A cancelled, completed or checked-out booking retains its dates, guest count and payment record. Changing dates or guests on these bookings returns HTTP 400 with `BOOKING_NOT_EDITABLE`. A note or a repeat of the same values leaves the price untouched. The service locks and refreshes the booking before edits, cancellation or manual payment.
+
 ## Integration points
 
 - **Notifications**: `bookings.py` endpoint imports `dispatch_notification_to_user` from [notifications](notifications.md) to fire `booking_confirmed` and related events.

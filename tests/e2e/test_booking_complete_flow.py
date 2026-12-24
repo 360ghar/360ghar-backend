@@ -335,34 +335,46 @@ class TestBookingListingFlow:
 
 
 class TestBookingStatusTransitions:
-    """Tests for booking status transitions (admin operations).
-
-    Note: These endpoints may not exist in the public API.
-    They could be admin-only operations via MCP.
-    """
-
     @pytest.mark.asyncio
-    async def test_confirm_booking(
+    async def test_manual_payment_confirms_booking(
         self, admin_authenticated_client: AsyncClient, test_booking
     ):
-        """Test confirming a pending booking (may be admin-only)."""
-        # This endpoint may not exist in public API
-        response = await admin_authenticated_client.post(
-            f"/api/v1/bookings/{test_booking.id}/confirm",
-        )
-
-        # Endpoint may not exist (404/405) or require special privileges (403)
-        assert response.status_code in [200, 403, 404, 405]
+        with patch(
+            "app.api.api_v1.endpoints.bookings.dispatch_notification_to_user", new_callable=AsyncMock
+        ):
+            response = await admin_authenticated_client.post(
+                "/api/v1/bookings/payment",
+                json={
+                    "booking_id": test_booking.id,
+                    "amount": str(test_booking.total_amount),
+                    "payment_method": "cash",
+                    "transaction_id": "test-payment",
+                },
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["booking_status"] == "confirmed"
+        assert response.json()["payment_status"] == "paid"
 
     @pytest.mark.asyncio
-    async def test_check_in_booking(
+    async def test_cancelled_booking_cannot_be_repriced(
         self, admin_authenticated_client: AsyncClient, confirmed_booking
     ):
-        """Test checking in a confirmed booking (may be admin-only)."""
-        # This endpoint may not exist in public API
-        response = await admin_authenticated_client.post(
-            f"/api/v1/bookings/{confirmed_booking.id}/check-in",
+        client = admin_authenticated_client
+        booking = confirmed_booking
+        cancelled = await client.post(
+            "/api/v1/bookings/cancel", json={"booking_id": booking.id, "reason": "Plans changed"}
         )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["payment_status"] == "refunded"
 
-        # Endpoint may not exist (404/405) or require special privileges (403)
-        assert response.status_code in [200, 403, 404, 405]
+        response = await client.put(
+            f"/api/v1/bookings/{booking.id}",
+            json={"check_out_date": (booking.check_out_date + timedelta(days=1)).isoformat()},
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "BOOKING_NOT_EDITABLE"
+        current = await client.get(f"/api/v1/bookings/{booking.id}")
+        assert current.status_code == 200
+        assert current.json()["booking_status"] == "cancelled"
+        assert current.json()["payment_status"] == "refunded"
+        assert current.json()["refund_amount"] == cancelled.json()["total_amount"]
