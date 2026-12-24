@@ -419,3 +419,27 @@ def test_auction_source_dates_use_the_same_calendar_day(scraper_type):
     for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y"):
         assert scraper_type._parse_date(leap_day.strftime(fmt)) == leap_day
     assert scraper_type._parse_date("2027-02-29") == date(1970, 1, 1)
+
+
+@pytest.mark.parametrize("invalid", [object(), float("nan")])
+async def test_auction_json_bind_error_preserves_valid_neighbors(
+    auction_session, _seed_data, invalid
+):
+    rows = [{**_seed_data["bank_auction"], "bank_name": name} for name in ("first", "bad", "last")]
+    rows[1]["raw_data"] = {"invalid": invalid}
+    result = await BankAuctionScraper()._upsert(auction_session, rows)
+    assert result == {"found": 3, "upserted": 2, "failed": 1}
+    names = await auction_session.scalars(
+        select(BankAuction.bank_name).order_by(BankAuction.bank_name)
+    )
+    assert names.all() == ["first", "last"]
+
+
+async def test_auction_writer_type_errors_are_not_skipped(auction_session, monkeypatch):
+    async def broken_writer(db, rec):
+        raise TypeError("unexpected writer bug")
+
+    scraper = BankAuctionScraper()
+    monkeypatch.setattr(scraper, "_write_auction", broken_writer)
+    with pytest.raises(TypeError, match="unexpected writer bug"):
+        await scraper._upsert(auction_session, [{"raw_data": {"ok": True}}])

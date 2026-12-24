@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import logging
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
@@ -354,6 +355,13 @@ class AuctionScraper(BaseScraper):
         failed = 0
         for rec in records:
             try:
+                # psycopg can raise a bare TypeError while binding JSONB.
+                # Validate just the payload so unrelated writer bugs still propagate.
+                if rec.get("raw_data") is not None:
+                    try:
+                        json.dumps(rec["raw_data"], allow_nan=False)
+                    except TypeError as exc:
+                        raise ValueError("Invalid auction JSON") from exc
                 async with db.begin_nested():
                     await self._write_auction(db, rec)
             except (IntegrityError, DataError, ValueError) as exc:
