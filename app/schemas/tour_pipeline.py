@@ -176,7 +176,14 @@ class ScenePreprocessOptions(BaseModel):
         if value is None:
             return None
         parsed = urlparse(value)
-        if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FRAME_HOSTS:
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in ALLOWED_FRAME_HOSTS
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in (None, 443)
+            or any(ch.isspace() or ch == "\\" for ch in value)
+        ):
             raise ValueError("nadir_logo_url must be an https URL on an allowed host")
         return value
 

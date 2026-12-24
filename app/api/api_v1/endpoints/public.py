@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 import uuid as _uuid
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, WebSocket, status
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -178,6 +178,11 @@ async def get_public_tour_scenes(
     public_items = [
         tour_service.active_hotspots_only(PublicScene.model_validate(item)) for item in items
     ]
+    if public_items:
+        from app.services.tour.delivery import for_public
+
+        tour = await _get_public_tour(db, tour_id)
+        public_items = [for_public(tour, s) for s in public_items]
     return build_cursor_page(public_items, limit=page.limit, next_payload=next_payload, total=total)
 
 
@@ -217,6 +222,11 @@ async def track_tour_event(
     user_agent = request.headers.get("user-agent", "")
     session_id = _viewer_session(request, payload.session_id)
     event_type = payload.event_type.value
+    if payload.share_code and event_type == "session_start" and session_id:
+        from app.services.tour.sharing import record_open
+
+        await record_open(db, tour.id, payload.share_code, payload.release_generation, session_id)
+        event_data.pop("referrer", None)
 
     try:
         if await tour_service.is_repeat_viewer_event(
@@ -347,3 +357,11 @@ async def unlike_tour(
 
     count = (await db.execute(select(Tour.like_count).where(Tour.id == tour_pk))).scalar_one()
     return TourLikeCount(like_count=int(count or 0))
+
+
+@router.websocket("/tours/{tour_id}/co-view")
+async def co_view(websocket: WebSocket, tour_id: str) -> None:
+    """Owner and invited viewers authenticate with the first frame only."""
+    from app.services.tour.co_view import serve
+
+    await serve(websocket, tour_id, get_client_ip(websocket))  # type: ignore[arg-type]

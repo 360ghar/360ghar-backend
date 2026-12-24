@@ -24,13 +24,15 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Iterable, Sequence
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Select, String, Text, cast, select
+from sqlalchemy import Select, String, Text, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_bg_session_factory
 from app.core.logging import get_logger
+from app.core.utils import utc_now
 from app.models.enums import AIJobStatus, AIJobType
 from app.models.tour_v2 import TourWorld
 from app.models.tours import AIJob, FloorPlan, Scene, Tour
@@ -45,6 +47,10 @@ logger = get_logger(__name__)
 REFERENCED_BY_LIVE_TOUR = "referenced_by_live_tour"
 NO_STORAGE_PREFIX = "no_storage_prefix"
 TOUR_NOT_DELETED = "tour_not_deleted"
+
+# Single PUTs last 15 min, GPU writes up to 5 h and multipart parts 6 h.
+# Leave time for transfers already in flight. Never slide this deadline.
+_LATE_WRITE_WINDOW = timedelta(days=1)
 
 _TOUR_ID_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,35}")
 # Tour folders that a media reference points at.
@@ -89,6 +95,10 @@ async def _tour_media_refs(db: AsyncSession, tour_ids: Sequence[str]) -> list[st
             select(cast(column, String)).where(tour_column.in_(tour_ids), column.is_not(None))
         )
         refs.extend(value for value in rows.scalars() if value)
+    for registry in await db.scalars(
+        select(Tour.generated_media).where(Tour.id.in_(tour_ids), Tour.generated_media.is_not(None))
+    ):
+        refs.extend(key for url, key in (registry or {}).items() if any(url in ref for ref in refs))
     return refs
 
 
@@ -111,6 +121,19 @@ async def _live_tour_uses(
         query = query.where(Tour.deleted_at.is_(None), Tour.user_id == owner_id).limit(1)
         if (await db.execute(query)).first() is not None:
             return True
+    # Registries can outlive a removed world. Count only URLs still in use.
+    if needle.startswith("t/"):
+        matching = await db.scalars(
+            select(Tour.id).where(
+                Tour.id != tour_id,
+                Tour.user_id == owner_id,
+                Tour.deleted_at.is_(None),
+                cast(Tour.generated_media, Text).contains(needle, autoescape=True),
+            )
+        )
+        for candidate in matching:
+            if any(needle in ref for ref in await _tour_media_refs(db, [candidate])):
+                return True
     return False
 
 
@@ -176,28 +199,33 @@ async def _queue_cascade(db: AsyncSession, tour_ids: set[str], owner_id: int | N
     if owner_id is None:
         await db.commit()
         return queued
-    for other_id in sorted(tour_ids):
-        row = (
-            await db.execute(
-                select(Tour.user_id, Tour.storage_prefix).where(
-                    Tour.id == other_id,
-                    Tour.user_id == owner_id,
-                    Tour.deleted_at.is_not(None),
-                )
-            )
-        ).one_or_none()
-        if row is None or not await _needs_new_purge(db, other_id):
+    # Never enter the cascade with a lock on the originating tour. Acquire
+    # all eligible source locks in a single global order and commit once.
+    rows = await db.execute(
+        select(Tour.id, Tour.storage_prefix)
+        .where(
+            Tour.id.in_(tour_ids),
+            Tour.user_id == owner_id,
+            Tour.deleted_at.is_not(None),
+        )
+        .order_by(Tour.id)
+        .with_for_update()
+    )
+    for other_id, storage_prefix in rows:
+        if not await _needs_new_purge(db, other_id):
             continue
-        await enqueue_media_purge(db, tour_id=other_id, user_id=row[0], storage_prefix=row[1])
+        await enqueue_media_purge(
+            db, tour_id=other_id, user_id=owner_id, storage_prefix=storage_prefix, commit=False
+        )
         queued.append(other_id)
     await db.commit()
     return queued
 
 
 async def enqueue_media_purge(
-    db: AsyncSession, *, tour_id: str, user_id: int, storage_prefix: str | None
+    db: AsyncSession, *, tour_id: str, user_id: int, storage_prefix: str | None, commit: bool = True
 ) -> AIJob:
-    """Queue a ``tour_media_purge`` job for a tour. No credits. Commits (``enqueue_job``)."""
+    """Queue a purge without charging. Cascades commit their whole batch."""
     return await enqueue_job(
         db,
         user_id=user_id,
@@ -205,6 +233,7 @@ async def enqueue_media_purge(
         tour_id=tour_id,
         payload={"tour_id": tour_id, "storage_prefix": storage_prefix},
         charge=False,
+        commit=commit,
     )
 
 
@@ -234,9 +263,13 @@ async def purge_tour_media(ctx: JobContext) -> dict[str, Any]:
 async def _purge(
     db: AsyncSession, tour_id: str, payload_prefix: str | None, job_user_id: int | None
 ) -> TourMediaPurgeResult:
+    started = utc_now()
     row = (
         await db.execute(
-            select(Tour.deleted_at, Tour.storage_prefix, Tour.user_id).where(Tour.id == tour_id)
+            # queue_copy holds this same row while attaching a shared key.
+            select(Tour.deleted_at, Tour.storage_prefix, Tour.user_id)
+            .where(Tour.id == tour_id)
+            .with_for_update()
         )
     ).one_or_none()
     if row is not None and row[0] is None:
@@ -260,6 +293,8 @@ async def _purge(
         result.r2_skipped_reason = NO_STORAGE_PREFIX
     elif await _live_tour_uses(db, tour_id, owner_id, keys.tour_root(prefix)):
         result.r2_skipped_reason = REFERENCED_BY_LIVE_TOUR
+    if REFERENCED_BY_LIVE_TOUR in (result.cloudinary_skipped_reason, result.r2_skipped_reason):
+        await db.execute(update(Tour).where(Tour.id == tour_id).values(purge_recheck_at=utc_now()))
     # End the read transaction: the deletes below are network calls, and the
     # session must not hold a connection while they run.
     await db.commit()
@@ -279,6 +314,14 @@ async def _purge(
         result.r2_private_deleted = await store.delete_prefix(store.private_bucket, root)
         result.r2_public_deleted = await store.delete_prefix(store.public_bucket, root)
 
+    if REFERENCED_BY_LIVE_TOUR not in (result.cloudinary_skipped_reason, result.r2_skipped_reason):
+        # A presigned upload can arrive after the initial prefix listing. Use
+        # start time even if this cleanup crossed the deadline during I/O.
+        deadline = row[0] + _LATE_WRITE_WINDOW if row and row[0] and prefix else None
+        recheck = deadline if deadline and started < deadline else None
+        await db.execute(update(Tour).where(Tour.id == tour_id).values(purge_recheck_at=recheck))
+    # An A→B and B→A purge must not hold A or B before the ordered batch.
+    await db.commit()
     queued = await _queue_cascade(db, others, owner_id)
     logger.info(
         "Media purge of tour %s: r2 %d+%d (%s), cloudinary %d (%s), cascade %s",
@@ -302,3 +345,58 @@ __all__ = [
     "enqueue_media_purge",
     "purge_tour_media",
 ]
+
+
+async def reconcile_deferred_purges(db: AsyncSession, *, batch: int = 8) -> int:
+    """Revisit shared sources and clean up writes made with earlier upload tickets.
+
+    The marker survives concurrent removals, a crash before job finalization and
+    worker restarts. A retry rechecks both guards before any storage deletion.
+    """
+    now = utc_now()
+    sources = list(
+        await db.scalars(
+            select(Tour)
+            .where(Tour.deleted_at.is_not(None), Tour.purge_recheck_at <= now)
+            .order_by(Tour.purge_recheck_at, Tour.id)
+            .limit(batch)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    queued = 0
+    for source in sources:
+        source.purge_recheck_at = now + timedelta(minutes=5)
+        # A due marker requires a fresh pass even after a completed purge.
+        # A currently queued or running purge still takes precedence.
+        active = await db.scalar(
+            select(AIJob.id)
+            .where(
+                AIJob.tour_id == source.id,
+                AIJob.job_type == AIJobType.tour_media_purge.value,
+                AIJob.status.in_(_ACTIVE_STATUSES),
+            )
+            .limit(1)
+        )
+        if active:
+            continue
+        if await _live_tour_uses(db, source.id, source.user_id, _cloudinary_needle(source.id)):
+            continue
+        if source.storage_prefix and await _live_tour_uses(
+            db, source.id, source.user_id, keys.tour_root(source.storage_prefix)
+        ):
+            continue
+        await enqueue_job(
+            db,
+            user_id=source.user_id,
+            job_type=AIJobType.tour_media_purge,
+            tour_id=source.id,
+            payload={"tour_id": source.id, "storage_prefix": source.storage_prefix},
+            charge=False,
+            commit=False,
+        )
+        # Transfer responsibility to the durable job in the same transaction.
+        # A skipped or early pass will set its own next check.
+        source.purge_recheck_at = None
+        queued += 1
+    await db.commit()
+    return queued

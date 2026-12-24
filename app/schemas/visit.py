@@ -56,6 +56,7 @@ class VisitBase(BaseModel):
 
 
 class VisitCreate(WriteModel):
+    tour_id: str | None = Field(default=None, min_length=1, max_length=36)
     property_id: int = Field(
         ...,
         description="ID of the property to visit",

@@ -67,12 +67,8 @@ async def _tour(
     db_session.add(tour)
     await db_session.flush()
     # Inserted out of order: the cover must come from the lowest order_index.
-    db_session.add(
-        Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_SECOND, order_index=1)
-    )
-    db_session.add(
-        Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_COVER, order_index=0)
-    )
+    db_session.add(Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_SECOND, order_index=1))
+    db_session.add(Scene(id=str(uuid.uuid4()), tour_id=tour.id, image_url=_COVER, order_index=0))
     await db_session.flush()
     return tour
 
@@ -143,9 +139,7 @@ async def test_admin_may_link_any_property(admin_client, test_property):
 
 
 @pytest.mark.asyncio
-async def test_public_tour_carries_property_id(
-    guest_client, db_session, test_user, test_property
-):
+async def test_public_tour_carries_property_id(guest_client, db_session, test_user, test_property):
     tour = await _tour(db_session, test_user, property_id=test_property.id)
 
     response = await guest_client.get(f"/api/v1/public/tours/{tour.id}", params={"track": "false"})
@@ -216,3 +210,69 @@ async def test_unlisted_tour_is_not_exposed_on_property(
     row = next(item for item in listed.json()["items"] if item["id"] == test_property.id)
     assert row["tour_id"] is None
     assert row["tour_cover_pano_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_cards_refresh_cached_public_links(
+    guest_client, db_session, test_user, test_property
+):
+    from app.models.enums import TourModerationStatus
+    from app.services.tour.publication import EMBED
+
+    public = await _tour(db_session, test_user, property_id=test_property.id)
+    unlisted = await _tour(
+        db_session, test_user, property_id=test_property.id, visibility=TourVisibility.unlisted
+    )
+
+    async def card_url():
+        await db_session.flush()
+        response = await guest_client.get("/api/v1/properties/cards", params={"limit": 100})
+        assert response.status_code == 200, response.text
+        row = next(r for r in response.json()["items"] if r["id"] == test_property.id)
+        assert "tour_id" not in row and "tour_cover_pano_url" not in row
+        return row["virtual_tour_url"]
+
+    test_property.virtual_tour_url = None
+    assert await card_url() == EMBED + public.id
+    test_property.virtual_tour_url = "https://example.org/tour"
+    assert await card_url() == "https://example.org/tour"
+    other = await _tour(db_session, test_user, property_id=test_property.id)
+    test_property.virtual_tour_url = EMBED + other.id
+    assert await card_url() == EMBED + other.id
+    other.moderation_status = TourModerationStatus.flagged
+    assert await card_url() == EMBED + public.id
+    public.status = TourStatus.draft
+    test_property.virtual_tour_url = EMBED + unlisted.id
+    assert await card_url() is None
+
+
+@pytest.mark.asyncio
+async def test_showcase_lookup_uses_fresh_rows_without_counting_views(
+    guest_client, db_session, test_user, test_property, monkeypatch
+):
+    from app.core.cache import PropertyCacheManager
+
+    async def unexpected_cache(*args, **kwargs):
+        pytest.fail("ID lookups must not use a cached listing")
+
+    monkeypatch.setattr(PropertyCacheManager, "get_cached_properties", unexpected_cache)
+    monkeypatch.setattr(PropertyCacheManager, "cache_properties", unexpected_cache)
+    views = test_property.view_count
+
+    async def lookup():
+        response = await guest_client.get("/api/v1/properties", params={"ids": test_property.id})
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["cloudflare-cdn-cache-control"] == "no-store"
+        rows = response.json()["items"]
+        assert [item["id"] for item in rows] == [test_property.id]
+        return rows[0]
+
+    assert (await lookup())["tour_id"] is None
+    linked = await _tour(db_session, test_user, property_id=test_property.id)
+    assert (await lookup())["tour_id"] == linked.id
+    linked.visibility = TourVisibility.private
+    await db_session.flush()
+    assert (await lookup())["tour_id"] is None
+    await db_session.refresh(test_property)
+    assert test_property.view_count == views

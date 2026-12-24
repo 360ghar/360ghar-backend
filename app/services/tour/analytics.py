@@ -34,6 +34,41 @@ logger = get_logger(__name__)
 TOUR_STORAGE_LIMIT_BYTES = 5 * 1024 * 1024 * 1024  # 5 GB
 
 
+def room_seconds(events: list[TourAnalyticsEvent]) -> dict[str, float]:
+    """Accumulate closed intervals only. Never join two different visitor sessions."""
+    from math import isfinite
+
+    starts: dict[str, datetime] = {}
+    active: dict[str, tuple[str, datetime]] = {}
+    totals: dict[str, float] = {}
+    for event in events:
+        sid = event.session_id
+        if not sid:
+            continue
+        if event.event_type == "session_start":
+            starts[sid] = event.created_at
+            active.pop(sid, None)
+            continue
+        if event.event_type not in ("scene_view", "session_end", "session_duration"):
+            continue
+        previous = active.pop(sid, None)
+        if previous:
+            scene, since = previous
+            seconds = (event.created_at - since).total_seconds()
+            if event.event_type != "scene_view" and sid in starts:
+                try:
+                    reported = _extract_session_duration(event, starts)
+                except (TypeError, ValueError, OverflowError):
+                    reported = None
+                if reported is not None and isfinite(reported):
+                    seconds = reported - (since - starts[sid]).total_seconds()
+            if 0 < seconds <= 86400:
+                totals[scene] = totals.get(scene, 0.0) + seconds
+        if event.event_type == "scene_view" and event.scene_id:
+            active[sid] = (event.scene_id, event.created_at)
+    return totals
+
+
 async def get_tour_analytics(
     db: AsyncSession,
     tour_id: str,
@@ -55,7 +90,7 @@ async def get_tour_analytics(
         end_dt = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
         query = query.where(TourAnalyticsEvent.created_at < end_dt)
 
-    result = await db.execute(query)
+    result = await db.execute(query.order_by(TourAnalyticsEvent.created_at, TourAnalyticsEvent.id))
     events = list(result.scalars().all())
 
     # Calculate analytics
@@ -120,6 +155,7 @@ async def get_tour_analytics(
         total_shares=tour.share_count,
         avg_session_duration=avg_session_duration,
         scene_views=scene_views,
+        scene_seconds=room_seconds(events),
         hotspot_clicks=hotspot_clicks,
         share_breakdown=share_breakdown,
         session_durations=session_durations,

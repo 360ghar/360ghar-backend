@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.services.r2 import (
     InMemoryObjectStore,
     MultipartUploadError,
+    ObjectNotFoundError,
     ObjectTooLargeError,
     R2NotConfiguredError,
     S3ObjectStore,
@@ -183,3 +184,14 @@ async def test_set_object_store_overrides_settings(monkeypatch):
 def test_secrets_are_masked():
     assert "R2_SECRET_ACCESS_KEY" in settings.SECRET_FIELD_NAMES
     assert "R2_ACCESS_KEY_ID" in settings.SECRET_FIELD_NAMES
+
+
+async def test_get_range():
+    store = InMemoryObjectStore()
+    await store.put_bytes(store.private_bucket, "key", b"0123456", content_type="image/jpeg")
+    assert await store.get_range(store.private_bucket, "key", start=2, length=3) == b"234"
+    assert await store.get_range(store.private_bucket, "key", start=5, length=20) == b"56"
+    with pytest.raises(ObjectNotFoundError):
+        await store.get_range(store.private_bucket, "absent", start=1, length=5)
+    with pytest.raises(ValueError):
+        await store.get_range(store.private_bucket, "key", start=-1, length=5)

@@ -359,6 +359,40 @@ async def test_queue_columns_exist_in_the_test_schema(db_session):
     assert await _worker(db_session)._missing_queue_columns() == []
 
 
+async def test_worker_waits_for_publication_before_recovery_or_claims():
+    # The queue migration already ran. The separate web deployment has not
+    # committed the publication migration yet.
+    db = AsyncMock()
+    db.execute.return_value = [
+        ("ai_jobs", "queue"),
+        ("ai_jobs", "payload"),
+        ("ai_jobs", "lease_until"),
+        ("ai_jobs", "generated_media"),  # A matching name on the wrong table.
+    ]
+    worker = _worker(db)
+    assert await worker._missing_queue_columns() == [
+        "tours.generated_media",
+        "tours.release_generation",
+        "tours.release_manifest",
+        "tours.reviewed_digest",
+        "tours.purge_recheck_at",
+    ]
+    stop = asyncio.Event()
+
+    async def stop_while_waiting(stop_event, seconds):
+        assert seconds == 5.0
+        stop_event.set()
+
+    with (
+        patch.object(Worker, "_sleep", staticmethod(stop_while_waiting)),
+        patch.object(worker, "_recover_quietly") as recover,
+        patch.object(worker, "_claim") as claim,
+    ):
+        await asyncio.wait_for(worker.run_forever(stop), timeout=2)
+    recover.assert_not_awaited()
+    claim.assert_not_awaited()
+
+
 async def test_run_forever_releases_running_jobs_on_stop(db_session, test_user):
     stop = asyncio.Event()
     started = asyncio.Event()
@@ -417,3 +451,21 @@ def test_build_worker_accepts_the_default_lease_settings(monkeypatch):
     worker = build_worker()
 
     assert (worker.lease_s, worker.heartbeat_s) == (120, 60)
+
+
+@pytest.mark.asyncio
+async def test_worker_closes_shared_http_clients_on_exit(monkeypatch):
+    worker = AsyncMock()
+    worker.run_forever.side_effect = RuntimeError("worker stopped")
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", MagicMock())
+    monkeypatch.setattr(runner, "close_all_clients", AsyncMock())
+    monkeypatch.setattr(runner, "mark_engines_disposing", MagicMock())
+    monkeypatch.setattr(runner, "engine", AsyncMock())
+    monkeypatch.setattr(runner, "bg_engine", AsyncMock())
+
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        await runner._serve(worker)
+
+    runner.close_all_clients.assert_awaited_once()
+    runner.engine.dispose.assert_awaited_once()
+    runner.bg_engine.dispose.assert_awaited_once()

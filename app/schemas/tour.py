@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlparse
 
 import bleach  # type: ignore[import-untyped,unused-ignore]  # bleach ships no type stubs
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -45,6 +46,7 @@ from app.models.enums import (
     AIJobQueue,
     AIJobStatus,
     AIJobType,
+    CaptureTrackingBackend,
     HotspotAutoSource,
     HotspotType,
     PlanSource,
@@ -59,18 +61,31 @@ from app.models.enums import (
     WorldStatus,
 )
 from app.schemas.base import NotNullable, PatchModel, UtcDateTime, WriteModel
+from app.schemas.stitch_v3 import (
+    STITCH_V3_MAX_FRAMES,
+    CaptureModeName,
+    SceneFrameMetadata,
+    allowed_frame_url,
+)
 from app.schemas.tour_assets import (
-    ALLOWED_FRAME_HOSTS,
+    ALLOWED_FRAME_HOSTS as ALLOWED_FRAME_HOSTS,
+)
+from app.schemas.tour_assets import (
     CaptureMeta,
     GeoAnchor,
+    PlanFurniture,
     PlanModelData,
+    PlanOpening,
     PublicSceneAssets,
     SceneAssets,
     ScenePosition,
 )
+from app.schemas.tour_geo import PublicTourLocation, TourLocation
 from app.schemas.tour_pipeline import (
     PanoDeriveResult,
     PanoPreprocessResult,
+    PanoStitchV3Result,
+    ScenePreprocessOptions,
     TourAssemblyReport,
 )
 
@@ -761,6 +776,8 @@ class SceneFromUpload(WriteModel):
     """
 
     original_key: str = Field(..., min_length=1, max_length=500)
+    preprocess: ScenePreprocessOptions | None = None
+    filename: str | None = Field(default=None, min_length=1, max_length=255)
     title: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
     provenance: SceneProvenance | None = None
@@ -836,6 +853,7 @@ class PublicScene(BaseModel):
     room_key: str | None = None
     # No original (private bucket key) and no capture_meta for viewers.
     assets: Annotated[PublicSceneAssets | None, read_json(PublicSceneAssets)] = None
+    verified_capture: bool = False
     provenance: SceneProvenance | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime
@@ -965,7 +983,7 @@ class TourWorldCreate(WriteModel):
     geo_anchor: GeoAnchor | None = None
     splat_count: int | None = Field(default=None, ge=0, le=_INT4_MAX)
     provenance: WorldProvenance
-    status: WorldStatus = WorldStatus.ready
+    status: Literal[WorldStatus.ready] = WorldStatus.ready
 
     @field_validator("url")
     @classmethod
@@ -1011,6 +1029,10 @@ class PlanModelPut(WriteModel):
         default=None, max_length=36, description="A floor plan of the same tour, or null."
     )
     plan: PlanModelData
+    expected_updated_at: AwareDatetime | None = Field(
+        default=None,
+        description="Omit for a legacy write. Null requires a new floor. A timestamp updates only the matching revision.",
+    )
 
 
 class PlanModelResponse(BaseModel):
@@ -1047,11 +1069,51 @@ class TourWithScenes(Tour):
     scenes: list[Scene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
     worlds: list[TourWorld] = Field(default_factory=list)
+    location: TourLocation | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def main_scene_id(self) -> str | None:
         return _main_scene_id(self.scenes)
+
+
+class PublicPlanRoom(BaseModel):
+    id: str
+    room_type: (
+        Literal[
+            "bedroom",
+            "living",
+            "kitchen",
+            "bathroom",
+            "hall",
+            "corridor",
+            "dining",
+            "balcony",
+            "office",
+            "other",
+        ]
+        | None
+    ) = None
+    polygon: list[tuple[float, float]]
+
+
+class PublicPlanWall(BaseModel):
+    id: str | None = None
+    thickness_m: float = 0.1
+    a: tuple[float, float]
+    b: tuple[float, float]
+
+
+class PublicPlanModel(BaseModel):
+    floor_index: int
+    verified: bool
+    units: Literal["m"] = "m"
+    north_deg: float | None
+    rooms: list[PublicPlanRoom]
+    walls: list[PublicPlanWall]
+    ceiling_height_m: float = 3.0
+    openings: list[PlanOpening] = Field(default_factory=list)
+    furniture: list[PlanFurniture] | None = None
 
 
 class PublicTourWithScenes(TourCore):
@@ -1062,9 +1124,12 @@ class PublicTourWithScenes(TourCore):
     worlds only, without job_id.
     """
 
+    release_generation: str | None = None
+    plan_models: list[PublicPlanModel] = Field(default_factory=list)
     scenes: list[PublicScene] = Field(default_factory=list)
     floor_plans: list[FloorPlanResponse] = Field(default_factory=list)
     worlds: list[PublicTourWorld] = Field(default_factory=list)
+    location: PublicTourLocation | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1096,6 +1161,8 @@ class DailyView(BaseModel):
 class TourEventPayload(WriteModel):
     """Body for POST /public/tours/{id}/events."""
 
+    share_code: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{32}$")
+    release_generation: str | None = Field(None, max_length=36)
     event_type: ViewerEventType
     scene_id: str | None = Field(default=None, max_length=36)
     hotspot_id: str | None = Field(default=None, max_length=36)
@@ -1160,6 +1227,7 @@ class TourAnalytics(BaseModel):
     total_shares: int = 0
     avg_session_duration: float = 0.0
     scene_views: dict[str, int] = Field(default_factory=dict)
+    scene_seconds: dict[str, float] = Field(default_factory=dict)
     hotspot_clicks: dict[str, int] = Field(default_factory=dict)
     share_breakdown: dict[str, int] = Field(default_factory=dict)
     session_durations: list[float] = Field(default_factory=list)
@@ -1251,7 +1319,7 @@ class AIJobResponse(BaseModel):
 
 
 class SceneDeriveResponse(BaseModel):
-    """202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its pano_derive job.
+    """202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its processing job.
 
     The scene has image_url "" and is_processed false until the job ends.
     """
@@ -1260,70 +1328,51 @@ class SceneDeriveResponse(BaseModel):
     job: AIJobBase
 
 
-class SceneFrameMetadata(WriteModel):
-    """Per-frame capture metadata for the metadata-driven cloud stitcher.
-
-    When omitted (legacy requests), the frame is assumed to carry no
-    orientation and the legacy OpenCV path is used.
-    """
-    url: str
-    yaw: float = Field(default=0.0, ge=-360, le=360, description="Degrees, east-positive")
-    pitch: float = Field(default=0.0, ge=-90, le=90)
-    roll: float = Field(default=0.0, ge=-180, le=180)
-    target_index: int | None = Field(
-        default=None,
-        ge=0,
-        le=63,
-        description="Client bookkeeping only (capture-plan slot); the "
-        "blend worker does not consume it.",
-    )
-    low_quality: bool = False
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, v: str) -> str:
-        parsed = urlparse(v)
-        if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FRAME_HOSTS:
-            raise ValueError(
-                f"frame urls must be https URLs from allowed hosts, got: {v}"
-            )
-        return v
-
-
 class CameraProfileIn(WriteModel):
     """Camera geometry the capture was planned with (fallback 55x69 when
     absent — matches the mobile documented fallback profile). FOVs must be
     strictly below 180°: the pinhole projection is singular at 180°."""
+
     horizontal_fov: float = Field(default=55.0, gt=1, lt=180)
     vertical_fov: float = Field(default=69.0, gt=1, lt=180)
 
 
 class SceneStitchRequest(WriteModel):
-    """Request payload for cloud panorama stitching of captured frames.
+    """Use the calibrated pipeline when every frame has a pose and intrinsics."""
 
-    Backward compatible: `frame_urls` alone (legacy) still works — the
-    worker falls back to the OpenCV path. When `frames` (with orientation
-    metadata) is present, the metadata-driven equirect blend is used.
-    """
-    frame_urls: list[str] = Field(..., min_length=2, max_length=32)
-    frames: list[SceneFrameMetadata] | None = Field(default=None, max_length=32)
+    frame_urls: list[str] | None = Field(default=None, min_length=2, max_length=32)
+    frames: list[SceneFrameMetadata] | None = Field(
+        default=None, min_length=2, max_length=STITCH_V3_MAX_FRAMES
+    )
     camera_profile: CameraProfileIn | None = None
+    capture_mode: CaptureModeName | None = Field(
+        default=None, description="Required for a calibrated stitch. Legacy URL frames may omit it."
+    )
+    pose_source: CaptureTrackingBackend | None = None
 
     @field_validator("frame_urls")
     @classmethod
-    def validate_frame_urls(cls, v: list[str]) -> list[str]:
-        for url in v:
-            parsed = urlparse(url)
-            if parsed.scheme != "https" or parsed.hostname not in ALLOWED_FRAME_HOSTS:
-                raise ValueError(f"frame_urls must be https URLs from allowed hosts, got: {url}")
+    def validate_frame_urls(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None:
+            for url in v:
+                allowed_frame_url(url)
         return v
 
-    @field_validator("frames")
-    @classmethod
-    def validate_frames_count(cls, v: list[SceneFrameMetadata] | None) -> list[SceneFrameMetadata] | None:
-        if v is not None and len(v) < 2:
-            raise ValueError("frames must contain at least 2 entries")
-        return v
+    @property
+    def uses_v3(self) -> bool:
+        return bool(self.frames) and all(frame.calibrated for frame in self.frames or ())
+
+    @model_validator(mode="after")
+    def _sources(self) -> SceneStitchRequest:
+        if self.uses_v3:
+            if not self.capture_mode:
+                raise ValueError("Calibrated frames require capture_mode")
+            return self
+        if self.frame_urls is None:
+            raise ValueError("legacy requests require frame_urls")
+        if self.frames and (len(self.frames) > 32 or any(f.key is not None for f in self.frames)):
+            raise ValueError("legacy requests require 2 to 32 URL frames")
+        return self
 
 
 class DescriptionOptions(WriteModel):
@@ -1367,6 +1416,20 @@ class TourGenerationRequest(WriteModel):
     # graph), instead of naive consecutive-scene linking. See
     # app/services/tour_ai/spatial.py.
     spatial: bool | None = False
+    assembly: Literal["v1", "v2"] = "v1"
+
+
+class TourAssembleRequest(WriteModel):
+    """Analyze ready scenes in an existing tour. A person confirms all inferred positions."""
+
+    generate_titles: bool = True
+    generate_descriptions: bool = False
+    language: str | None = Field(default=None, max_length=20)
+    positions: bool = True
+    hotspots: bool = True
+    plan: bool = True
+    replace_ai_hotspots: bool = True
+    skip_processing_scenes: bool = False
 
 
 class TourGenerationResponse(BaseModel):
@@ -1552,7 +1615,7 @@ class TourMediaPurgeResult(BaseModel):
 
 
 class GpuJobResult(BaseModel):
-    """ai_jobs.result of the GPU job types (pano_stitch_v3, floorplan_build,
+    """ai_jobs.result of the GPU job types (floorplan_build,
     floorplan_render, video_to_tour, video_to_world, depth, blur, inpaint).
 
     ``outputs`` maps an output name to its R2 key in the private bucket
@@ -1580,7 +1643,6 @@ class GpuEventAck(BaseModel):
 
 
 GPU_RESULT_JOB_TYPES = (
-    AIJobType.pano_stitch_v3,
     AIJobType.floorplan_build,
     AIJobType.floorplan_render,
     AIJobType.video_to_tour,
@@ -1592,6 +1654,10 @@ GPU_RESULT_JOB_TYPES = (
 
 
 AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
+    AIJobType.floorplan_parse.value: PlanModelResponse,
+    AIJobType.building_massing.value: GpuJobResult,
+    AIJobType.atlas_draft.value: GpuJobResult,
+    AIJobType.stage_room.value: GpuJobResult,
     AIJobType.generate_tour.value: TourGenerationResult,
     AIJobType.optimize_tour.value: OptimizeTourResult,
     AIJobType.analyze_floor_plan.value: FloorPlanAnalysisResult,
@@ -1605,6 +1671,7 @@ AI_RESULT_MODELS: dict[str, type[BaseModel]] = {
     AIJobType.panorama_stitch.value: StitchResult,
     AIJobType.tour_media_purge.value: TourMediaPurgeResult,
     AIJobType.pano_derive.value: PanoDeriveResult,
+    AIJobType.pano_stitch_v3.value: PanoStitchV3Result,
     AIJobType.pano_preprocess.value: PanoPreprocessResult,
     **{job_type.value: GpuJobResult for job_type in GPU_RESULT_JOB_TYPES},
 }
@@ -1655,6 +1722,7 @@ AIJobResultUnion = (
     | StitchResult
     | TourMediaPurgeResult
     | PanoDeriveResult
+    | PanoStitchV3Result
     | PanoPreprocessResult
     | GpuJobResult
 )

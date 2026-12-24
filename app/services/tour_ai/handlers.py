@@ -11,7 +11,8 @@ The runner writes progress and the final status itself with
 ``pano_derive`` (web, VR and tiled assets of a panorama original) runs
 ``app.services.tour_media.derive.run_pano_derive`` and returns its result.
 
-The 8 GPU job types (queue ``gpu``) run ``app.services.compute.gpu.dispatch_gpu_job``:
+Calibrated pano_stitch_v3 jobs use the CPU worker.
+The 7 GPU job types (queue ``gpu``) run ``app.services.compute.gpu.dispatch_gpu_job``:
 it submits the job to the GPU backend and returns ``AwaitingExternal``. The GPU
 worker ends the job with a signed webhook event. A cancel calls
 ``cancel_gpu_external`` to stop the external job.
@@ -28,7 +29,13 @@ from typing import Any
 from app.models.enums import AIJobQueue, AIJobType
 from app.models.tours import AIJob
 from app.services.compute import gpu as compute_gpu
-from app.services.tour_ai import background, hotspot_suggestions, scene_analysis, stitch
+from app.services.tour_ai import (
+    background,
+    construction_jobs,
+    hotspot_suggestions,
+    scene_analysis,
+    stitch,
+)
 from app.services.tour_ai.job_registry import (
     HandlerResult,
     JobContext,
@@ -39,6 +46,7 @@ from app.services.tour_ai.job_registry import (
 )
 from app.services.tour_media import derive as media_derive
 from app.services.tour_media import purge as media_purge
+from app.services.tour_media import stitch_v3 as media_stitch_v3
 
 # Seconds before the worker stops a handler and retries the job (JobSpec.timeout_s).
 # The runners had no limit before the queue. A tour-wide runner calls the AI
@@ -62,7 +70,6 @@ GPU_DISPATCH_TIMEOUT_S = 300.0
 # A GPU retry runs the whole GPU job again, so a GPU job gets one retry.
 GPU_MAX_ATTEMPTS = 2
 GPU_JOB_TYPES = (
-    AIJobType.pano_stitch_v3,
     AIJobType.floorplan_build,
     AIJobType.floorplan_render,
     AIJobType.video_to_tour,
@@ -109,6 +116,11 @@ def runner_handler(owner: object, runner_name: str) -> JobHandler:
     """
 
     async def handle(ctx: JobContext) -> HandlerResult:
+        if ctx.job_type == AIJobType.analyze_scenes and "video_parent" in ctx.payload:
+            from app.services.tour_ai.video_labels import process
+
+            await process(ctx)
+            return None
         runner = getattr(owner, runner_name)
         try:
             inspect.signature(runner).bind(ctx.job_id, **ctx.payload)
@@ -135,6 +147,18 @@ async def handle_pano_derive(ctx: JobContext) -> HandlerResult:
     return await media_derive.run_pano_derive(ctx)
 
 
+async def handle_pano_preprocess(ctx: JobContext) -> HandlerResult:
+    from app.services.tour_media import preprocess
+
+    return await preprocess.run_pano_preprocess(ctx)
+
+
+async def handle_pano_stitch_v3(ctx: JobContext) -> HandlerResult:
+    """Run the calibrated stitch and commit its result with its child job."""
+    await media_stitch_v3.run_pano_stitch_v3(ctx)
+    return None
+
+
 async def handle_gpu_dispatch(ctx: JobContext) -> HandlerResult:
     """Run ``dispatch_gpu_job``. Read at call time: ``compute.gpu`` imports the
     queue, which imports this package, so it may still be loading here."""
@@ -159,6 +183,24 @@ def _register_runner_specs() -> None:
 
 
 def _register_media_specs() -> None:
+    register_job(
+        JobSpec(
+            job_type=AIJobType.pano_preprocess,
+            queue=AIJobQueue.cpu,
+            handler=handle_pano_preprocess,
+            max_attempts=3,
+            timeout_s=2400,
+        )
+    )
+    register_job(
+        JobSpec(
+            job_type=AIJobType.pano_stitch_v3,
+            queue=AIJobQueue.cpu,
+            handler=handle_pano_stitch_v3,
+            max_attempts=2,
+            timeout_s=1800,
+        )
+    )
     register_job(
         JobSpec(
             job_type=AIJobType.tour_media_purge,
@@ -196,3 +238,55 @@ def _register_gpu_specs() -> None:
 _register_runner_specs()
 _register_media_specs()
 _register_gpu_specs()
+
+register_job(
+    JobSpec(
+        job_type=AIJobType.floorplan_parse,
+        queue=AIJobQueue.cpu,
+        handler=construction_jobs.floorplan_parse,
+        timeout_s=240,
+        max_attempts=1,
+    )
+)
+register_job(
+    JobSpec(
+        job_type=AIJobType.building_massing,
+        queue=AIJobQueue.cpu,
+        handler=construction_jobs.building_massing,
+        timeout_s=90,
+    )
+)
+
+
+async def handle_atlas(ctx: JobContext) -> None:
+    from app.services.tour_ai.world_providers.atlas import run_atlas
+
+    await run_atlas(ctx)
+
+
+register_job(
+    JobSpec(
+        job_type=AIJobType.atlas_draft,
+        queue=AIJobQueue.cpu,
+        handler=handle_atlas,
+        max_attempts=1,
+        timeout_s=1200,
+    )
+)
+
+
+async def handle_stage_room(ctx: JobContext) -> None:
+    from app.services.tour_ai.staging import process
+
+    await process(ctx)
+
+
+register_job(
+    JobSpec(
+        job_type=AIJobType.stage_room,
+        queue=AIJobQueue.cpu,
+        handler=handle_stage_room,
+        max_attempts=1,
+        timeout_s=1800,
+    )
+)

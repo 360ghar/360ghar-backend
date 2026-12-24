@@ -45,6 +45,9 @@ class Settings(BaseSettings):
             "AGNES_AI_API_KEY",
             "CRON_SECRET",
             "DAYTONA_API_KEY",
+            "ATLAS_API_KEY",
+            "TOUR_HOST_API_TOKEN",
+            "TOUR_HOST_EDGE_SECRET",
             "CLOUDINARY_API_KEY",
             "CLOUDINARY_API_SECRET",
             "DATABASE_URL",
@@ -359,6 +362,23 @@ class Settings(BaseSettings):
     TOUR_CREDITS_GRANT_BUILDER: int = Field(default=1000, ge=0)
     TOUR_CREDITS_GRANT_TEAM: int = Field(default=10000, ge=0)
 
+    # Calibrated phone capture. Both output dimensions are exact integers.
+    TOUR_STITCH_V3_WIDTH: int = Field(default=8192, ge=512, le=16384, multiple_of=2)
+    TOUR_STITCH_V3_MAX_FRAMES: int = Field(default=64, ge=2, le=64)
+    TOUR_INPAINT_PROVIDER: Literal["opencv", "lama"] = "opencv"
+    TOUR_POSE_PROVIDER: Literal["disabled", "fake", "panovggt"] = "disabled"
+    TOUR_DEPTH_PROVIDER: Literal["disabled", "fake", "da2"] = "disabled"
+    TOUR_PRIVACY_DETECTOR: Literal["cpu", "egoblur", "fake", "disabled"] = "cpu"
+    TOUR_RELEASE_MODE: Literal["blocked", "review_required"] = "blocked"
+    TOUR_MEDIA_ORIGIN_LOCKED: bool = False
+    TOUR_HOST_PROVIDER: Literal["disabled", "cloudflare"] = "disabled"
+    TOUR_HOST_ZONE_ID: str = ""
+    TOUR_HOST_API_TOKEN: str = ""
+    TOUR_HOST_EDGE_SECRET: str = ""
+    TOUR_PUBLISH_REVIEW_TIMEOUT_SECONDS: int = Field(default=45, ge=1, le=180)
+    TOUR_FACE_DETECTOR_MODEL_PATH: str = ""
+    TOUR_CAMERA_HEIGHT_M: float = Field(default=1.5, gt=0, le=20, allow_inf_nan=False)
+
     # ── GPU jobs (app/services/compute/gpu.py, workers/gpu) ────────────────────
     # disabled: GPU jobs fail without retry and refund their credits.
     # fake: LocalFakeGpuBackend in this process (local runs and tests only).
@@ -379,6 +399,9 @@ class Settings(BaseSettings):
     GPU_CALLBACK_BASE_URL: str = ""
     # Provider of 3D world builds (app/services/tour_ai/world_providers/).
     WORLD_PROVIDER: Literal["self_hosted", "atlas"] = "self_hosted"
+    ATLAS_API_KEY: str = ""
+    ATLAS_PAID_NO_TRAINING: bool = False
+    ATLAS_DOWNLOAD_HOSTS: str = ""
 
     # ── AI Providers ─────────────────────────────────────────────────────────────
     # Agnes AI (OpenAI-compatible) — chat, vision, agent and image generation

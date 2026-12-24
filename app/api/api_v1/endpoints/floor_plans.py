@@ -20,6 +20,7 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
+from app.services.tour.delivery import for_public, owner_page
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -47,7 +48,14 @@ async def list_floor_plans(
         limit=page.limit,
         include_total=page.include_total,
     )
-    return build_cursor_page(items, limit=page.limit, next_payload=next_payload, total=total)
+
+    tour = await tour_service.get_tour(db, tour_id, current_user.id, include_scenes=False)
+    models = [FloorPlanResponse.model_validate(item) for item in items]
+    if tour.user_id != current_user.id:
+        models = [for_public(tour, item) for item in models]
+    else:
+        models = await owner_page(db, tour_id, current_user.id, models)
+    return build_cursor_page(models, limit=page.limit, next_payload=next_payload, total=total)
 
 
 @router.post(
@@ -73,7 +81,11 @@ async def create_floor_plan(
         user_id=current_user.id,
         data=data,
     )
-    return floor_plan
+    return (
+        await owner_page(
+            db, tour_id, current_user.id, [FloorPlanResponse.model_validate(floor_plan)]
+        )
+    )[0]
 
 
 @router.post(
@@ -98,7 +110,11 @@ async def generate_floor_plan(
         tour_id=tour_id,
         user_id=current_user.id,
     )
-    return floor_plan
+    return (
+        await owner_page(
+            db, tour_id, current_user.id, [FloorPlanResponse.model_validate(floor_plan)]
+        )
+    )[0]
 
 
 @router.get(
@@ -121,7 +137,11 @@ async def get_floor_plan(
         user_id=current_user.id,
         tour_id=tour_id,
     )
-    return floor_plan
+    return (
+        await owner_page(
+            db, tour_id, current_user.id, [FloorPlanResponse.model_validate(floor_plan)]
+        )
+    )[0]
 
 
 @router.put(
@@ -148,7 +168,11 @@ async def update_floor_plan(
         data=data,
         tour_id=tour_id,
     )
-    return floor_plan
+    return (
+        await owner_page(
+            db, tour_id, current_user.id, [FloorPlanResponse.model_validate(floor_plan)]
+        )
+    )[0]
 
 
 @router.put(
@@ -178,7 +202,11 @@ async def update_floor_plan_markers(
         markers=markers_data,
         tour_id=tour_id,
     )
-    return floor_plan
+    return (
+        await owner_page(
+            db, tour_id, current_user.id, [FloorPlanResponse.model_validate(floor_plan)]
+        )
+    )[0]
 
 
 @router.delete(

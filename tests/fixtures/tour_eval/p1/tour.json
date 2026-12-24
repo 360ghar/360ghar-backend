@@ -1,0 +1,67 @@
+{
+  "id": "p1",
+  "scenes": [
+    {
+      "id": "lounge",
+      "image_url": "equirectangular_images/0.jpg",
+      "hotspots": [
+        {
+          "type": "navigation",
+          "target_scene_id": "master_bedroom_2",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "info",
+          "title": "Room"
+        }
+      ]
+    },
+    {
+      "id": "master_bedroom_2",
+      "image_url": "equirectangular_images/1.jpg",
+      "hotspots": [
+        {
+          "type": "navigation",
+          "target_scene_id": "lounge",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "navigation",
+          "target_scene_id": "utility",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "info",
+          "title": "Room"
+        }
+      ]
+    },
+    {
+      "id": "utility",
+      "image_url": "equirectangular_images/2.jpg",
+      "hotspots": [
+        {
+          "type": "navigation",
+          "target_scene_id": "master_bedroom_2",
+          "position": {
+            "yaw": -10,
+            "pitch": -2
+          }
+        },
+        {
+          "type": "info",
+          "title": "Room"
+        }
+      ]
+    }
+  ]
+}

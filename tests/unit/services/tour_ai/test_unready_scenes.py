@@ -61,7 +61,7 @@ class Recorder:
 
 
 @pytest.fixture
-def recorder(db_session) -> Iterator[Recorder]:
+def recorder(db_session, test_user) -> Iterator[Recorder]:
     rec = Recorder()
 
     @asynccontextmanager
@@ -71,7 +71,11 @@ def recorder(db_session) -> Iterator[Recorder]:
     with ExitStack() as stack:
         for module in (scene_analysis, hotspot_suggestions, background):
             stack.enter_context(patch.object(module, "get_bg_session_factory", lambda: _factory))
-            stack.enter_context(patch.object(module, "update_job_status", AsyncMock()))
+            stack.enter_context(
+                patch.object(
+                    module, "update_job_status", AsyncMock(return_value=AIJob(user_id=test_user.id))
+                )
+            )
             stack.enter_context(
                 patch.object(module, "_get_ai_provider_safe", AsyncMock(return_value=MagicMock()))
             )
@@ -164,9 +168,13 @@ async def test_generate_and_optimize_runners_skip_unready_scenes(db_session, tes
     # The runner expires the session objects: read the ids first.
     tour_id, user_id = tour.id, test_user.id
 
-    await background._run_tour_generation(
-        "job-7", tour_id, user_id, {"generate_titles": True, "suggest_hotspots": True}
-    )
+    # A provider cannot relabel a result as belonging to a different scene.
+    with patch.object(
+        background, "_complete_json_with_retry", AsyncMock(return_value={"scene_id": "wrong"})
+    ):
+        await background._run_tour_generation(
+            "job-7", tour_id, user_id, {"generate_titles": True, "suggest_hotspots": True}
+        )
     assert recorder.urls == [READY_A, READY_C]
     result = background.update_job_status.await_args.kwargs["result"]  # type: ignore[attr-defined]
     assert [g["scene_id"] for g in result["generated"]] == [
@@ -260,3 +268,94 @@ async def test_tour_jobs_need_ready_scenes(db_session, test_user):
             await call()
 
     assert await _job_count(db_session) == before
+
+
+async def test_locked_origin_analysis_uses_owned_renditions(
+    db_session, test_user, recorder, monkeypatch
+):
+    from app.services.r2 import InMemoryObjectStore, keys
+    from app.services.tour.delivery import register_generated
+    from app.services.tour_ai import assembly_media
+    from tests.fixtures.intake import panorama
+
+    store = InMemoryObjectStore()
+    monkeypatch.setattr(assembly_media, "get_object_store", lambda: store)
+    monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", True)
+    monkeypatch.setattr(settings, "USE_DAYTONA_SANDBOX", False)
+    tour, first, _, last = await _tour(db_session, test_user)
+    tour.storage_prefix = keys.new_storage_prefix()
+    first_key = keys.scene_public_base(tour.storage_prefix, first.id, "rev") + "/web.jpg"
+    last_key = keys.job_key(tour.storage_prefix, "render", "web-0.jpg")
+    raw = panorama((1024, 512))
+    await store.put_bytes(store.public_bucket, first_key, raw, content_type="image/jpeg")
+    await store.put_bytes(store.private_bucket, last_key, raw, content_type="image/jpeg")
+    first.assets = {"web": {"url": store.public_url(first_key)}}
+    last.image_url = register_generated(tour, last_key)
+    await db_session.commit()
+    status = scene_analysis.update_job_status
+    with patch.object(store, "get_bytes", wraps=store.get_bytes) as read:
+        await scene_analysis._run_tour_analysis("analysis", tour.id)
+        assert status.await_args.args[2] == "completed"
+        assert [call.args[:2] for call in read.await_args_list] == [
+            (store.public_bucket, first_key),
+            (store.private_bucket, last_key),
+        ]
+    await scene_analysis._run_tour_description_generation("descriptions", tour.id, {})
+    assert status.await_args.args[2] == "completed"
+    status.return_value.scene_id = last.id
+    await scene_analysis._run_scene_analysis("one", last.id, last.image_url)
+    assert status.await_args.args[2] == "completed"
+    await scene_analysis._run_description_generation("describe", last.id, last.image_url, {})
+    assert status.await_args.args[2] == "completed"
+    await hotspot_suggestions._run_hotspot_suggestions("hotspots", first.id, tour.id)
+    assert hotspot_suggestions.update_job_status.await_args.args[2] == "completed"
+    # A successful review can legitimately return no hotspot suggestions.
+    await hotspot_suggestions._run_tour_hotspot_suggestions("all-hotspots", tour.id)
+    assert hotspot_suggestions.update_job_status.await_args.args[2] == "completed"
+    graph = AsyncMock(return_value=[])
+    with patch.object(background, "analyze_and_build_scenes", graph):
+        await background._run_spatial_connect("spatial", tour.id, test_user.id)
+    assert [room["key"] for room in graph.await_args.args[0]] == [first.id, last.id]
+    assert not recorder.urls
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+async def test_unreadable_media_cannot_complete_a_paid_job(
+    db_session, test_user, recorder, monkeypatch, sandbox
+):
+    from app.services.r2 import InMemoryObjectStore, keys
+    from app.services.tour_ai import assembly_media
+
+    store = InMemoryObjectStore()
+    monkeypatch.setattr(assembly_media, "get_object_store", lambda: store)
+    monkeypatch.setattr(settings, "USE_DAYTONA_SANDBOX", sandbox)
+    tour, first, _, last = await _tour(db_session, test_user)
+    # An owner-pasted URL from another prefix is not an authorized media grant.
+    first.image_url = last.image_url = store.public_url(
+        keys.scene_public_base(keys.new_storage_prefix(), first.id, "rev") + "/web.jpg"
+    )
+    await db_session.commit()
+    tid, uid = tour.id, test_user.id
+    with patch.object(store, "get_bytes", new_callable=AsyncMock) as read:
+        await scene_analysis._run_tour_analysis("analysis", tid)
+        assert scene_analysis.update_job_status.await_args.args[2] == "failed"
+        await scene_analysis._run_tour_description_generation("descriptions", tid, {})
+        assert scene_analysis.update_job_status.await_args.args[2] == "failed"
+        await hotspot_suggestions._run_tour_hotspot_suggestions("hotspots", tid)
+        assert hotspot_suggestions.update_job_status.await_args.args[2] == "failed"
+        await background._run_spatial_connect("connect", tid, uid)
+        assert background.update_job_status.await_args.args[2] == "failed"
+        read.assert_not_awaited()
+    assert not recorder.urls and not recorder.prompts
+
+
+async def test_scene_job_rejects_replaced_rendition_and_new_owner(db_session, test_user, recorder):
+    tour, first, _, _ = await _tour(db_session, test_user)
+    status = scene_analysis.update_job_status
+    status.return_value.scene_id = first.id
+    await scene_analysis._run_scene_analysis("changed", first.id, READY_C)
+    assert status.await_args.args[2] == "failed"
+    status.return_value.user_id = tour.user_id + 1
+    await scene_analysis._run_description_generation("wrong-owner", first.id, READY_A, {})
+    assert status.await_args.args[2] == "failed"
+    assert not recorder.urls and not recorder.prompts

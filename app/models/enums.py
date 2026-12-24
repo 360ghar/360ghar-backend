@@ -709,6 +709,7 @@ class ScraperStatus(str, Enum):
 
 class AuctionPropertyType(str, Enum):
     """Normalized property type of a bank or court auction. Ingest maps scraper text to this set."""
+
     residential = "residential"
     commercial = "commercial"
     industrial = "industrial"
@@ -717,6 +718,7 @@ class AuctionPropertyType(str, Enum):
 
 class AuctionKind(str, Enum):
     """Which auction table a row comes from. Bank and court ids are separate sequences."""
+
     bank = "bank"
     court = "court"
 
@@ -868,6 +870,10 @@ class AIJobType(str, Enum):
     inpaint = "inpaint"
     # Tours v2 (P1): level, privacy blur, nadir patch and depth, then derive.
     pano_preprocess = "pano_preprocess"
+    floorplan_parse = "floorplan_parse"
+    building_massing = "building_massing"
+    atlas_draft = "atlas_draft"
+    stage_room = "stage_room"
 
 
 class AIJobQueue(str, Enum):
@@ -939,6 +945,7 @@ class AgentInteractionType(str, Enum):
 
 class ListingModerationStatus(str, Enum):
     """Status values stored in listing_preferences JSON for flatmate listings."""
+
     pending_review = "pending_review"
     live = "live"
     paused = "paused"
@@ -947,6 +954,7 @@ class ListingModerationStatus(str, Enum):
 
 class ModerationAction(str, Enum):
     """Actions available when moderating a flatmate listing."""
+
     approve = "approve"
     reject = "reject"
     request_edit = "request_edit"
@@ -954,6 +962,7 @@ class ModerationAction(str, Enum):
 
 class ReportAction(str, Enum):
     """Actions available when moderating a user report."""
+
     dismiss = "dismiss"
     warn_user = "warn_user"
     suspend_user = "suspend_user"

@@ -68,6 +68,9 @@ Shutdown runs in reverse: stop the scheduler, close cached AI provider HTTP clie
 
 Middleware is registered in a specific order because Starlette executes middleware in reverse registration order (bottom-up). CORS is outermost (first inbound, last outbound). Inside CORS sits the rate limiter (500 req/min per IP global, with tighter per-route limits via `EndpointRateLimiter`). Innermost are the security headers, cache control, trailing slash, request ID, and request logging middleware. In development or testing mode CORS allows `*` without credentials; in production it uses `settings.CORS_ORIGINS` with credentials.
 
+The allowed CORS headers include `Idempotency-Key` for tour and session
+creation and assembly. Keep the API origin list separate from bucket CORS.
+
 ### Exception handlers
 
 `register_exception_handlers` installs handlers for 401 and 403 that add `WWW-Authenticate: Bearer resource_metadata=...` headers on MCP routes (so MCP hosts trigger OAuth), a `BaseAPIException` handler that emits the standardized `{error: {code, message, details}}` shape, an `HTTPException` handler that preserves OAuth error payloads, a `ValueError` handler (422), and a catch-all `Exception` handler that logs to Sentry and returns a generic 500 (leaking the exception string only when `DEBUG` is on). The catch-all maps transient DB/pooler failures (`ECHECKOUTTIMEOUT`, `EDBHANDLEREXITED`, `EMAXCONN`, statement timeouts) to a 503 with `Retry-After`, so clients retry instead of recording an application bug; `EMAXCONN`/`max client connections reached` get 30 seconds rather than 5 because retrying a full pooler only deepens the storm.
@@ -97,7 +100,7 @@ Both authenticate with the `X-Cron-Secret` header (`CRON_SECRET`) and skip with 
 
 ### Tour job worker
 
-Tour AI and tour media jobs do not run in the API process. The API writes a row to `ai_jobs` (`enqueue_job`), and a separate process, `python -m app.worker` (`app/worker/`), claims it with `FOR UPDATE SKIP LOCKED`, holds a lease, sends heartbeats, retries with backoff and recovers expired leases. The worker never runs the FastAPI lifespan, and it turns the schedulers off and sets its own DB pools in code (`app/worker/env.py`). It runs as a second Railway service from the same image, set up by hand. See `docs/tours-v2.md`.
+Only queue-backed `ai_jobs` need the worker. The API still runs scene thumbnail and metadata processing through `asyncio.create_task`. The API writes a row to `ai_jobs` (`enqueue_job`), and a separate process, `python -m app.worker` (`app/worker/`), claims it with `FOR UPDATE SKIP LOCKED`, holds a lease, sends heartbeats, retries with backoff and recovers expired leases. The worker never runs the FastAPI lifespan, and it turns the schedulers off and sets its own DB pools in code (`app/worker/env.py`). It runs as a second Railway service from the same image, set up by hand. See `docs/tours-v2.md`.
 
 ## Integration points
 
@@ -127,6 +130,17 @@ Tour AI and tour media jobs do not run in the API process. The API writes a row 
 | `app/middleware/security.py` | Security headers, request ID, request logging |
 | `app/middleware/rate_limit.py` | Global + per-route rate limiting |
 
-### Campaign dispatch
+## CPU image jobs
+
+`pano_stitch_v3` runs on CPU with two attempts and a timeout of 1800 s.
+`pano_preprocess` allows three attempts of 2400 s each. It shares the
+derive slot and applies privacy checks before the first public image.
+See `docs/tours-v2.md` for GPU compatibility and memory limits.
+
+## Campaign dispatch
 
 With `OPS_CAMPAIGNS_ENABLED=true` and `SERVERLESS_ENABLED=false`, the shared scheduler runs `operations.send_campaign` once a minute. A worker claims a single due campaign with a row lock and skips locked rows. It rechecks staff authorization and commits Dispatching before calling the consent-aware notification dispatcher. Investigate interrupted Dispatching records manually before planning another send.
+
+## Phase 2 publication and revocation
+
+The tour worker rechecks durable purge skips in batches. Deleted sources remain eligible for cleanup once live same-owner copies stop referencing them.

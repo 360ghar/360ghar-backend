@@ -132,6 +132,19 @@ Details and defaults: `docs/tours-v2.md`. Placeholders: `.env.example`.
 
 The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` templates. Use `.env.example` as the canonical reference; the others are starting points for each environment. Never commit real secrets - the `.gitignore` excludes `.env` (but not the example templates).
 
+## Tours v2 P1
+
+| Setting | Default | Use |
+|---|---|---|
+| `TOUR_STITCH_V3_WIDTH` | 8192 | Even width of the equirectangular image in pixels |
+| `TOUR_STITCH_V3_MAX_FRAMES` | 64 | Maximum number of images in a calibrated stitch |
+| `TOUR_INPAINT_PROVIDER` | `opencv` | Fill a masked patch on the nadir face. The `lama` slot needs a provider. |
+| `TOUR_PRIVACY_DETECTOR` | `cpu` | Detect faces and plates. Other values are `egoblur`, `fake` and `disabled`. |
+| `TOUR_FACE_DETECTOR_MODEL_PATH` | Empty | YuNet ONNX file. The worker image sets the path. Missing weights stop required blur. |
+| `TOUR_DEPTH_PROVIDER` | `disabled` | Optional `da2` provider or `fake` for tests |
+| `TOUR_POSE_PROVIDER` | `disabled` | Optional `panovggt` provider or `fake` for tests |
+| `TOUR_CAMERA_HEIGHT_M` | 1.5 | Reference camera height in metres for scale |
+
 ## Customer CRM
 
 `CRM_ROLES` maps internal admin IDs to CRM action roles as a JSON object. The empty map keeps existing admins fully enabled. When configured, unmapped admins have read-only CRM access. `CRM_CALLBACK_HOURS` sets a follow-up deadline from 1 to 720 hours, with 0 disabling automatic tasks. `CRM_BALANCE_CALLBACKS` enables least-loaded assignment for unassigned customers on signed-in callback requests. Defaults are 0 and false. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md).
@@ -142,3 +155,7 @@ The repo ships `.env.example`, `.env.dev`, `.env.test`, and `.env.prod` template
 Set `CRM_EVENTS_ENABLED=false` to discard incoming client telemetry without affecting authentication or historical reporting. The default is true.
 
 `DESIGN_EVENTS_ENABLED` defaults to true. Disable it to stop Design Studio outcome logging.
+
+## Phase 2 publication and revocation
+
+Set `TOUR_RELEASE_MODE=review_required` only after `TOUR_MEDIA_ORIGIN_LOCKED=true`, a configured `PUBLIC_BASE_URL`, cache invalidation and verified private storage. The default blocks publication. `TOUR_PUBLISH_REVIEW_TIMEOUT_SECONDS` bounds vision review.

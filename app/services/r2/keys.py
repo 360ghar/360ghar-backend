@@ -132,3 +132,22 @@ async def ensure_tour_storage_prefix(db: AsyncSession, tour: Tour) -> str:
         raise RuntimeError(f"tour {tour.id} has no storage prefix after the update")
     set_committed_value(tour, "storage_prefix", prefix)
     return str(prefix)
+
+
+def public_key_from_url(url: str, base_url: str) -> str | None:
+    """Take a key only from our exact base. Never fetch arbitrary URLs or private paths."""
+    base = base_url.rstrip("/") + "/"
+    if not base_url or not url.startswith(base):
+        return None
+    key = url[len(base) :]
+    parsed = parse_tour_key(key)
+    if not parsed or parsed[1] not in {"scenes", "worlds"}:
+        return None
+    parts = key.split("/")
+    # A world needs an ID and a file. A scene needs an ID, a revision and
+    # a file (or the tiles base used by a level manifest).
+    if len(parts) < (5 if parsed[1] == "worlds" else 6):
+        return None
+    if not all(_NAME_RE.fullmatch(part) for part in parts):
+        return None
+    return key

@@ -93,7 +93,7 @@ graph TD
     ToolBridge --> ToolOps
 ```
 
-Tour AI and media jobs do not run in the API process. The API enqueues an `ai_jobs` row through `app/services/tour_ai/jobs.py` (`enqueue_job`), which also reserves the credits of a chargeable job (`app/services/tour_credits/`). The worker process (`python -m app.worker`) claims the row and runs the handler that `app/services/tour_ai/job_registry.py` names. `docs/tours-v2.md` describes the queue, the handlers, the credits, R2 and the GPU contract.
+Only queue-backed `ai_jobs` need the worker. The API still runs scene thumbnail and metadata processing through `asyncio.create_task`. The API enqueues an `ai_jobs` row through `app/services/tour_ai/jobs.py` (`enqueue_job`), which also reserves the credits of a chargeable job (`app/services/tour_credits/`). The worker process (`python -m app.worker`) claims the row and runs the handler that `app/services/tour_ai/job_registry.py` names. `docs/tours-v2.md` describes the queue, the handlers, the credits, R2 and the GPU contract.
 
 Services own the unit of work: they begin queries on the injected session, commit on success, and roll back on error. Flatmates user-visible state changes queue Supabase Realtime broadcasts via `queue_flatmates_realtime_event`, which publishes only after commit. List endpoints follow the recent cursor pagination refactor (June 2026): property list, search, recommendations, users, agents, bookings, visits, and blog all return `(items, next_cursor, has_more)` tuples.
 
@@ -134,7 +134,7 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/tour_media/derive.py` | `pano_derive`: web variant, VR texture and tiles of an uploaded panorama |
 | `app/services/tour_media/purge.py` | DPDP media purge of a deleted tour (R2 and Cloudinary) |
 | `app/services/tour/moderation.py` | Tour moderation: visibility rule, flag, admin actions, review queue |
-| `app/services/tour/worlds.py`, `app/services/tour/plan_models.py` | Tours v2 3D worlds and metric plan models |
+| `app/services/tour/worlds.py`, `app/services/tour/plan_models.py` | Tours v2 3D worlds and metric plan models. Confirmation checks the optional `expected_updated_at` under the plan row lock. |
 | `app/services/r2/service.py` | R2 object store for full-resolution tour media |
 | `app/services/compute/gpu.py` | GPU job adapter and GPU worker events |
 | `app/services/data_hub/neighbourhood.py` | Scheduled batches select up to 100 available non-seed listings that pass public moderation and have coordinates and no fresh score linked to the same listing. Unlinked scores have no effect. |
@@ -152,6 +152,17 @@ Services own the unit of work: they begin queries on the injected session, commi
 ## Bounded background work
 
 The auction-alert matcher checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.
+
+## P1 modules in `app/services`
+
+- `capture/completion.py` checks waypoints and queues one stitch per group.
+- `capture_stitch/undistort.py`, `pipeline.py` and `nadir.py` process calibrated frames. `tour_media/stitch_v3.py` checks quality and saves the private result.
+- `tour_media/intake.py` and `intake_service.py` check photos. `preprocess.py`, `preprocess_ops.py` and `providers/` handle blur, level, nadir and depth before derivation.
+- `request_preprocess` locks the scene and its tour. A repeated gallery request for the same original, scene image and options returns the pending or processing job. This prevents two workers from replacing the same image.
+- `tour/locations.py`, `positions.py` and `property_link.py` apply owner edits.
+- `tour_ai/assembly.py` uses `geometry_links.py` or the doorway graph. `assembly_eval.py` scores labelled samples offline.
+- `tour_ai/assembly_media.py` reads managed renditions through authenticated storage and checks the tour owner and the exact object path.
+
 ## Customer operations
 
 `app/services/customer.py` reads the service-only activity and directory views, ingests authenticated first-party events, computes cohort reports, and applies permission-checked customer actions. It also implements optional callback tasks and assignment for `app/services/lead.py`. The SQL migration owns the views, trigger and scoring weights. See [customer operations](https://github.com/360ghar/360ghar-backend/blob/main/docs/customer-operations.md).
@@ -159,3 +170,7 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 ### Staff operations
 
 `app/services/operations.py` resolves staff permissions, enforces record scope, reads the operations views and commits work changes with their audit records. It also dispatches scheduled campaigns and records Design Studio outcomes. The portal uses bounded offset pages of up to 100 rows. The service binds user filters and selects SQL fragments from fixed mappings.
+
+## Phase 2 publication and revocation
+
+`tour.publication` serializes gallery changes and validates conversion attribution. `tour.delivery` handles review and generation-scoped streaming. `tour.sharing` serializes recipient opens and revocation.

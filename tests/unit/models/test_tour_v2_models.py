@@ -77,8 +77,8 @@ def test_new_enum_values() -> None:
         "roomplan",
         "capture_frame",
     ]
-    # P1 appends pano_preprocess as the last job type.
-    assert _values(AIJobType)[-11:] == [
+    # P3 appends two CPU jobs.
+    assert _values(AIJobType)[-15:] == [
         "pano_derive",
         "tour_media_purge",
         "pano_stitch_v3",
@@ -90,6 +90,10 @@ def test_new_enum_values() -> None:
         "blur",
         "inpaint",
         "pano_preprocess",
+        "floorplan_parse",
+        "building_massing",
+        "atlas_draft",
+        "stage_room",
     ]
 
 

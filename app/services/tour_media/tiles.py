@@ -23,7 +23,7 @@ from collections.abc import Iterator
 
 from PIL import Image
 
-from app.schemas.tour_assets import TileLevel
+from app.schemas.tour_assets import PanoCoverage, TileLevel
 
 TILE_SIZE = 512
 LEVEL_WIDTHS = (2048, 4096, 8192, 16384)
@@ -79,6 +79,30 @@ def make_vr_texture(img: Image.Image) -> tuple[bytes, int, int]:
             texture.close()
 
 
+def make_partial_vr_texture(img: Image.Image, coverage: PanoCoverage) -> tuple[bytes, int, int]:
+    """Place the crop in a black 2:1 sphere, wrapping across the back seam."""
+    x_fraction = (coverage.yaw_max_deg - coverage.yaw_min_deg) / 360
+    y_fraction = (coverage.pitch_max_deg - coverage.pitch_min_deg) / 180
+    width = min(VR_MAX_WIDTH, max(2, round(img.width / x_fraction / 2) * 2))
+    height = width // 2
+    x = round((coverage.yaw_min_deg + 180) / 360 * width) % width
+    y = max(0, min(height - 1, round((90 - coverage.pitch_max_deg) / 180 * height)))
+    crop_size = (
+        max(1, round(width * x_fraction)),
+        min(height - y, max(1, round(height * y_fraction))),
+    )
+    crop = _resized(img, crop_size)
+    try:
+        with Image.new("RGB", (width, height), "black") as texture:
+            texture.paste(crop, (x, y))
+            if x + crop.width > width:
+                texture.paste(crop, (x - width, y))
+            return _jpeg(texture, VR_JPEG_QUALITY, optimize=True), width, height
+    finally:
+        if crop is not img:
+            crop.close()
+
+
 def encode_level_tiles(img: Image.Image, level_index: int, level: TileLevel) -> list[Tile]:
     """Every tile of one level. The level image is resized once (LANCZOS) from ``img``.
 
@@ -115,6 +139,7 @@ __all__ = [
     "Tile",
     "encode_level_tiles",
     "iter_tiles",
+    "make_partial_vr_texture",
     "make_vr_texture",
     "plan_tile_levels",
     "tile_count",

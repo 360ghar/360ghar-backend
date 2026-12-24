@@ -193,3 +193,27 @@ async def test_delete_prefix_handles_more_than_one_page(store: S3ObjectStore):
 
     assert await store.delete_prefix(store.public_bucket, prefix) == 1005
     assert store.client.list_objects_v2(Bucket=store.public_bucket).get("KeyCount") == 0
+
+
+async def test_get_range_returns_requested_bytes(store):
+    await store.put_bytes(
+        store.private_bucket, "range.jpg", b"0123456789", content_type="image/jpeg"
+    )
+    assert await store.get_range(store.private_bucket, "range.jpg", start=2, length=4) == b"2345"
+    assert await store.get_range(store.private_bucket, "range.jpg", start=7, length=50) == b"789"
+
+
+async def test_conditional_get_rejects_equal_size_replacement(store: S3ObjectStore):
+    from app.services.r2.service import ObjectChangedError
+
+    key = "t/0123456789abcdef01234567/upload/versioned.jpg"
+    await store.put_bytes(store.private_bucket, key, b"before", content_type="image/jpeg")
+    info = await store.head(store.private_bucket, key)
+    assert info and info.etag
+    assert (
+        await store.get_bytes(store.private_bucket, key, max_bytes=10, if_match=info.etag)
+        == b"before"
+    )
+    await store.put_bytes(store.private_bucket, key, b"edited", content_type="image/jpeg")
+    with pytest.raises(ObjectChangedError):
+        await store.get_bytes(store.private_bucket, key, max_bytes=10, if_match=info.etag)

@@ -22,13 +22,14 @@ from typing import Any
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import TourNotFoundException
+from app.core.exceptions import ConflictException, TourNotFoundException
 from app.core.logging import get_logger
 from app.core.utils import utc_now
 from app.models.enums import TourModerationAction, TourModerationStatus
 from app.models.tours import Tour
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.tour_admin import NOTE_REQUIRED_ACTIONS
+from app.services.tour.publication import sync_gallery
 
 logger = get_logger(__name__)
 
@@ -81,12 +82,33 @@ async def _set_moderation(
     *,
     note: str | None,
     actor_id: int | None,
+    expected_review_revision: str | None = None,
 ) -> Tour:
     tour = await _live_tour_for_update(db, tour_id)
+    if status == TourModerationStatus.approved and (
+        expected_review_revision is not None
+        or tour.reviewed_digest
+        or tour.generated_media
+        or tour.release_generation
+        and tour.release_manifest
+    ):
+        from app.services.tour import delivery
+        from app.services.tour.tours import get_tour
+
+        tour = await get_tour(db, tour.id, tour.user_id, lock=True)
+        media = await delivery.snapshot(db, tour)
+        if not expected_review_revision or expected_review_revision != delivery.review_revision(
+            tour, media
+        ):
+            raise ConflictException(
+                detail="Preview the current tour before approval.", error_code="TOUR_REVIEW_CHANGED"
+            )
+        tour.reviewed_digest = delivery.fingerprint(media)
     tour.moderation_status = status
     tour.moderation_note = note
     tour.moderated_by = actor_id
     tour.moderated_at = utc_now()
+    await sync_gallery(db, tour)
     await db.commit()
     await db.refresh(tour)
     logger.info("Tour %s moderation set to %s by %s", tour_id, status.value, actor_id)
@@ -120,6 +142,8 @@ async def moderate_tour(
     action: TourModerationAction,
     note: str | None,
     admin_id: int,
+    *,
+    expected_review_revision: str | None = None,
 ) -> Tour:
     """Apply an admin action (flag, approve, reject) to a tour that is not deleted, and commit.
 
@@ -132,7 +156,12 @@ async def moderate_tour(
     if action in NOTE_REQUIRED_ACTIONS and cleaned is None:
         raise ValueError(f"{action.value} needs a note")
     return await _set_moderation(
-        db, tour_id, ACTION_STATUS[action], note=cleaned, actor_id=admin_id
+        db,
+        tour_id,
+        ACTION_STATUS[action],
+        note=cleaned,
+        actor_id=admin_id,
+        expected_review_revision=expected_review_revision,
     )
 
 

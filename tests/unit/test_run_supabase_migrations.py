@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import psycopg
 import pytest
 
+from scripts import run_supabase_migrations as runner
 from scripts.run_supabase_migrations import (
     _ensure_safe_migration_start,
     _normalise_database_url,
@@ -13,7 +16,9 @@ from scripts.run_supabase_migrations import (
 
 def test_raw_special_characters_are_encoded() -> None:
     url = "postgresql://user.ref:p@ss@db.example.com:6543/postgres"
-    assert _normalise_database_url(url) == "postgresql://user.ref:p%40ss@db.example.com:6543/postgres"
+    assert (
+        _normalise_database_url(url) == "postgresql://user.ref:p%40ss@db.example.com:6543/postgres"
+    )
 
 
 def test_already_encoded_password_is_not_encoded_twice() -> None:
@@ -85,3 +90,39 @@ def test_tour_predeploy_contract_propagates_schema_failure() -> None:
 
     with pytest.raises(RuntimeError, match="missing column"):
         _verify_tour_contract(MissingColumn())
+
+
+@pytest.mark.parametrize(("history", "users"), [(True, True), (False, False), (False, True)])
+def test_preview_is_read_only_even_without_history(monkeypatch, capsys, history, users) -> None:
+    baseline = Path("20260621000000_bootstrap.sql")
+    pending = Path("20261217000200_request_keys.sql")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/test_preview")
+    monkeypatch.setattr(runner, "load_dotenv", lambda *_: None)
+    monkeypatch.setattr(runner, "_discover_sql_files", lambda: [baseline, pending])
+    connect = MagicMock()
+    monkeypatch.setattr(psycopg, "connect", connect)
+    conn = connect.return_value.__enter__.return_value
+    conn.read_only = False
+    cur = conn.cursor.return_value.__enter__.return_value
+
+    def verify_query(query):
+        assert conn.read_only is True, "preview opened a writable transaction"
+        assert query.strip().startswith("SELECT ")
+        if "to_regclass('schema_migrations')" in query:
+            cur.fetchone.return_value = ("schema_migrations" if history else None,)
+        elif "to_regclass('public.users')" in query:
+            cur.fetchone.return_value = ("users" if users else None,)
+        else:
+            assert history and "SELECT version FROM schema_migrations" in query
+            cur.fetchall.return_value = [(baseline.stem,)]
+
+    cur.execute.side_effect = verify_query
+    if users and not history:
+        with pytest.raises(RuntimeError, match="Refusing to replay"):
+            runner.run_migrations(dry_run=True)
+    else:
+        runner.run_migrations(dry_run=True)
+        display = capsys.readouterr().out
+        assert pending.name in display
+        assert (baseline.name in display) is not history
+    conn.commit.assert_not_called()

@@ -6,7 +6,7 @@ Active contributors: Saksham, Ravi
 
 ## Router composition
 
-All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter` named `api_router`, which the app factory mounts at `/api/v1`. The file imports 54 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and calls `include_router` 56 times, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
+All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter` named `api_router`, which the app factory mounts at `/api/v1`. The file imports 56 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and calls `include_router` 58 times, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
 
 ## Route groups
 
@@ -50,7 +50,7 @@ All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter
 | (root) | deeplinks | `app/api/deeplinks.py` | Public deep-link fallback pages and well-known files (no auth), mounted at the root. Apps: 360 Ghar, Estate, FlatMates, Stays and 360 Tours (`/tours/create/{propertyId}`, `new` when there is no property). See `docs/deep-linking.md`. The JSON link-generation API was removed. |
 | `/tours` | tours | `tours.py` | Virtual tour CRUD. Includes `POST /tours/{tour_id}/generate-3d` (textured skybox mesh AIJob) and `POST /tours/{tour_id}/scenes/from-upload` (scene from an R2 original; queues `pano_derive`, 202). |
 | `/tours` | tours | `tour_uploads.py` | Presigned R2 uploads of tour originals, video, capture logs, plans and capture frames: `POST /tours/{tour_id}/uploads`, `/uploads/complete`, `/uploads/abort` (owner). See `docs/tours-v2.md`. |
-| `/tours` | tours | `tour_worlds.py` | 3D worlds (`/tours/{tour_id}/worlds`) and the metric plan model (`/tours/{tour_id}/plan-model`, `/plan-model/confirm`), owner only. |
+| `/tours` | tours | `tour_worlds.py` | 3D worlds (`/tours/{tour_id}/worlds`) and the metric plan model (`/tours/{tour_id}/plan-model`, `/plan-model/confirm`), owner only. Confirmation accepts `expected_updated_at` to reject stale reviews. |
 | `/admin/tours` | tours-admin | `tours_admin.py` | Admin: tour jobs with timing and GPU cost, entitlements, credit adjustments, and the moderation queue. |
 | `/scenes` | scenes | `scenes.py` | Tour scenes. Includes `POST /scenes/{scene_id}/stitch` (cloud panorama stitch AIJob). |
 | `/hotspots` | hotspots | `hotspots.py` | Scene hotspots. |
@@ -96,3 +96,27 @@ The engine is implemented in `app/services/flatmates/compatibility.py` and is al
 - A cursor is bound to the request filters. A cursor sent with other filters returns 422 `INVALID_CURSOR`.
 - Streaming endpoints (SSE, AI agent chat) release the main DB session and use the background pool via `get_bg_db`.
 - MCP routes (`/mcp`, `/mcp-admin`) are mounted outside `api_router` and bypass the request ID middleware for streaming tool calls.
+
+## Capture and assembly v2
+
+The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry rules.
+
+| Method | Path under `/api/v1` | Result |
+|---|---|---|
+| POST | `/capture-sessions` | 201. A new or existing draft with `tour_id`, `created_tour` and `capture_meta` |
+| POST | `/capture-sessions/{id}/frames` | 201. Register a frame with one source, including a private `r2_key` |
+| POST | `/capture-sessions/{id}/complete` | Stitch job IDs in `processing.items` and reasons in `processing.skipped` |
+| POST | `/capture-sessions/{id}/cancel` | Cancel pending work and remove unused draft scenes |
+| POST | `/scenes/{scene_id}/stitch` | 202. Calibrated v3 or legacy stitch job |
+| POST | `/tours/{tour_id}/scenes/from-upload` | 202. Scene and image job |
+| POST | `/tours/{tour_id}/scenes/from-uploads` | 202. Results for 1 to 50 uploads, including individual errors |
+| POST | `/scenes/{scene_id}/preprocess` | 202. Process the saved original or return its active job. A change to the options during processing gives 409 `SCENES_PROCESSING`. |
+| GET, PATCH | `/tours/{tour_id}/location` | Read or correct the map anchor and north |
+| PUT | `/tours/{tour_id}/scene-positions` | Correct positions in metres |
+| POST | `/tours/{tour_id}/scene-positions/confirm` | Confirm positions after review |
+| POST | `/ai/tours/{tour_id}/assemble` | 202. A `generate_tour` job for assembly v2 |
+| PUT | `/tours/{tour_id}/property` | Owner or admin can link or unlink a property |
+
+## Phase 2 publication and revocation
+
+Use PUT `/properties/{id}/featured-tour` to select a public tour. Owners manage `/tours/{id}/share-links`. Admins read `/admin/tours/{id}/preview` and `/admin/tours/credits/{user_id}/ledger`. All paths use the v1 prefix.

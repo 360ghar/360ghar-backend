@@ -15,10 +15,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
+from app.api.api_v1.dependencies.tour_request import TourRequestHeader
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.models.enums import TourStatus, UserRole
+from app.models.tours import Tour as TourRow
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     AIJobBase,
@@ -37,7 +39,9 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
-from app.services.tour_media import derive as derive_service
+from app.services.tour import delivery
+from app.services.tour.delivery import owner_page
+from app.services.tour_media import intake_service
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -53,7 +57,8 @@ _FROM_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     409: {"description": "The original is not in storage (code UPLOAD_NOT_IN_STORAGE)."},
     422: {
         "description": "The stored original breaks the pano_original limits "
-        "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED)."
+        "(codes UPLOAD_TYPE_NOT_ALLOWED, UPLOAD_LIMIT_EXCEEDED, INSTA360_EXPORT_REQUIRED, "
+        "NOT_A_PANORAMA, PANORAMA_TOO_LARGE)."
     },
     429: {"description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED)."},
     503: {"description": "R2 storage is not configured (code R2_NOT_CONFIGURED)."},
@@ -97,9 +102,23 @@ async def list_tours(
     )
 
 
+async def _owner_response(db: AsyncSession, tour: TourRow) -> Tour:
+    """Use the same cover and settings URLs as the owner detail response."""
+    view = Tour.model_validate(tour)
+    if not tour.generated_media and not delivery.settings.TOUR_MEDIA_ORIGIN_LOCKED:
+        return view
+    return delivery.projection(
+        view,
+        delivery.preview_base(tour, "owner"),
+        await delivery.snapshot(db, tour, partial=True),
+        owner=True,
+    )
+
+
 @router.post("", response_model=Tour, status_code=status.HTTP_201_CREATED, summary="Create tour")
 async def create_tour(
     tour_data: TourCreate,
+    idempotency_key: TourRequestHeader = None,
     db: AsyncSession = Depends(get_db),
     current_user: UserSchema = Depends(get_current_active_user),
 ):
@@ -112,9 +131,10 @@ async def create_tour(
         db=db,
         user_id=current_user.id,
         data=tour_data,
+        idempotency_key=idempotency_key,
         is_admin=current_user.role == UserRole.admin,
     )
-    return tour
+    return await _owner_response(db, tour)
 
 
 @router.get(
@@ -155,13 +175,14 @@ async def update_tour(
 
     Can update title, description, settings, and other tour properties.
     """
-    return await tour_service.update_tour(
+    tour = await tour_service.update_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
         data=tour_data,
         is_admin=current_user.role == UserRole.admin,
     )
+    return await _owner_response(db, tour)
 
 
 @router.delete("/{tour_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete tour")
@@ -196,11 +217,12 @@ async def publish_tour(
 
     Sets the tour status to 'published' and records the publish timestamp.
     """
-    return await tour_service.publish_tour(
+    tour = await tour_service.publish_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
+    return await _owner_response(db, tour)
 
 
 @router.post("/{tour_id}/unpublish", response_model=Tour, summary="Unpublish tour")
@@ -214,11 +236,12 @@ async def unpublish_tour(
 
     Sets the tour status back to 'draft'.
     """
-    return await tour_service.unpublish_tour(
+    tour = await tour_service.unpublish_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
+    return await _owner_response(db, tour)
 
 
 @router.post(
@@ -239,11 +262,12 @@ async def duplicate_tour(
     The new tour will be in draft status. A tour that moderation flagged or
     rejected gives 409 `TOUR_UNDER_MODERATION`.
     """
-    return await tour_service.duplicate_tour(
+    tour = await tour_service.duplicate_tour(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
     )
+    return await _owner_response(db, tour)
 
 
 @router.get("/{tour_id}/analytics", response_model=TourAnalytics, summary="Get tour analytics")
@@ -294,7 +318,11 @@ async def list_scenes(
     if scenes:
         tour = await tour_service.get_tour(db, tour_id, current_user.id, include_scenes=False)
         if tour.user_id != current_user.id:
-            scenes = [tour_service.scene_for_non_owner(scene) for scene in scenes]
+            from app.services.tour.delivery import for_public
+
+            scenes = [for_public(tour, tour_service.scene_for_non_owner(scene)) for scene in scenes]
+        else:
+            scenes = await owner_page(db, tour_id, current_user.id, scenes)
     return build_cursor_page(scenes, limit=page.limit, next_payload=next_payload, total=total)
 
 
@@ -315,12 +343,13 @@ async def create_scene(
 
     The scene will be added at the end of the tour's scene list.
     """
-    return await tour_service.create_scene(
+    scene = await tour_service.create_scene(
         db=db,
         tour_id=tour_id,
         user_id=current_user.id,
         data=scene_data,
     )
+    return (await owner_page(db, tour_id, current_user.id, [Scene.model_validate(scene)]))[0]
 
 
 @router.post(
@@ -342,15 +371,20 @@ async def create_scene_from_upload(
 
     Upload the original first (POST /tours/{tour_id}/uploads, kind pano_original,
     then /uploads/complete). The scene goes last. It has image_url "" and
-    is_processed false until its pano_derive job makes the 4096 px web image, the
-    thumbnail, the VR texture and the tiles. Follow the job on /ws/jobs/{job_id}.
+    is_processed false until processing makes the 4096 px web image, the
+    thumbnail, the VR texture and any tiles. Privacy blur is on by default.
+    Follow the job on /ws/jobs/{job_id}.
     Public views do not show the scene before then. Send the provenance that you
     know; without it the scene stores null.
     """
-    scene, job = await derive_service.create_scene_from_upload(
+    scene, job = await intake_service.create_scene_from_upload(
         db, tour_id=tour_id, user_id=current_user.id, data=body
     )
-    return SceneDeriveResponse(scene=Scene.model_validate(scene), job=AIJobBase.model_validate(job))
+    view = Scene.model_validate(scene)
+    if view.image_url:
+        # A replay can return a completed scene with protected renditions.
+        view = (await owner_page(db, tour_id, current_user.id, [view]))[0]
+    return SceneDeriveResponse(scene=view, job=AIJobBase.model_validate(job))
 
 
 @router.post(
@@ -373,7 +407,10 @@ async def reorder_scenes(
         user_id=current_user.id,
         scene_ids=reorder_data.scene_ids,
     )
-    return build_cursor_page(scenes, limit=max(len(scenes), 1), next_payload=None)
+    views = await owner_page(
+        db, tour_id, current_user.id, [Scene.model_validate(s) for s in scenes]
+    )
+    return build_cursor_page(views, limit=max(len(views), 1), next_payload=None)
 
 
 # Used when PUBLIC_BASE_URL is unset. Matches the default in app/factory.py and the MCP auth provider.

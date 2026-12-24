@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.database import AsyncSessionLocal, bg_engine, engine, mark_engines_disposing
+from app.core.http import close_all_clients
 from app.core.logging import get_logger, setup_logging
 from app.models.enums import AIJobQueue, AIJobStatus
 from app.models.tours import AIJob
@@ -64,8 +65,18 @@ logger = get_logger(__name__)
 
 SessionFactory: TypeAlias = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
-# Columns that the queue needs (migration 20261216000100_tours_v2_queue_and_credits.sql).
-QUEUE_COLUMNS = ("queue", "payload", "lease_until")
+# Railway starts this service independently of the web pre-deploy migrations.
+# Recovery loads Tour before the first job, including its publication fields.
+WORKER_COLUMNS = (
+    "ai_jobs.queue",
+    "ai_jobs.payload",
+    "ai_jobs.lease_until",
+    "tours.generated_media",
+    "tours.release_generation",
+    "tours.release_manifest",
+    "tours.reviewed_digest",
+    "tours.purge_recheck_at",
+)
 SCHEMA_WAIT_INITIAL_S = 5.0
 NO_HANDLER_MESSAGE = "no handler for job type"
 NO_FINAL_STATUS_MESSAGE = "handler ended without a final status"
@@ -195,6 +206,14 @@ class Worker:
         """
         async with self._session_factory() as db:
             count = await recover_expired_leases(db)
+        if AIJobQueue.cpu in self.queues:
+            from app.services.tour_media.purge import reconcile_deferred_purges
+
+            try:
+                async with self._session_factory() as db:
+                    count += await reconcile_deferred_purges(db)
+            except Exception:
+                logger.warning("Deferred media purge sweep failed", exc_info=True)
         if AIJobQueue.gpu in self.queues:
             count += await self._sweep_gpu()
         if count:
@@ -215,7 +234,7 @@ class Worker:
             return 0
 
     async def wait_for_queue_schema(self, stop: asyncio.Event) -> None:
-        """Wait until ``ai_jobs`` has the queue columns. Never exits the process.
+        """Wait for the queue and publication columns before recovery or job claims.
 
         The worker has no pre-deploy command. When it starts before the API
         pre-deploy migration, it waits with backoff instead of a restart loop.
@@ -225,12 +244,12 @@ class Worker:
             try:
                 missing = await self._missing_queue_columns()
             except Exception as exc:
-                logger.warning("Cannot read the ai_jobs columns: %s", exc)
-                missing = list(QUEUE_COLUMNS)
+                logger.warning("Cannot read the worker schema: %s", exc)
+                missing = list(WORKER_COLUMNS)
             if not missing:
                 return
             logger.warning(
-                "ai_jobs has no %s column(s) yet (migration not applied). Checking again in %.0f s",
+                "Missing worker columns: %s (migration not applied). Checking again in %.0f s",
                 ", ".join(missing),
                 delay,
             )
@@ -474,13 +493,12 @@ class Worker:
         async with self._session_factory() as db:
             rows = await db.execute(
                 text(
-                    "SELECT column_name FROM information_schema.columns "
-                    "WHERE table_schema = current_schema() AND table_name = 'ai_jobs' "
-                    "AND column_name IN ('queue', 'payload', 'lease_until')"
+                    "SELECT table_name, column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name IN ('ai_jobs', 'tours')"
                 )
             )
-            present = {str(row[0]) for row in rows}
-        return [column for column in QUEUE_COLUMNS if column not in present]
+            present = {f"{table}.{column}" for table, column in rows}
+        return [column for column in WORKER_COLUMNS if column not in present]
 
     @staticmethod
     async def _sleep(stop: asyncio.Event, seconds: float) -> None:
@@ -526,9 +544,12 @@ async def _serve(worker: Worker) -> None:
     try:
         await worker.run_forever(stop)
     finally:
-        mark_engines_disposing()
-        await engine.dispose()
-        await bg_engine.dispose()
+        try:
+            await close_all_clients()
+        finally:
+            mark_engines_disposing()
+            await engine.dispose()
+            await bg_engine.dispose()
 
 
 def run_worker_process() -> None:

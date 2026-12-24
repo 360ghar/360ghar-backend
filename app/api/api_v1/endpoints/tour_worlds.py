@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
+from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
@@ -57,8 +58,12 @@ async def list_tour_worlds(
         page.limit,
         include_total=page.include_total,
     )
+    from app.services.tour.delivery import owner_page
+
     return build_cursor_page(
-        [TourWorld.model_validate(world) for world in items],
+        await owner_page(
+            db, tour_id, current_user.id, [TourWorld.model_validate(world) for world in items]
+        ),
         limit=page.limit,
         next_payload=next_payload,
         total=total,
@@ -88,8 +93,8 @@ async def create_tour_world(
 ):
     """Add a 3D world file (https URL) to the caller's tour.
 
-    Send the provenance of the file. The status is ready unless the body says
-    otherwise. A ready world lets the tour be published without a scene.
+    Send the provenance of a ready file. Only a build job can create a pending world.
+    A ready world lets the tour be published without a scene.
     """
     world = await world_service.create_world(db, tour_id, current_user.id, body)
     return TourWorld.model_validate(world)
@@ -160,15 +165,31 @@ async def put_plan_model(
 @router.post(
     "/{tour_id}/plan-model/confirm",
     response_model=PlanModelResponse,
-    responses=_PLAN_NOT_FOUND,
+    responses={
+        **_PLAN_NOT_FOUND,
+        409: {"description": "The plan has changed since review (PLAN_MODEL_CHANGED)."},
+    },
     summary="Confirm the plan model of a floor",
 )
 async def confirm_plan_model(
     tour_id: str,
     floor_index: int = _FLOOR_INDEX,
+    expected_updated_at: AwareDatetime | None = Query(
+        None, description="Exact updated_at of the reviewed plan, including its UTC offset."
+    ),
+    idempotency_key: str | None = Header(
+        None, alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[!-~]+$"
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: UserSchema = Depends(get_current_active_user),
 ):
     """Mark the plan of one floor as checked by the caller (verified = true)."""
-    plan = await plan_service.confirm_plan_model(db, tour_id, current_user.id, floor_index)
+    plan = await plan_service.confirm_plan_model(
+        db,
+        tour_id,
+        current_user.id,
+        floor_index,
+        expected_updated_at=expected_updated_at,
+        idempotency_key=idempotency_key,
+    )
     return PlanModelResponse.model_validate(plan)

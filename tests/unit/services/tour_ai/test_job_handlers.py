@@ -211,6 +211,7 @@ async def test_generate_tour_enqueues_payload(db_session, test_user):
             "apply_to_scenes": True,
             "language": "Hindi",
             "spatial": True,
+            "assembly": "v1",
         },
     }
     _assert_payload_fits_runner(stored)

@@ -231,6 +231,22 @@ class PlanRoom(_Shape):
     area_m2: float | None = Field(default=None, ge=0, le=1_000_000)
 
 
+class PlanFurniture(_Shape):
+    """An owner-placed item. Its floor centre is (x,z), positive yaw turns +Z toward +X."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    id: str = Field(min_length=1, max_length=64)
+    room_id: str = Field(min_length=1, max_length=64)
+    kind: Literal["bed", "sofa", "table", "chair", "cabinet", "counter"]
+    x: PlanCoordinate
+    z: PlanCoordinate
+    yaw_deg: float = Field(default=0, ge=0, lt=360)
+    width_m: float = Field(ge=0.05, le=10)
+    depth_m: float = Field(ge=0.05, le=10)
+    height_m: float = Field(ge=0.05, le=10)
+
+
 class PlanModelData(_Shape):
     """The metric plan of one floor: walls, openings and rooms in metres.
 
@@ -249,8 +265,22 @@ class PlanModelData(_Shape):
     openings: list[PlanOpening] = Field(default_factory=list, max_length=PLAN_MAX_OPENINGS)
     rooms: list[PlanRoom] = Field(default_factory=list, max_length=PLAN_MAX_ROOMS)
 
+    # None leaves legacy automatic furnishing enabled. [] explicitly clears it.
+    furniture: list[PlanFurniture] | None = Field(default=None, max_length=200)
+
     @model_validator(mode="after")
     def _openings_name_walls(self) -> PlanModelData:
+        if self.furniture is not None:
+            rooms = {room.id for room in self.rooms}
+            if len(rooms) != len(self.rooms) or len({item.id for item in self.furniture}) != len(
+                self.furniture
+            ):
+                raise ValueError("Room and furniture identifiers must be unique")
+            if any(
+                item.room_id not in rooms or item.height_m > self.ceiling_height_m
+                for item in self.furniture
+            ):
+                raise ValueError("Furniture must belong to a room and fit below its ceiling")
         wall_ids = {wall.id for wall in self.walls}
         unknown = sorted({o.wall_id for o in self.openings if o.wall_id not in wall_ids})
         if unknown:
@@ -267,6 +297,7 @@ __all__ = [
     "CaptureMeta",
     "GeoAnchor",
     "PanoCoverage",
+    "PlanFurniture",
     "PlanModelData",
     "PlanOpening",
     "PlanRoom",

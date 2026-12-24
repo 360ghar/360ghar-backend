@@ -51,6 +51,10 @@ class ObjectStoreError(Exception):
     """An object store call failed. Not an HTTP error: callers map it."""
 
 
+class ObjectChangedError(ObjectStoreError):
+    """The storage version no longer matches the approved upload."""
+
+
 class ObjectNotFoundError(ObjectStoreError):
     """The object does not exist."""
 
@@ -134,7 +138,11 @@ class ObjectStore(Protocol):
         cache_control: str | None = None,
     ) -> None: ...
 
-    async def get_bytes(self, bucket: str, key: str, *, max_bytes: int) -> bytes: ...
+    async def get_bytes(
+        self, bucket: str, key: str, *, max_bytes: int, if_match: str | None = None
+    ) -> bytes: ...
+
+    async def get_range(self, bucket: str, key: str, *, start: int, length: int) -> bytes: ...
 
     async def head(self, bucket: str, key: str) -> ObjectInfo | None: ...
 
@@ -331,20 +339,36 @@ class S3ObjectStore:
         extra: dict[str, Any] = {"ContentType": content_type}
         if cache_control:
             extra["CacheControl"] = cache_control
-        await asyncio.to_thread(self.client.put_object, Bucket=bucket, Key=key, Body=data, **extra)
+        # Cancelling an await does not stop the boto thread. A writer must
+        # drain its last PUT before releasing the tour's cleanup guard.
+        upload = asyncio.create_task(
+            asyncio.to_thread(self.client.put_object, Bucket=bucket, Key=key, Body=data, **extra)
+        )
+        try:
+            await asyncio.shield(upload)
+        except asyncio.CancelledError:
+            await asyncio.gather(upload, return_exceptions=True)
+            raise
 
-    async def get_bytes(self, bucket: str, key: str, *, max_bytes: int) -> bytes:
+    async def get_bytes(
+        self, bucket: str, key: str, *, max_bytes: int, if_match: str | None = None
+    ) -> bytes:
         from botocore.exceptions import ClientError
 
         def _read() -> bytes:
             try:
-                response = self.client.get_object(Bucket=bucket, Key=key)
+                options = {"IfMatch": if_match} if if_match is not None else {}
+                response = self.client.get_object(Bucket=bucket, Key=key, **options)
             except ClientError as exc:
+                if _error_code(exc) in {"412", "PreconditionFailed"}:
+                    raise ObjectChangedError("Upload version changed") from None
                 if _error_code(exc) in _MISSING_CODES:
                     raise ObjectNotFoundError(key) from exc
                 raise
             body = response["Body"]
             try:
+                if if_match is not None and response.get("ETag") != if_match:
+                    raise ObjectChangedError("Upload version changed")
                 if int(response.get("ContentLength") or 0) > max_bytes:
                     raise ObjectTooLargeError(f"{key} is larger than {max_bytes} bytes")
                 data = cast(bytes, body.read(max_bytes + 1))
@@ -353,6 +377,31 @@ class S3ObjectStore:
             if len(data) > max_bytes:
                 raise ObjectTooLargeError(f"{key} is larger than {max_bytes} bytes")
             return data
+
+        return await asyncio.to_thread(_read)
+
+    async def get_range(self, bucket: str, key: str, *, start: int, length: int) -> bytes:
+        """Read at most length bytes, starting at a zero-based offset."""
+        if start < 0 or length <= 0:
+            raise ValueError("Invalid byte range")
+        from botocore.exceptions import ClientError
+
+        def _read() -> bytes:
+            try:
+                response = self.client.get_object(
+                    Bucket=bucket, Key=key, Range=f"bytes={start}-{start + length - 1}"
+                )
+            except ClientError as exc:
+                if _error_code(exc) in _MISSING_CODES:
+                    raise ObjectNotFoundError(key) from exc
+                if _error_code(exc) in {"InvalidRange", "416"}:
+                    return b""
+                raise
+            body = response["Body"]
+            try:
+                return cast(bytes, body.read(length))
+            finally:
+                body.close()
 
         return await asyncio.to_thread(_read)
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import uuid4
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -22,13 +23,15 @@ from app.core.exceptions import (
 )
 from app.core.logging import get_logger
 from app.core.utils import utc_now
+from app.models.capture import CaptureFrame
 from app.models.enums import TourUploadKind
-from app.models.tours import Tour
+from app.models.tours import AIJob, Scene, Tour
 from app.schemas.tour_uploads import (
     TourUploadAbort,
     TourUploadComplete,
     TourUploadCreate,
     TourUploadPartUrl,
+    TourUploadRefresh,
     TourUploadResult,
     TourUploadTicket,
 )
@@ -40,6 +43,7 @@ from app.services.r2 import (
     keys,
 )
 from app.services.r2.service import PART_EXPIRES_S
+from app.services.tour_media.intake import IntakeError, check_filename
 
 logger = get_logger(__name__)
 
@@ -63,11 +67,11 @@ class UploadRule:
     content_types: dict[str, str]
 
 
-# HEIC is not accepted for panorama originals: Pillow cannot decode it without
-# pillow-heif, so pano_derive could not read the file. Clients convert HEIC to JPEG.
 # Floor plans accept raster images and PDF. SVG is not accepted (it can hold script).
 UPLOAD_RULES: dict[TourUploadKind, UploadRule] = {
-    TourUploadKind.pano_original: UploadRule(200 * MIB, dict(_RASTER_IMAGES)),
+    TourUploadKind.pano_original: UploadRule(
+        200 * MIB, {**_RASTER_IMAGES, "image/heic": "heic", "image/heif": "heif"}
+    ),
     TourUploadKind.video: UploadRule(4 * GIB, {"video/mp4": "mp4", "video/quicktime": "mov"}),
     TourUploadKind.capture_log: UploadRule(
         500 * MIB, {"application/zip": "zip", "application/x-zip-compressed": "zip"}
@@ -157,7 +161,13 @@ async def create_upload_ticket(
 ) -> TourUploadTicket:
     """Check the file, give the tour its prefix (commit), and sign the upload."""
     store = get_object_store()
-    tour = await get_owned_tour(db, tour_id, user_id)
+    # Serialize the first prefix assignment with deletion. The immediate
+    # purge must see the prefix to schedule the post-expiry check.
+    tour = await get_owned_tour(db, tour_id, user_id, lock=True)
+    try:
+        check_filename(data.filename)
+    except IntakeError as exc:
+        raise ValidationException(exc.message, error_code=exc.code) from exc
     content_type, ext = check_upload(data.kind, data.content_type, data.size_bytes)
     prefix = await keys.ensure_tour_storage_prefix(db, tour)
     await db.commit()
@@ -178,7 +188,19 @@ async def create_upload_ticket(
         )
 
     upload_id = await store.create_multipart(bucket, key, content_type=content_type)
-    count = math.ceil(data.size_bytes / MULTIPART_PART_BYTES)
+    return _part_ticket(store, key, upload_id, data.kind, content_type, data.size_bytes)
+
+
+def _part_ticket(
+    store: ObjectStore,
+    key: str,
+    upload_id: str,
+    kind: TourUploadKind,
+    content_type: str,
+    size_bytes: int,
+) -> TourUploadTicket:
+    bucket = store.private_bucket
+    count = math.ceil(size_bytes / MULTIPART_PART_BYTES)
     parts = [
         TourUploadPartUrl(
             part_number=n,
@@ -186,16 +208,31 @@ async def create_upload_ticket(
         )
         for n in range(1, count + 1)
     ]
-    logger.info("Multipart upload %s started for tour %s (%d parts)", key, tour_id, count)
     return TourUploadTicket(
         key=key,
-        kind=data.kind,
+        kind=kind,
         multipart=True,
         headers={"Content-Type": content_type},
         multipart_upload_id=upload_id,
         part_size=MULTIPART_PART_BYTES,
         parts=parts,
         expires_at=utc_now() + timedelta(seconds=PART_EXPIRES_S),
+    )
+
+
+async def refresh_upload_ticket(
+    db: AsyncSession, *, tour_id: str, user_id: int, data: TourUploadRefresh
+) -> TourUploadTicket:
+    """S3 binds a part to the upload ID and the exact key. No new upload is started."""
+    store = get_object_store()
+    kind = await _tour_upload_key(db, tour_id, user_id, data.key)
+    content_type, ext = check_upload(kind, data.content_type, data.size_bytes)
+    if data.size_bytes <= SINGLE_PUT_MAX_BYTES or not data.key.endswith("." + ext):
+        raise ValidationException(
+            "Use the original multipart size and type.", error_code="UPLOAD_MISMATCH"
+        )
+    return _part_ticket(
+        store, data.key, data.multipart_upload_id, kind, content_type, data.size_bytes
     )
 
 
@@ -282,7 +319,42 @@ async def abort_upload(
 ) -> None:
     """Abort the multipart upload (when given) and delete the object if it exists."""
     store: ObjectStore = get_object_store()
+    await get_owned_tour(db, tour_id, user_id, lock=True)
     await _tour_upload_key(db, tour_id, user_id, data.key)
+    # Inspect all references, including those from a copy that still uses this original.
+    attached = await db.scalar(
+        select(
+            select(Scene.id)
+            .join(Tour, Tour.id == Scene.tour_id)
+            .where(
+                Tour.deleted_at.is_(None), Scene.assets["original"]["key"].as_string() == data.key
+            )
+            .exists()
+            | select(CaptureFrame.id).where(CaptureFrame.r2_key == data.key).exists()
+            | select(AIJob.id)
+            .where(
+                AIJob.status.in_(["pending", "processing"])
+                | (
+                    (AIJob.status == "failed")
+                    & AIJob.job_type.in_(["pano_derive", "pano_preprocess"])
+                ),
+                (AIJob.input_ref == data.key)
+                | (
+                    (AIJob.tour_id == tour_id)
+                    & (AIJob.job_type == "pano_stitch_v3")
+                    & AIJob.payload.contains({"frames": [{"key": data.key}]})
+                )
+                | (
+                    (AIJob.tour_id == tour_id)
+                    & (AIJob.job_type == "atlas_draft")
+                    & AIJob.payload.contains({"body": {"input_keys": [data.key]}})
+                ),
+            )
+            .exists()
+        )
+    )
+    if attached:
+        raise ConflictException("This upload is already in use.", error_code="UPLOAD_IN_USE")
     bucket = store.private_bucket
     if data.multipart_upload_id is not None:
         await store.abort_multipart(bucket, data.key, data.multipart_upload_id)
@@ -296,6 +368,7 @@ __all__ = [
     "UploadNotFoundError",
     "UploadNotInStorageError",
     "abort_upload",
+    "refresh_upload_ticket",
     "check_upload",
     "complete_upload",
     "create_upload_ticket",

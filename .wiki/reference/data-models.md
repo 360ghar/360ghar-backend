@@ -39,14 +39,16 @@ Active contributors: Saksham, Ravi
 - **Booking/Visit**: `BookingStatus`, `PaymentStatus`, `VisitStatus`, `VisitContext`
 - **Flatmates/Social**: `FlatmatesMode`, `FlatmatesProfileStatus`, `SwipeAction`, `SwipeTargetType`, `ConversationSource`, `ConversationStatus`, `UserMatchStatus`, `MessageType`, `ListingGenderPreference`, `ListingSharingType`, `UserReportReason`, `UserReportStatus`, `ListingModerationStatus`, `ModerationAction`, `ReportAction`
 - **PM**: `LeaseStatus`, `RentalApplicationStatus`, `ApplicationFieldType`, `TenantStatus`, `RentChargeStatus`, `ExpenseCategory`, `MaintenanceCategory`, `MaintenanceUrgency`, `MaintenanceRequestStatus`, `WorkOrderStatus`, `DocumentType`, `InspectionType`
-- **Tours**: `TourStatus`, `TourVisibility`, `HotspotType`, `AIJobStatus`, `AIJobType` (`analyze_scene`, `analyze_scenes`, `generate_description`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `analyze_floor_plan`, `suggest_hotspots`, `suggest_tour_hotspots`, `panorama_stitch`; tours v2 adds `pano_derive`, `tour_media_purge`, `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint`, `pano_preprocess`), `CustomDomainVerificationStatus`, `CustomDomainSSLStatus`
-- **Tours v2**: `SceneProvenance` (`camera_360`, `phone_stitch`, `rendered_from_plan`, `video_keyframe`, `ai_edited`, `ai_generated`), `TourSourceMode` (`capture`, `upload`, `video`, `floor_plan`, `mixed`, `map`), `TourModerationStatus` (`none`, `flagged`, `approved`, `rejected`), `TourModerationAction` (`flag`, `approve`, `reject`; API only), `HotspotAutoSource` (`geometry`, `llm`, `manual`), `WorldKind` (`splat`, `mesh`, `dollhouse`, `massing`, `exterior`), `WorldFormat` (`sog`, `spz`, `rad`, `glb`), `WorldStatus` (`pending`, `processing`, `ready`, `failed`), `WorldProvenance` (`video_capture`, `rendered_from_plan`, `map_data`, `ai_generated`, `uploaded`), `PlanSource` (`image`, `roomplan`, `video`, `panoramas`), `TourUploadKind` (`pano_original`, `video`, `capture_log`, `floor_plan`, `roomplan`, `capture_frame`; API only), `TourLocationSource` (`capture`, `exif`, `owner`), `AIJobQueue` (`cpu`, `gpu`)
-- **Tour credits**: `TourTier` (`free`, `agent`, `builder`, `team`), `CreditLedgerReason` (`monthly_grant`, `reserve`, `refund`, `adjust`)
-- **Capture**: `CaptureSessionStatus`, `CaptureTrackingBackend` (tours v2 adds `coremotion`, `game_rotation_vector`, `synthetic`), `CaptureMode`
+- **Tour PostgreSQL enums** include `TourStatus`, `TourVisibility`, `HotspotType` and `CaptureSessionStatus`.
+- **Tours v2 PostgreSQL enums** include `SceneProvenance` (`camera_360`, `phone_stitch`, `rendered_from_plan`, `video_keyframe`, `ai_edited`, `ai_generated`), `TourSourceMode` (`capture`, `upload`, `video`, `floor_plan`, `mixed`, `map`), `TourModerationStatus` (`none`, `flagged`, `approved`, `rejected`), `HotspotAutoSource` (`geometry`, `llm`, `manual`), `WorldKind` (`splat`, `mesh`, `dollhouse`, `massing`, `exterior`), `WorldFormat` (`sog`, `spz`, `rad`, `glb`), `WorldStatus` (`pending`, `processing`, `ready`, `failed`), `WorldProvenance` (`video_capture`, `rendered_from_plan`, `map_data`, `ai_generated`, `uploaded`), `PlanSource` (`image`, `roomplan`, `video`, `panoramas`), `TourLocationSource` (`capture`, `exif`, `owner`), `AIJobQueue` (`cpu`, `gpu`)
+- **Credit PostgreSQL enums** include `TourTier` (`free`, `agent`, `builder`, `team`), `CreditLedgerReason` (`monthly_grant`, `reserve`, `refund`, `adjust`)
+- **String columns** hold `CustomDomainVerificationStatus`, `CustomDomainSSLStatus`, `AIJobStatus` and `AIJobType` (`analyze_scene`, `analyze_scenes`, `generate_description`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `analyze_floor_plan`, `suggest_hotspots`, `suggest_tour_hotspots`, `panorama_stitch`; tours v2 adds `pano_derive`, `tour_media_purge`, `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint`, `pano_preprocess`).
+- **API only** includes `TourModerationAction` (`flag`, `approve`, `reject`) and `TourUploadKind` (`pano_original`, `video`, `capture_log`, `floor_plan`, `roomplan`, `capture_frame`).
+- **JSON only** includes `CaptureMode` and `CaptureTrackingBackend`. The latter adds `coremotion`, `game_rotation_vector` and `synthetic`.
 - **Data Hub**: `ScraperStatus`, `AuctionSource`, `GazetteType`, `ComplaintNature`
 - **Identity**: `UserRole`, `AuthMethod`, `AgentType`, `ExperienceLevel`, `AgentInteractionType`
 
-The stored tours v2 enums use native Postgres enum types through `db_enum(<Enum>, "<type name>")` in `app/core/database.py`. `docs/tours-v2.md` ("Schema v2") has their rules.
+Only the PostgreSQL enum groups above use native enum types through `db_enum(<Enum>, "<type name>")` in `app/core/database.py`. `docs/tours-v2.md` ("Schema v2") has their rules.
 
 The `PG_FLATMATE_TYPES` constant `{PropertyType.pg, PropertyType.flatmate}` marks property types routed through the Flatmates module.
 
@@ -161,7 +163,7 @@ New first-class entities alongside them:
 
 ## Tours v2
 
-Tours v2 adds four tables. The FK to the owning tour or user cascades on delete; the other FKs (`job_id`, `floor_plan_id`, `verified_by`, `granted_by`, `created_by`) set NULL. `Tour` has no ORM relationship to `tour_worlds` or `plan_models`, and services query them directly, so no async lazy load occurs.
+Tours v2 adds five tables. The FK to the owning tour or user cascades on delete; the other FKs (`job_id`, `floor_plan_id`, `verified_by`, `granted_by`, `created_by`) set NULL. `Tour` has no ORM relationship to `tour_worlds` or `plan_models`, and services query them directly, so no async lazy load occurs.
 
 | Table | Holds |
 |---|---|
@@ -179,7 +181,25 @@ New columns on existing tables:
 | `hotspots` | `auto_source` (set by the server; NULL on older rows, which clients treat as `manual`) |
 | `ai_jobs` | The durable queue: `queue` (default `cpu`), `payload` (NULL marks a legacy row that never runs), `input_ref`, `attempts`, `max_attempts` (default 3), `run_after`, `lease_until`, `heartbeat_at`, `locked_by`, `external_id`, `cost_credits`, `gpu_seconds`, `gpu_cost_usd`. Partial indexes serve claim (`status = 'pending'`) and lease recovery (`status = 'processing'`) |
 | `tour_locations` | `heading_deg`. P1 adds `source` (`TourLocationSource`), `accuracy_m` and `heading_accuracy_deg` |
-| `capture_sessions` | P1: `capture_meta` (client data, at most 16 KB), `processing` (server data of complete), `created_tour` (default `false`) |
+| `capture_sessions` | P1: `capture_meta` (7800-byte limit together with `device_info` on create), `processing` (server data of complete), `created_tour` (default `false`) |
 | `capture_frames` | P1: `r2_key` (private R2 key of a `capture_frame` upload) |
 
 The migrations are `20261216000000_tours_v2_schema.sql`, `20261216000100_tours_v2_queue_and_credits.sql`, `20261217000000_plan_model_source_panoramas.sql` and `20261217000100_tours_v2_p1_capture_and_location.sql`. All are additive. `docs/tours-v2.md` ("Schema v2", "Job queue" and "Credits and quotas") has the column rules and the enum values.
+
+## Capture and retry records
+
+`TourRequestKey` in `app/models/tour_v2.py` maps `tour_request_keys`.
+Migration `20261217000200_tour_request_keys.sql` adds scoped key and
+request digests, the owner, resource ID and creation time. Only the API
+writes receipts. A hard user delete removes them.
+
+`capture_sessions` stores `capture_meta`, `processing` and `created_tour`.
+`capture_frames.r2_key` names a private upload. `tour_locations` stores
+`heading_deg`, `accuracy_m`, `heading_accuracy_deg` and `source`
+(`TourLocationSource` with `capture`, `exif` or `owner`). Owner changes
+take precedence. `PlanSource` includes `panoramas`. The string job type
+includes `pano_preprocess`. See `docs/tours-v2.md` for all values.
+
+## Phase 2 publication and revocation
+
+Migration `20261218000000_tour_publication.sql` adds private release state and a purge recheck index to tours. Recipient requests are unique per tour and request UUID. Share opens have a composite primary key on link and session digest. Both new tables use RLS.

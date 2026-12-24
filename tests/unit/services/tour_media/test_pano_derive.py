@@ -430,6 +430,8 @@ async def test_image_replaced_during_derive_is_kept(db_session, test_user, store
         await derive.run_pano_derive(ctx)
 
     stored = await _scene(db_session, scene.id)
+    assert not store.keys(store.public_bucket)
+    assert cloudinary.delete_file.call_count == 2
     assert stored.image_url == new_image
     assert stored.vr_url is None and stored.assets is None
     assert stored.processing_error is None  # the scene has a good image; no derive error
@@ -444,3 +446,175 @@ async def test_scene_deleted_before_derive_is_not_retried(db_session, test_user,
         await derive.run_pano_derive(ctx)
 
     assert store.keys(store.public_bucket) == []
+
+
+async def test_scene_updates_written_with_assets(db_session, test_user, store, cloudinary):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=1024, height=512)
+    scene.image_url = "https://res.cloudinary.com/demo/old.jpg"
+    scene.capture_meta = {"previous": 1}
+    await db_session.commit()
+    ctx.payload.update(
+        expected_image_url=scene.image_url,
+        scene_updates={
+            "provenance": "phone_stitch",
+            "capture_meta": {"new": 2},
+            "assets": {"fill_mask_url": "https://media.example.com/fill.png"},
+        },
+    )
+    await derive.run_pano_derive(ctx)
+    updated = await _scene(db_session, scene.id)
+    assert updated.capture_meta == {"previous": 1, "new": 2}
+    assert updated.assets["fill_mask_url"].endswith("fill.png")
+    assert updated.provenance == SceneProvenance.phone_stitch
+
+
+async def test_capture_meta_over_16kb_fails_nonretryable(db_session, test_user, store, cloudinary):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=1024, height=512)
+    scene.capture_meta = {"old": "a" * 9000}
+    await db_session.commit()
+    ctx.payload["scene_updates"] = {"capture_meta": {"new": "b" * 8000}}
+    with pytest.raises(NonRetryableJobError, match="capture_meta"):
+        await derive.run_pano_derive(ctx)
+    assert not (await _scene(db_session, scene.id)).image_url
+
+
+async def test_explicit_expectation_rejects_a_new_derived_image(
+    db_session, test_user, store, cloudinary
+):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=1024, height=512)
+    ctx.payload["expected_image_url"] = ""
+    scene.image_url = "https://res.cloudinary.com/demo/another.jpg"
+    scene.assets = {"web": {"url": scene.image_url, "width": 2048, "height": 1024}}
+    await db_session.commit()
+    with pytest.raises(NonRetryableJobError, match="replaced"):
+        await derive.run_pano_derive(ctx)
+    assert (await _scene(db_session, scene.id)).image_url.endswith("another.jpg")
+
+
+async def test_heic_original_derives(db_session, test_user, store, cloudinary):
+    from tests.fixtures.intake import HEIC
+
+    _, scene, key, ctx = await _setup(db_session, test_user, store, width=64, height=32)
+    await store.put_bytes(store.private_bucket, key, HEIC.read_bytes(), content_type="image/heic")
+    result = await derive.run_pano_derive(ctx)
+    assert (result["width"], result["height"]) == (64, 32)
+    assert (await _scene(db_session, scene.id)).assets["original"]["content_type"] == "image/heic"
+
+
+async def test_partial_pano_has_coverage_padded_vr_and_no_tiles(
+    db_session, test_user, store, cloudinary
+):
+    _, scene, _, ctx = await _setup(db_session, test_user, store, width=800, height=200)
+    result = await derive.run_pano_derive(ctx)
+    assert result["tile_count"] == 0
+    stored = await _scene(db_session, scene.id)
+    assert stored.assets["coverage"]["estimated"]
+    assert stored.assets["tiles"] is None
+    data = await store.get_bytes(
+        store.public_bucket, result["vr_url"].removeprefix(MEDIA + "/"), max_bytes=1000000
+    )
+    with Image.open(io.BytesIO(data)) as vr:
+        assert vr.width == 2 * vr.height
+        assert max(vr.getpixel((0, 0))) < 5
+        assert max(vr.getpixel((vr.width // 2, vr.height // 2))) > 150
+
+
+async def test_dual_fisheye_job_fails_with_code(db_session, test_user, store, cloudinary):
+    from tests.fixtures.intake import panorama
+
+    _, scene, key, ctx = await _setup(db_session, test_user, store, width=400, height=200)
+    await store.put_bytes(store.private_bucket, key, panorama(dual=True), content_type="image/jpeg")
+    with pytest.raises(NonRetryableJobError, match="^INSTA360_EXPORT_REQUIRED:"):
+        await derive.run_pano_derive(ctx)
+    assert (await _scene(db_session, scene.id)).processing_error.startswith(
+        "INSTA360_EXPORT_REQUIRED:"
+    )
+    assert not store.keys(store.public_bucket)
+
+
+async def test_copied_job_cannot_read_another_owners_key(
+    db_session, test_user, test_user_2, store, cloudinary
+):
+    _, scene, key, ctx = await _setup(db_session, test_user, store, width=512, height=256)
+    other = Tour(
+        id=str(uuid.uuid4()), user_id=test_user_2.id, title="Other", storage_prefix=OTHER_PREFIX
+    )
+    db_session.add(other)
+    foreign = key.replace(PREFIX, OTHER_PREFIX)
+    await store.put_bytes(
+        store.private_bucket, foreign, _image_bytes(512, 256), content_type="image/jpeg"
+    )
+    scene.assets = {"original": {"key": foreign}}
+    ctx.payload.update(original_key=foreign, copy_source_tour_id=other.id)
+    job = await db_session.get(AIJob, ctx.job_id)
+    job.input_ref = foreign
+    job.payload = dict(ctx.payload)
+    await db_session.commit()
+    with pytest.raises(NonRetryableJobError, match="SOURCE_UNAVAILABLE"):
+        await derive.run_pano_derive(ctx)
+    assert not store.keys(store.public_bucket)
+    assert not cloudinary.upload_file.called
+
+
+async def test_full_decode_recovers_gps_missing_in_header(db_session, test_user, store, cloudinary):
+    from app.models.tours import TourLocation
+    from tests.fixtures.intake import panorama
+
+    tour, scene, key, ctx = await _setup(db_session, test_user, store, width=512, height=256)
+    await store.put_bytes(store.private_bucket, key, panorama(gps="SW"), content_type="image/jpeg")
+    ctx.payload["intake"] = None
+    await derive.run_pano_derive(ctx)
+    anchor = await db_session.scalar(select(TourLocation).where(TourLocation.tour_id == tour.id))
+    assert anchor.latitude == pytest.approx(-28.6)
+    assert (await _scene(db_session, scene.id)).scene_metadata["gps"]["longitude"] == pytest.approx(
+        -77.2
+    )
+
+
+async def test_overwritten_original_never_reaches_decoder(db_session, test_user, store, cloudinary):
+    _, _, key, ctx = await _setup(db_session, test_user, store)
+    ctx.payload["original_etag"] = (await store.head(store.private_bucket, key)).etag
+    await store.put_bytes(store.private_bucket, key, b"replacement", content_type="image/jpeg")
+    with pytest.raises(NonRetryableJobError, match="approved original changed"):
+        await derive.run_pano_derive(ctx)
+    assert not store.keys(store.public_bucket)
+
+
+async def test_tile_batches_stop_after_target_loss(store):
+    batch = derive.UPLOAD_CONCURRENCY
+    files = [(f"tiles/{i}.jpg", b"tile") for i in range(batch + 1)]
+
+    async def check_target():
+        if store.objects:
+            assert len(store.objects) == batch
+            raise NonRetryableJobError("Tour deleted between tile batches")
+
+    with pytest.raises(NonRetryableJobError, match="deleted between"):
+        await derive._put_public(store, files, check_target)
+    assert (store.public_bucket, files[-1][0]) not in store.objects
+
+
+async def test_partial_upload_discards_only_its_own_revision(
+    db_session, test_user, store, cloudinary
+):
+    _, scene, _, ctx = await _setup(db_session, test_user, store)
+    revision = _rev(ctx.job_id)
+    sibling = revision[:-1] + ("0" if revision[-1] != "0" else "1")
+    previous = f"t/{PREFIX}/scenes/{scene.id}/{sibling}/vr.jpg"
+    await store.put_bytes(store.public_bucket, previous, b"previous", content_type="image/jpeg")
+
+    async def fail(ctx, store, image, base, coverage, check_target):
+        await check_target()
+        await store.put_bytes(
+            store.public_bucket, f"{base}/vr.jpg", b"vr", content_type="image/jpeg"
+        )
+        raise OSError("tile upload failed")
+
+    with (
+        patch.object(derive, "_upload_public_files", fail),
+        pytest.raises(OSError, match="tile upload"),
+    ):
+        await derive.run_pano_derive(ctx)
+    assert store.keys(store.public_bucket) == [previous]
+    assert store.objects[(store.public_bucket, previous)].data == b"previous"
+    assert cloudinary.delete_file.call_count == 2

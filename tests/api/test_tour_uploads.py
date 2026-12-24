@@ -150,17 +150,61 @@ async def test_large_video_gets_64_parts(user_client, db_session, test_user, sto
     assert len(ticket["parts"]) == 64
 
 
-async def test_upload_rejects_heic_original(user_client, db_session, test_user, store):
+@pytest.mark.parametrize("mime", ["image/heic", "image/heif"])
+async def test_ticket_accepts_heic_pano(user_client, db_session, test_user, store, mime):
     tour = await _tour(db_session, test_user)
-
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/uploads", json=_body(content_type="image/heic")
+        f"/api/v1/tours/{tour.id}/uploads", json=_body(content_type=mime)
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["key"].endswith("." + mime.split("/")[1])
+
+
+@pytest.mark.parametrize("name", ["raw.insP", "video.insV"])
+async def test_ticket_rejects_insp_name(user_client, db_session, test_user, store, name):
+    tour = await _tour(db_session, test_user)
+    response = await user_client.post(
+        f"/api/v1/tours/{tour.id}/uploads", json={**_body("video", "video/mp4"), "filename": name}
+    )
+    assert (
+        response.status_code == 422
+        and response.json()["error"]["code"] == "INSTA360_EXPORT_REQUIRED"
     )
 
-    assert response.status_code == 422, response.text
-    error = response.json()["error"]
-    assert error["code"] == "UPLOAD_TYPE_NOT_ALLOWED"
-    assert error["details"]["allowed"] == ["image/jpeg", "image/png", "image/webp"]
+
+async def test_ticket_accepts_capture_frame_jpeg_only(user_client, db_session, test_user, store):
+    tour = await _tour(db_session, test_user)
+    path = f"/api/v1/tours/{tour.id}/uploads"
+    assert (await user_client.post(path, json=_body("capture_frame"))).status_code == 201
+    assert (
+        await user_client.post(path, json=_body("capture_frame", "image/heic"))
+    ).status_code == 422
+
+
+async def test_refresh_keeps_multipart_and_parts(user_client, db_session, test_user, store):
+    tour = await _tour(db_session, test_user)
+    path = f"/api/v1/tours/{tour.id}/uploads"
+    body = _body(size=130 * MIB)
+    first = (await user_client.post(path, json=body)).json()
+    key, upload_id = first["key"], first["multipart_upload_id"]
+    payload = {
+        "key": key,
+        "multipart_upload_id": upload_id,
+        "size_bytes": body["size_bytes"],
+        "content_type": "image/jpeg",
+    }
+    response = await user_client.post(path + "/refresh", json=payload)
+    assert response.status_code == 200, response.text
+    ticket = response.json()
+    assert ticket["key"] == key and ticket["multipart_upload_id"] == upload_id
+    assert [part["part_number"] for part in ticket["parts"]] == [1, 2, 3]
+    assert len(store.open_uploads(store.private_bucket)) == 1
+    assert (
+        await user_client.post(path + "/refresh", json={**payload, "key": "bad"})
+    ).status_code == 404
+    assert (
+        await user_client.post(path + "/refresh", json={**payload, "content_type": "video/mp4"})
+    ).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -446,3 +490,140 @@ async def test_delete_tour_enqueues_purge(user_client, db_session, test_user):
         await db_session.execute(select(Tour.deleted_at).where(Tour.id == tour_id))
     ).scalar_one()
     assert deleted_at is not None
+
+
+@pytest.mark.parametrize("atlas", [True, False])
+async def test_abort_preserves_atlas_frames_and_failed_panorama_inputs(
+    user_client, db_session, test_user, store, atlas
+):
+    tour = await _tour(db_session, test_user)
+    ticket = await _ticket(user_client, tour.id, kind="capture_frame" if atlas else "pano_original")
+    key = ticket["key"]
+    await store.put_bytes(store.private_bucket, key, b"image", content_type="image/jpeg")
+    job = AIJob(
+        id=str(uuid.uuid4()),
+        user_id=test_user.id,
+        tour_id=tour.id,
+        job_type="atlas_draft" if atlas else "pano_preprocess",
+        queue=AIJobQueue.cpu,
+        status="processing" if atlas else "failed",
+        progress=0,
+        input_ref=None if atlas else key,
+        payload={"body": {"input_keys": [key]}} if atlas else {},
+    )
+    db_session.add(job)
+    await db_session.commit()
+    response = await user_client.post(f"/api/v1/tours/{tour.id}/uploads/abort", json={"key": key})
+    assert response.status_code == 409, response.text
+    assert await store.head(store.private_bucket, key)
+
+
+async def test_private_plan_uses_a_clean_owner_copy_and_analysis_receipt(
+    user_client, db_session, test_user, store
+):
+    import io
+
+    from PIL import Image
+
+    tour = await _tour(db_session, test_user)
+    tid = tour.id
+    drawing = io.BytesIO()
+    Image.new("RGB", (400, 320), "navy").save(drawing, "PNG")
+    raw = drawing.getvalue() + b"file-metadata"
+    ticket = await _ticket(
+        user_client, tid, kind="floor_plan", content_type="image/png", size=len(raw)
+    )
+    key = ticket["key"]
+    await store.put_bytes(store.private_bucket, key, raw, content_type="image/png")
+    base = f"/api/v1/tours/{tid}/floor-plans"
+    payload = {"name": "First floor", "image_url": "r2://" + key}
+    response = await user_client.post(base, json=payload)
+    assert response.status_code == 201, response.text
+    plan = response.json()
+    url = plan["image_url"]
+    assert "/preview/media/" in url and key not in url
+    assert not store.keys(store.public_bucket)
+    await store.put_bytes(store.private_bucket, key, b"new", content_type="image/png")
+    preview = await user_client.get(url)
+    assert preview.status_code == 200, preview.text[:120]
+    assert preview.content.startswith(b"\xff\xd8") and b"file-metadata" not in preview.content
+    path = f"{base}/{plan['id']}"
+    assert (await user_client.get(path)).json()["image_url"] == url
+    assert (await user_client.put(path, json={"image_url": url})).json()["image_url"] == url
+    key_header = {"Idempotency-Key": "check-plan"}
+    first = await user_client.post(path + "/analyze", headers=key_header)
+    assert first.status_code == 202, first.text
+    second = await user_client.post(path + "/analyze", headers=key_header)
+    assert second.status_code == 202 and second.json() == first.json()
+    other = await _tour(db_session, test_user)
+    response = await user_client.post(f"/api/v1/tours/{other.id}/floor-plans", json=payload)
+    assert response.status_code == 404, response.text
+    response = await user_client.put(path, json=payload)
+    assert response.status_code == 422, response.text
+    assert (await user_client.get(path)).json()["image_url"] == url
+
+
+async def test_plan_upload_aborted_between_head_and_read(
+    user_client, db_session, test_user, store, monkeypatch
+):
+    tour = await _tour(db_session, test_user)
+    ticket = await _ticket(
+        user_client, tour.id, kind="floor_plan", content_type="image/png", size=5
+    )
+    key = ticket["key"]
+    await store.put_bytes(store.private_bucket, key, b"image", content_type="image/png")
+    read = store.get_bytes
+
+    async def aborted(bucket, object_key, **kwargs):
+        await store.delete_object(bucket, object_key)
+        return await read(bucket, object_key, **kwargs)
+
+    monkeypatch.setattr(store, "get_bytes", aborted)
+    result = await user_client.post(
+        f"/api/v1/tours/{tour.id}/floor-plans",
+        json={"name": "Ground", "image_url": "r2://" + key},
+    )
+    assert result.status_code == 409, result.text
+    assert "changed" in result.text
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_locked_plan_preserves_concurrent_media(db_session, test_user, store, replace):
+    from sqlalchemy import update
+
+    from app.schemas.tour import FloorPlanCreate
+    from app.services.r2 import keys
+    from app.services.tour.floor_plans import _attach_plan, _locked_plan, create_floor_plan
+    from app.services.tour.helpers import get_owned_live_tour
+
+    prefix = keys.new_storage_prefix()
+    tour = await _tour(db_session, test_user, prefix=prefix)
+    if replace:
+        plan = await create_floor_plan(
+            db_session,
+            tour.id,
+            test_user.id,
+            FloorPlanCreate(name="Existing", image_url="https://example.com/plan.jpg"),
+        )
+    # Emulate a competing writer that committed while this identity-map
+    # instance was loaded for the ticket HEAD request.
+    prior = {"https://generated.invalid/already": keys.job_key(prefix, "prior", "web-0.jpg")}
+    await db_session.execute(
+        update(Tour)
+        .where(Tour.id == tour.id)
+        .values(generated_media=prior)
+        .execution_options(synchronize_session=False)
+    )
+    assert not tour.generated_media
+    locked = (
+        await _locked_plan(db_session, plan, test_user.id)
+        if replace
+        else await get_owned_live_tour(db_session, tour.id, test_user.id, lock=True)
+    )
+    url = await _attach_plan(db_session, locked, (prefix, b"jpeg"))
+    await db_session.refresh(locked)
+    assert locked.generated_media.keys() == {*prior, url}
+    assert (
+        locked.generated_media["https://generated.invalid/already"]
+        == prior["https://generated.invalid/already"]
+    )

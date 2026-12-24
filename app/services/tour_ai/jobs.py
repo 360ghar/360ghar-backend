@@ -35,6 +35,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.config import settings
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
@@ -421,7 +422,11 @@ async def _on_job_terminal(db: AsyncSession, job: AIJob) -> None:
     same transaction as the status. A retry is not final and does not come here.
     """
     await refund_job_credits(db, job)
-    if getattr(job.queue, "value", job.queue) == AIJobQueue.gpu.value:
+    if (
+        getattr(job.queue, "value", job.queue) == AIJobQueue.gpu.value
+        or job.job_type == AIJobType.building_massing.value
+        or job.job_type == AIJobType.atlas_draft.value
+    ):
         await db.execute(
             update(TourWorld)
             .where(
@@ -529,6 +534,35 @@ async def claim_next_job(
     """
     if not queues:
         return None
+    # A copy cannot spend attempts while its panorama is still being stitched.
+    # A failed or missing source releases it too, so the worker reports the failure.
+    parent = aliased(AIJob)
+    waiting = (
+        select(parent.id)
+        .where(
+            parent.id == AIJob.payload["awaiting_stitch_job_id"].as_string(),
+            parent.user_id == AIJob.user_id,
+            parent.job_type == AIJobType.pano_stitch_v3.value,
+            parent.status.in_([_PENDING, _PROCESSING]),
+        )
+        .correlate(AIJob)
+        .exists()
+    )
+    # A form upload waits for its own images only. A missing or failed dependency
+    # releases the generation job so it can refund without sending anything to AI.
+    preparing_images = (
+        select(parent.id)
+        .where(
+            AIJob.job_type == AIJobType.generate_tour.value,
+            parent.tour_id == AIJob.tour_id,
+            parent.user_id == AIJob.user_id,
+            parent.job_type == AIJobType.pano_preprocess.value,
+            parent.status.in_([_PENDING, _PROCESSING]),
+            func.jsonb_exists(AIJob.payload["options"]["preprocess_ids"], parent.id),
+        )
+        .correlate(AIJob)
+        .exists()
+    )
     row = (
         await db.execute(
             select(AIJob, func.now())
@@ -537,6 +571,8 @@ async def claim_next_job(
                 AIJob.payload.is_not(None),
                 AIJob.queue.in_(list(queues)),
                 AIJob.run_after <= func.now(),
+                ~waiting,
+                ~preparing_images,
             )
             .order_by(AIJob.run_after, AIJob.created_at)
             .limit(1)
@@ -868,3 +904,23 @@ async def recover_expired_leases(db: AsyncSession, *, now: datetime | None = Non
 
     await db.commit()
     return len(expired) + len(legacy)
+
+
+async def lock_runner_output(db: AsyncSession, job_id: str, user_id: int, tour_id: str) -> None:
+    """Recheck cancellation and lease before a runner changes any user content."""
+    job = await db.scalar(
+        select(AIJob)
+        .where(AIJob.id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    owner = _running_job.get()
+    if job is None or job.user_id != user_id or job.tour_id != tour_id or job.status != _PROCESSING:
+        raise AIJobCancelledError(job_id)
+    if owner is not None and owner != (job_id, job.locked_by):
+        raise AIJobLeaseLostError(job_id)
+    if (
+        job.lease_until is not None
+        and job.lease_until <= (await db.execute(select(func.clock_timestamp()))).scalar_one()
+    ):
+        raise AIJobLeaseLostError(job_id)

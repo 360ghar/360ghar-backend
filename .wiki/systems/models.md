@@ -52,7 +52,7 @@ The `properties.py` file demonstrates the geospatial pattern: a `Geography` colu
 
 The `User` model anchors identity: `supabase_user_id` is unique, `email` has a partial unique index (`postgresql_where=email IS NOT NULL`), and `phone` is the primary identifier. The `Tour` model (`tours.py`, 544 lines) owns scenes, hotspots, floor plans, analytics events, AI jobs, media files, branding, custom domains, and search index entries. `Tour.short_code` (nullable `VARCHAR(12)`, partial unique index) holds the short share-link code assigned on first publish and never cleared on unpublish.
 
-Tours v2 adds four tables and new columns. `tour_v2.py` holds `TourWorld` (`tour_worlds`, the 3D worlds of a tour) and `PlanModel` (`plan_models`, the metric plan of one floor, unique on `(tour_id, floor_index)`). `Tour` has no ORM relationship to them: the database FKs cascade on tour delete, and services query the two models directly, so no async lazy load occurs. `tour_credits.py` holds `TourEntitlement` (`tour_entitlements`, the credit tier of a user, created lazily) and `AICreditLedger` (`ai_credit_ledger`). The credit balance of a user is `SUM(delta)` over the ledger rows of the current UTC month (`period`, `YYYY-MM`). Partial unique indexes allow one monthly grant for each user and period, and one reserve and one refund for each job. `tours` gets `source_mode`, `storage_prefix` and the moderation columns. `moderated_by` is a second FK to `users`, so `Tour.user` and `User.tours` name `user_id` in `foreign_keys`. `scenes` gets the position, asset and provenance columns, `hotspots` gets `auto_source`, and `ai_jobs` gets the durable queue columns with partial indexes for claim and lease. Tours v2 P1 adds columns to `capture_sessions`, `capture_frames` and `tour_locations`, and the `TourLocationSource` enum. The stored v2 enums use native Postgres enum types through `db_enum`. See [data-models](../reference/data-models.md#tours-v2) for the per-table breakdown and `docs/tours-v2.md` ("Schema v2") for the rules and enum values.
+Tours v2 adds five tables and new columns. `tour_v2.py` holds `TourWorld` (`tour_worlds`, the 3D worlds of a tour) and `PlanModel` (`plan_models`, the metric plan of one floor, unique on `(tour_id, floor_index)`). `Tour` has no ORM relationship to them: the database FKs cascade on tour delete, and services query the two models directly, so no async lazy load occurs. `tour_credits.py` holds `TourEntitlement` (`tour_entitlements`, the credit tier of a user, created lazily) and `AICreditLedger` (`ai_credit_ledger`). The credit balance of a user is `SUM(delta)` over the ledger rows of the current UTC month (`period`, `YYYY-MM`). Partial unique indexes allow one monthly grant for each user and period, and one reserve and one refund for each job. `tours` gets `source_mode`, `storage_prefix` and the moderation columns. `moderated_by` is a second FK to `users`, so `Tour.user` and `User.tours` name `user_id` in `foreign_keys`. `scenes` gets the position, asset and provenance columns, `hotspots` gets `auto_source`, and `ai_jobs` gets the durable queue columns with partial indexes for claim and lease. Tours v2 P1 adds columns to `capture_sessions`, `capture_frames` and `tour_locations`, and the `TourLocationSource` enum. The stored v2 enums use native Postgres enum types through `db_enum`. See [data-models](../reference/data-models.md#tours-v2) for the per-table breakdown and `docs/tours-v2.md` ("Schema v2") for the rules and enum values.
 
 Enum columns use SQLAlchemy's `Enum` type with the string enums from `enums.py`. The first 100 lines of `enums.py` show the pattern: `class PropertyType(str, Enum)`, `class PropertyPurpose(str, Enum)`, and so on. The `PG_FLATMATE_TYPES` set constant is used across the flatmates module to distinguish PG/flatmate listings from other property types.
 
@@ -94,3 +94,21 @@ RERA project intelligence adds twelve filing detail tables hanging off `rera_pro
 | `app/models/social.py` | Flatmates social primitives (matches, conversations, blocks, reports) |
 | `app/models/data_hub.py` | Data Hub records, RERA project intelligence, source evidence, and immutable revisions |
 | `app/core/database.py` | `Base` declarative base, async engines |
+
+## Capture and retry records
+
+`TourRequestKey` in `app/models/tour_v2.py` maps `tour_request_keys`.
+Migration `20261217000200_tour_request_keys.sql` adds scoped key and
+request digests, the owner, resource ID and creation time. Only the API
+writes receipts. A hard user delete removes them.
+
+`capture_sessions` stores `capture_meta`, `processing` and `created_tour`.
+`capture_frames.r2_key` names a private upload. `tour_locations` stores
+`heading_deg`, `accuracy_m`, `heading_accuracy_deg` and `source`
+(`TourLocationSource` with `capture`, `exif` or `owner`). Owner changes
+take precedence. `PlanSource` includes `panoramas`. The string job type
+includes `pano_preprocess`. See `docs/tours-v2.md` for all values.
+
+## Phase 2 publication and revocation
+
+Tour stores the generation, reviewed digest, server-only object maps and purge retry marker. TourShareLink records an opaque recipient code. TourShareOpen deduplicates by link and session digest.

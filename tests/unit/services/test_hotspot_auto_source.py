@@ -7,11 +7,13 @@ until the owner moves or re-targets them, which sets manual.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import select
 
+from app.core.exceptions import TourNotFoundException
 from app.models.enums import AIJobType, HotspotAutoSource, HotspotType
 from app.models.tours import AIJob, Hotspot, Scene, Tour
 from app.schemas.tour import HotspotCreate, HotspotPosition, HotspotPositionUpdate, HotspotUpdate
@@ -244,3 +246,18 @@ async def test_title_only_update_keeps_auto_source(db_session, test_user) -> Non
     )
     assert result.title == "Big window"
     assert result.auto_source == HotspotAutoSource.llm
+
+
+@pytest.mark.asyncio
+async def test_create_rejects_deleted_tour(db_session, test_user):
+    tour, scenes = await _tour_with_scenes(db_session, test_user, 1)
+    tour.deleted_at = datetime.now(UTC)
+    await db_session.flush()
+    with pytest.raises(TourNotFoundException):
+        await create_hotspot(
+            db_session,
+            scenes[0].id,
+            test_user.id,
+            HotspotCreate(position=HotspotPosition(yaw=0, pitch=0), title="Door"),
+        )
+    assert not await _hotspots(db_session, scenes[0].id)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -26,6 +26,7 @@ from app.models.enums import (
     AIJobStatus,
     AIJobType,
     TourStatus,
+    TourUploadKind,
     TourVisibility,
     WorldFormat,
     WorldKind,
@@ -35,6 +36,7 @@ from app.models.enums import (
 from app.models.tour_v2 import TourWorld
 from app.models.tours import AIJob, FloorPlan, Scene, Tour
 from app.schemas.tour import AI_RESULT_MODELS, TourMediaPurgeResult, validate_ai_result
+from app.schemas.tour_uploads import TourUploadCreate
 from app.services.cloudinary.service import CloudinaryService
 from app.services.r2 import InMemoryObjectStore, set_object_store
 from app.services.tour.tours import delete_tour
@@ -42,6 +44,7 @@ from app.services.tour_ai.job_registry import JobContext, NonRetryableJobError, 
 from app.services.tour_ai.jobs import cancel_ai_job
 from app.services.tour_media import purge
 from app.services.tour_media.purge import purge_tour_media
+from app.services.tour_media.uploads import create_upload_ticket
 
 pytestmark = pytest.mark.asyncio
 
@@ -739,3 +742,143 @@ def test_tour_media_package_exports():
     import app.services.tour_media as package
 
     assert package.purge_tour_media is purge_tour_media
+
+
+async def test_last_scene_removed_requeues_source_once(
+    db_session, test_user, test_user_2, store, cloudinary
+):
+    source = await _tour(db_session, test_user, prefix=P_SOURCE, deleted=True)
+    await _fill(store, P_SOURCE)
+    shared = f"{MEDIA}/t/{P_SOURCE}/scenes/s/r/vr.jpg"
+    copies = [await _tour(db_session, test_user) for _ in range(2)]
+    copies_scenes = [await _scene(db_session, t, vr_url=shared) for t in copies]
+    foreign = await _tour(db_session, test_user_2)
+    await _scene(db_session, foreign, vr_url=shared)
+    initial = await purge_tour_media(_ctx(source.id, P_SOURCE))
+    assert initial["r2_skipped_reason"] == "referenced_by_live_tour"
+    await db_session.refresh(source)
+    assert source.purge_recheck_at is not None
+    await db_session.delete(copies_scenes[0])
+    await db_session.commit()
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+    # The copy itself remains live. Replacing the last asset releases the source.
+    copies_scenes[1].vr_url = None
+    source.purge_recheck_at = _now()
+    await db_session.commit()
+    assert await purge.reconcile_deferred_purges(db_session) == 1
+    source.purge_recheck_at = _now()
+    await db_session.commit()
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+    result = await purge_tour_media(_ctx(source.id, P_SOURCE))
+    assert result["r2_private_deleted"] == 2 and result["r2_public_deleted"] == 1
+    await db_session.refresh(source)
+    # A released copy can unblock the initial purge while tickets are valid.
+    assert source.purge_recheck_at == source.deleted_at + timedelta(days=1)
+
+
+async def test_owner_purge_rechecks_expired_tickets_once(
+    db_session, test_user, store, cloudinary, monkeypatch
+):
+    from app.services.compute.contract import MAX_TIMEOUT_S
+    from app.services.compute.gpu import URL_GRACE_S
+    from app.services.r2.service import PART_EXPIRES_S
+
+    tour = await _tour(db_session, test_user)
+    ticket = await create_upload_ticket(
+        db_session,
+        tour_id=tour.id,
+        user_id=test_user.id,
+        data=TourUploadCreate(
+            kind=TourUploadKind.pano_original,
+            filename="home.jpg",
+            content_type="image/jpeg",
+            size_bytes=3,
+        ),
+    )
+    assert not ticket.multipart
+    await delete_tour(db_session, tour.id, test_user.id)
+    assert (await _run_queued_purge(db_session, tour.id))["r2_private_deleted"] == 0
+
+    # Storage accepted a previously issued PUT after the immediate sweep.
+    await store.put_bytes(store.private_bucket, ticket.key, b"jpg", content_type="image/jpeg")
+    await db_session.refresh(tour)
+    deadline = tour.deleted_at + timedelta(days=1)
+    assert tour.purge_recheck_at == deadline
+    assert ticket.expires_at < deadline
+    assert (deadline - tour.deleted_at).total_seconds() > max(
+        PART_EXPIRES_S, MAX_TIMEOUT_S + URL_GRACE_S
+    )
+    now = deadline - timedelta(seconds=1)
+    monkeypatch.setattr(purge, "utc_now", lambda: now)
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+
+    # A late GPU output and a multipart session started before expiry.
+    prefix = f"t/{tour.storage_prefix}/"
+    await store.put_bytes(
+        store.private_bucket,
+        prefix + "jobs/test/world.glb",
+        b"glb",
+        content_type="model/gltf-binary",
+    )
+    upload = await store.create_multipart(
+        store.private_bucket, prefix + "video/late.mp4", content_type="video/mp4"
+    )
+    now = deadline
+    assert await purge.reconcile_deferred_purges(db_session) == 1
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+    assert (await _run_queued_purge(db_session, tour.id))["r2_private_deleted"] == 2
+    await db_session.refresh(tour)
+    assert tour.purge_recheck_at is None
+    assert not store.keys(store.private_bucket) and upload not in store.uploads
+    now += timedelta(days=2)
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+    assert len(await _purge_jobs(db_session, tour.id)) == 2
+
+
+async def test_first_purge_spanning_expiry_still_needs_a_final_pass(
+    db_session, test_user, store, cloudinary, monkeypatch
+):
+    tour = await _tour(db_session, test_user, prefix=P_SOURCE)
+    await delete_tour(db_session, tour.id, test_user.id)
+    deadline = tour.deleted_at + timedelta(days=1)
+    now = deadline - timedelta(seconds=1)
+    monkeypatch.setattr(purge, "utc_now", lambda: now)
+    remove = store.delete_prefix
+
+    async def crossing(bucket, root):
+        nonlocal now
+        result = await remove(bucket, root)
+        if bucket == store.private_bucket and now < deadline:
+            await store.put_bytes(bucket, root + "late.jpg", b"late", content_type="image/jpeg")
+            now = deadline
+        return result
+
+    monkeypatch.setattr(store, "delete_prefix", crossing)
+    await _run_queued_purge(db_session, tour.id)
+    assert await purge.reconcile_deferred_purges(db_session) == 1
+    assert (await _run_queued_purge(db_session, tour.id))["r2_private_deleted"] == 1
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+
+
+async def test_final_pass_still_waits_for_last_live_reference(
+    db_session, test_user, store, cloudinary, monkeypatch
+):
+    source = await _tour(db_session, test_user, prefix=P_SOURCE)
+    await delete_tour(db_session, source.id, test_user.id)
+    await _run_queued_purge(db_session, source.id)
+    await _fill(store, P_SOURCE)
+    copy = await _tour(db_session, test_user)
+    copied = await _scene(db_session, copy, vr_url=f"{MEDIA}/t/{P_SOURCE}/scenes/s/r/vr.jpg")
+    now = source.deleted_at + timedelta(days=1)
+    monkeypatch.setattr(purge, "utc_now", lambda: now)
+    assert await purge.reconcile_deferred_purges(db_session) == 0
+    assert len(store.keys(store.private_bucket)) == 2
+    copied.vr_url = None
+    await db_session.commit()
+    now += timedelta(minutes=5)
+    assert await purge.reconcile_deferred_purges(db_session) == 1
+    assert (await _run_queued_purge(db_session, source.id))["r2_public_deleted"] == 1
+    await db_session.refresh(source)
+    assert source.purge_recheck_at is None
+    now += timedelta(days=1)
+    assert await purge.reconcile_deferred_purges(db_session) == 0

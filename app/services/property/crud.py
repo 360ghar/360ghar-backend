@@ -461,7 +461,10 @@ async def attach_owner_agents(
 
 
 async def attach_tour_links(
-    db: AsyncSession, props: Iterable[PropertySchema | dict[str, Any] | None]
+    db: AsyncSession,
+    props: Iterable[PropertySchema | dict[str, Any] | None],
+    *,
+    embed_linked: bool = False,
 ) -> None:
     """Set ``tour_id`` and ``tour_cover_pano_url`` on each listing from its linked tour.
 
@@ -488,21 +491,52 @@ async def attach_tour_links(
         .correlate(Tour)
         .scalar_subquery()
     )
-    result = await db.execute(
-        select(Tour.property_id, Tour.id, cover_url)
-        .where(
-            Tour.property_id.in_(property_ids),
-            Tour.deleted_at.is_(None),
-            Tour.status == TourStatus.published,
-            Tour.visibility == TourVisibility.public,
-            publicly_visible_clause(),
-        )
-        .distinct(Tour.property_id)
-        .order_by(Tour.property_id, Tour.published_at.desc().nulls_last(), Tour.id)
+    from app.services.tour.delivery import cover
+    from app.services.tour.publication import EMBED, public_gallery_url
+
+    preferred = Property.virtual_tour_url == EMBED + Tour.id
+    # Listing cards expose only the link. Do not load manifests, the full
+    # tour row or run a correlated panorama lookup for every card.
+    projection = (
+        select(Property.id, Tour.id, Property.virtual_tour_url)
+        if embed_linked
+        else select(Property.id, Tour, cover_url, Property.virtual_tour_url)
     )
-    links = {property_id: (tour_id, url) for property_id, tour_id, url in result.tuples().all()}
+    result = await db.execute(
+        projection.select_from(Property)
+        .outerjoin(
+            Tour,
+            (Tour.property_id == Property.id)
+            & Tour.deleted_at.is_(None)
+            & (Tour.status == TourStatus.published)
+            & (Tour.visibility == TourVisibility.public)
+            & publicly_visible_clause(),
+        )
+        .where(Property.id.in_(property_ids))
+        .distinct(Property.id)
+        .order_by(
+            Property.id,
+            preferred.desc().nulls_last(),
+            Tour.published_at.desc().nulls_last(),
+            Tour.id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    links: dict[int, tuple[str | None, str | None, str | None]]
+    if embed_linked:
+        links = {pid: (tid, None, raw) for pid, tid, raw in result}
+    else:
+        links = {
+            pid: (tour.id if tour else None, cover(tour, image) if image and tour else None, raw)
+            for pid, tour, image, raw in result
+        }
     for prop in found:
-        tour_id, url = links.get(id_of(prop), (None, None))
+        tour_id, url, featured = links.get(id_of(prop), (None, None, None))
+        featured = public_gallery_url(featured, tour_id, embed_linked=embed_linked)
+        if isinstance(prop, dict):
+            prop["virtual_tour_url"] = featured
+        elif hasattr(prop, "virtual_tour_url"):
+            prop.virtual_tour_url = featured
         if isinstance(prop, dict):
             prop["tour_id"] = tour_id
             prop["tour_cover_pano_url"] = url

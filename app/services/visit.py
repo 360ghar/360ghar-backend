@@ -190,7 +190,12 @@ def _require_utc_offset(value: datetime, field: str) -> datetime:
 
 async def create_visit(db: AsyncSession, user_id: int, visit: VisitCreate):
     """Create a new visit"""
+    if visit.tour_id is not None:
+        from app.services.tour.publication import check_conversion
+
+        await check_conversion(db, visit.tour_id, visit.property_id)
     visit_data = visit.model_dump()
+    visit_data.pop("tour_id", None)
     visit_data["user_id"] = user_id
 
     # Basic validation: scheduled date must be in the future

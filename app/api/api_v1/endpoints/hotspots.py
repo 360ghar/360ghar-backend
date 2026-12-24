@@ -18,6 +18,7 @@ from app.schemas.tour import (
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
+from app.services.tour.delivery import owner_hotspots
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -47,7 +48,11 @@ async def update_hotspot(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Hotspot not found or not authorized"
         )
-    return hotspot
+    return (
+        await owner_hotspots(
+            db, hotspot.scene_id, current_user.id, [Hotspot.model_validate(hotspot)]
+        )
+    )[0]
 
 
 @router.delete("/{hotspot_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete hotspot")
@@ -93,4 +98,8 @@ async def update_hotspot_position(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Hotspot not found or not authorized"
         )
-    return hotspot
+    return (
+        await owner_hotspots(
+            db, hotspot.scene_id, current_user.id, [Hotspot.model_validate(hotspot)]
+        )
+    )[0]

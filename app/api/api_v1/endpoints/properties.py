@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from typing import Any
 
@@ -367,6 +368,7 @@ async def get_my_properties(
 
 @router.get("", response_model=CursorPage[Property], summary="List properties")
 async def get_properties_list(
+    response: Response,
     filters: UnifiedPropertyFilter = Depends(build_property_filters),
     page: CursorParams = Depends(),
     current_user: UserSchema | None = Depends(get_current_user_optional),
@@ -383,6 +385,11 @@ async def get_properties_list(
     - Optional user authentication
     - Auth-aware filter: exclude swiped properties when `exclude_swiped=true`
     """
+    # A Tours availability check uses the full ID-filtered list to avoid
+    # counting a property view. Never replay a stale listing or a withdrawn tour.
+    if filters.property_ids:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Cloudflare-CDN-Cache-Control"] = "no-store"
     return await _listing_page(filters, page, current_user, db, cards=False)
 
 
@@ -404,8 +411,12 @@ async def get_locality_inventory(
 ):
     """Newest public listings for locality matches, price summaries and photo selection."""
     return await _listing_page(
-        UnifiedPropertyFilter(sort_by=SortBy.newest), page, None, db,
-        cards=True, endpoint_name="get_locality_inventory",
+        UnifiedPropertyFilter(sort_by=SortBy.newest),
+        page,
+        None,
+        db,
+        cards=True,
+        endpoint_name="get_locality_inventory",
     )
 
 
@@ -416,7 +427,9 @@ async def get_landing_counts(
 ):
     """Public counts by purpose and type, including city aliases. Absent groups have zero homes."""
     with property_read_errors(
-        "get_landing_counts", None, "Listing counts are temporarily unavailable. Please retry shortly."
+        "get_landing_counts",
+        None,
+        "Listing counts are temporarily unavailable. Please retry shortly.",
     ):
         return await landing_counts(db, city)
 
@@ -454,9 +467,23 @@ async def _listing_page(
         endpoint_name=endpoint_name or ("get_property_cards" if cards else "get_properties_list"),
         unavailable_detail="Property search is temporarily unavailable. Please retry shortly.",
     )
-    # Cards read virtual_tour_url, not the separate linked-tour id or cover.
-    if not cards:
-        await attach_tour_links(db, rows)
+    # A cached card must never replay a withdrawn or unlisted tour. Bound
+    # optional enrichment on guest first pages so the page remains usable
+    # during a database outage. Do not trust any stale links on failure.
+    optional_links = cards and user_id is None and not cursor_payload
+    try:
+        async with asyncio.timeout(0.5 if optional_links else None):
+            await attach_tour_links(db, rows, embed_linked=cards)
+    except Exception as exc:
+        if not optional_links or not (
+            isinstance(exc, (TimeoutError, ConnectionError))
+            or is_transient_db_error(exc)
+            or is_statement_timeout(exc)
+        ):
+            raise
+        logger.warning("Property cards served without tour links after a lookup timeout or outage")
+        for row in rows:
+            row.virtual_tour_url = row.tour_id = row.tour_cover_pano_url = None
     visible = mask_owner_contacts(rows, await load_viewer(db, current_user))
     if cards:
         # Apply full-list normalization (prices, legacy enums and floor plans)
@@ -572,7 +599,9 @@ async def get_recommendations(
                     "endpoint": "get_recommendations",
                     "user": user_id or "anonymous",
                     "error_code": error_code,
-                    "event": "db_pool_exhausted" if is_pool_exhaustion_error(e) else "db_transient_error",
+                    "event": "db_pool_exhausted"
+                    if is_pool_exhaustion_error(e)
+                    else "db_transient_error",
                 },
                 exc_info=True,
             )

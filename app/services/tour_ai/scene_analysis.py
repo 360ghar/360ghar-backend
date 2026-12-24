@@ -15,9 +15,11 @@ from app.core.database import get_bg_session_factory
 from app.core.exceptions import BadRequestException, ForbiddenException, SceneNotReadyError
 from app.core.logging import get_logger
 from app.models.enums import AIJobType
-from app.models.tours import AIJob
+from app.models.tours import AIJob, Scene
 from app.services.ai import AIMessage, AIProviderError, AIRole, VisionInput
+from app.services.tour.helpers import get_owned_live_tour
 
+from .assembly_media import AssemblyMedia
 from .helpers import (
     SCENE_ANALYSIS_PROMPT,
     _complete_json_with_retry,
@@ -25,6 +27,7 @@ from .helpers import (
     _get_ai_provider_safe,
     ready_scenes,
     scene_is_ready,
+    vision_image_url,
 )
 from .jobs import enqueue_job, update_job_status
 
@@ -53,7 +56,7 @@ async def analyze_scene(db: AsyncSession, scene_id: str, user_id: int) -> AIJob:
         user_id=user_id,
         job_type=AIJobType.analyze_scene,
         scene_id=scene_id,
-        payload={"scene_id": scene_id, "image_url": scene.image_url},
+        payload={"scene_id": scene_id, "image_url": vision_image_url(scene)},
     )
 
 
@@ -79,6 +82,23 @@ async def analyze_tour_scenes(db: AsyncSession, tour_id: str, user_id: int) -> A
     )
 
 
+async def _queued_image(
+    db: AsyncSession, job: AIJob, scene_id: str, image_url: str
+) -> tuple[str, str]:
+    """Only process the same web rendition queued by the live tour's owner."""
+    scene = await db.get(Scene, scene_id)
+    if (
+        not scene
+        or scene.id != job.scene_id
+        or not image_url
+        or vision_image_url(scene) != image_url
+    ):
+        raise ValueError("The scene changed. Start a new analysis.")
+    tour = await get_owned_live_tour(db, scene.tour_id, job.user_id)
+    media = await AssemblyMedia.for_tour(db, tour)
+    return await media.vision(image_url, _download_image_as_base64)
+
+
 async def _run_scene_analysis(job_id: str, scene_id: str, image_url: str):
     """Run AI analysis on a single scene.
 
@@ -88,12 +108,12 @@ async def _run_scene_analysis(job_id: str, scene_id: str, image_url: str):
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
         try:
-            await update_job_status(db, job_id, "processing", 10)
+            job = await update_job_status(db, job_id, "processing", 10)
 
             provider = await _get_ai_provider_safe()
 
             # Download and encode image
-            image_base64, mime_type = await _download_image_as_base64(image_url)
+            image_base64, mime_type = await _queued_image(db, job, scene_id, image_url)
             vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
             del image_base64
 
@@ -136,20 +156,13 @@ async def _run_tour_analysis(job_id: str, tour_id: str):
 
     The worker calls it (queue handler). Creates its own database session.
     """
-    from app.models.tours import Scene, Tour
 
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
         try:
-            await update_job_status(db, job_id, "processing", 5)
-
-            # Re-fetch tour with scenes in this session
-            result = await db.execute(select(Tour).where(Tour.id == tour_id))
-            tour = result.scalar_one_or_none()
-            if not tour:
-                await update_job_status(db, job_id, "failed", error_message="Tour not found")
-                await db.commit()
-                return
+            job = await update_job_status(db, job_id, "processing", 5)
+            tour = await get_owned_live_tour(db, tour_id, job.user_id)
+            media = await AssemblyMedia.for_tour(db, tour)
 
             # Fetch scenes
             scenes_result = await db.execute(
@@ -168,7 +181,9 @@ async def _run_tour_analysis(job_id: str, tour_id: str):
 
                 try:
                     # Download and encode image
-                    image_base64, mime_type = await _download_image_as_base64(scene.image_url)
+                    image_base64, mime_type = await media.vision(
+                        vision_image_url(scene), _download_image_as_base64
+                    )
                     vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                     del image_base64
 
@@ -188,6 +203,8 @@ async def _run_tour_analysis(job_id: str, tour_id: str):
 
                 await update_job_status(db, job_id, "processing", progress)
 
+            if not any("error" not in result for result in analysis_results):
+                raise ValueError("No panorama could be analyzed.")
             await update_job_status(
                 db, job_id, "completed", 100, result={"analysis": analysis_results}
             )
@@ -224,7 +241,11 @@ async def generate_scene_description(
         user_id=user_id,
         job_type=AIJobType.generate_description,
         scene_id=scene_id,
-        payload={"scene_id": scene_id, "image_url": scene.image_url, "options": options or {}},
+        payload={
+            "scene_id": scene_id,
+            "image_url": vision_image_url(scene),
+            "options": options or {},
+        },
     )
 
 
@@ -262,12 +283,12 @@ async def _run_description_generation(
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
         try:
-            await update_job_status(db, job_id, "processing", 10)
+            job = await update_job_status(db, job_id, "processing", 10)
 
             provider = await _get_ai_provider_safe()
 
             # Download and encode image
-            image_base64, mime_type = await _download_image_as_base64(image_url)
+            image_base64, mime_type = await _queued_image(db, job, scene_id, image_url)
             vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
             del image_base64
 
@@ -308,6 +329,8 @@ Respond in JSON format:
 
             descriptions = {scene_id: result.get("description", "")}
 
+            if not any(descriptions.values()):
+                raise ValueError("No panorama descriptions could be generated.")
             await update_job_status(
                 db, job_id, "completed", 100, result={"descriptions": descriptions}
             )
@@ -329,12 +352,13 @@ async def _run_tour_description_generation(job_id: str, tour_id: str, options: d
 
     The worker calls it (queue handler). Creates its own database session.
     """
-    from app.models.tours import Scene
 
     session_factory = get_bg_session_factory()
     async with session_factory() as db:
         try:
-            await update_job_status(db, job_id, "processing", 5)
+            job = await update_job_status(db, job_id, "processing", 5)
+            tour = await get_owned_live_tour(db, tour_id, job.user_id)
+            media = await AssemblyMedia.for_tour(db, tour)
 
             # Fetch scenes in this session
             scenes_result = await db.execute(
@@ -352,7 +376,9 @@ async def _run_tour_description_generation(job_id: str, tour_id: str, options: d
                     provider = await _get_ai_provider_safe()
 
                     # Download and encode image
-                    image_base64, mime_type = await _download_image_as_base64(scene.image_url)
+                    image_base64, mime_type = await media.vision(
+                        vision_image_url(scene), _download_image_as_base64
+                    )
                     vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
                     del image_base64
 
@@ -393,6 +419,8 @@ Respond in JSON format:
 
                 await update_job_status(db, job_id, "processing", progress)
 
+            if not any(descriptions.values()):
+                raise ValueError("No panorama descriptions could be generated.")
             await update_job_status(
                 db, job_id, "completed", 100, result={"descriptions": descriptions}
             )
@@ -403,3 +431,35 @@ Respond in JSON format:
             logger.error("Error during tour description generation: %s", e, exc_info=True)
             await update_job_status(db, job_id, "failed", error_message=str(e))
             await db.commit()
+
+
+async def analyze_room(
+    provider: Any, image_base64: str, mime_type: str, language: str | None = None
+) -> dict[str, Any]:
+    """Use the scene analysis prompt for both generation and the offline evaluation."""
+    from .helpers import ROOM_TYPES
+
+    task = "Analyze this 360° panorama image. Use English room type identifiers."
+    if language:
+        task += f" Write the title and description in {language}."
+    raw = await _complete_json_with_retry(
+        provider,
+        [
+            AIMessage(role=AIRole.SYSTEM, content=SCENE_ANALYSIS_PROMPT),
+            AIMessage(role=AIRole.USER, content=task),
+        ],
+        VisionInput(image_base64=image_base64, mime_type=mime_type),
+    )
+    category = str(raw.get("room_type") or "other").strip().lower().replace(" ", "_")
+    if category not in ROOM_TYPES:
+        category = "other"
+
+    def text(name: str, limit: int) -> str:
+        value = raw.get(name)
+        return value.strip()[:limit] if isinstance(value, str) else ""
+
+    return {
+        "room_type": category,
+        "suggested_title": text("suggested_title", 255) or category.replace("_", " ").title(),
+        "suggested_description": text("suggested_description", 2000),
+    }

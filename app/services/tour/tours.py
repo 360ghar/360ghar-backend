@@ -41,6 +41,8 @@ from app.schemas.tour import (
 )
 from app.schemas.tour import Scene as SceneSchema
 from app.schemas.tour import TourWorld as TourWorldSchema
+from app.schemas.tour_geo import PublicTourLocation
+from app.services.tour import delivery
 from app.services.tour.helpers import (
     _ensure_tour_ownership,
     drop_keys,
@@ -48,9 +50,13 @@ from app.services.tour.helpers import (
     get_owned_live_tour,
     merge_json,
 )
+from app.services.tour.locations import copy_owner_location, get_tour_location, public_location
 from app.services.tour.moderation import is_publicly_visible
+from app.services.tour.publication import sync_gallery
+from app.services.tour.request_keys import identify_request
 from app.services.tour.worlds import list_tour_worlds, ready_world_exists
 from app.services.tour_ai.jobs import enqueue_job
+from app.services.tour_media.copies import queue_copy
 
 logger = get_logger(__name__)
 
@@ -93,7 +99,7 @@ def _tour_row(tour: Tour, scene_count: int) -> dict[str, Any]:
         "like_count": tour.like_count,
         "share_count": tour.share_count,
         "settings": tour.settings,
-        "thumbnail_url": tour.thumbnail_url,
+        "thumbnail_url": delivery.owner_cover(tour),
         "published_at": tour.published_at,
         "archived_at": tour.archived_at,
         "created_at": tour.created_at,
@@ -164,7 +170,13 @@ async def get_tours(
 
 
 async def get_tour(
-    db: AsyncSession, tour_id: str, user_id: int | None = None, include_scenes: bool = True
+    db: AsyncSession,
+    tour_id: str,
+    user_id: int | None = None,
+    include_scenes: bool = True,
+    *,
+    lock: bool = False,
+    refresh: bool = False,
 ) -> Tour:
     """Get a single tour by ID. With include_scenes, loads scenes, hotspots and floor plans.
 
@@ -174,6 +186,10 @@ async def get_tour(
     """
     query = select(Tour).where(and_(Tour.id == tour_id, Tour.deleted_at.is_(None)))
 
+    if lock:
+        query = query.with_for_update()
+    if lock or refresh:
+        query = query.execution_options(populate_existing=True)
     if include_scenes:
         query = query.options(
             selectinload(Tour.scenes).selectinload(Scene.hotspots),
@@ -206,15 +222,14 @@ def active_hotspots_only(scene: PublicScene) -> PublicScene:
 
 
 def scene_for_non_owner(scene: SceneSchema) -> SceneSchema:
-    """An owner-shape scene without the owner-only v2 data: capture_meta and assets.original.
-
-    For routes that return the Scene shape to a signed-in user who does not own the tour.
-    """
-    assets = scene.assets.model_copy(update={"original": None}) if scene.assets else None
-    return scene.model_copy(update={"capture_meta": None, "assets": assets})
+    """Use the public allowlist, then restore the nullable fields of the signed-in route."""
+    public = PublicScene.model_validate(scene.model_dump())
+    return SceneSchema.model_validate(active_hotspots_only(public).model_dump())
 
 
-def public_tour_view(tour: Tour, worlds: Sequence[TourWorld] = ()) -> PublicTourWithScenes:
+def public_tour_view(
+    tour: Tour, worlds: Sequence[TourWorld] = (), *, location: PublicTourLocation | None = None
+) -> PublicTourWithScenes:
     """The viewer shape of a tour: no user_id, and ready scenes with active hotspots only.
 
     A scene is ready when its image_url is not empty. A scene from an uploaded
@@ -228,6 +243,7 @@ def public_tour_view(tour: Tour, worlds: Sequence[TourWorld] = ()) -> PublicTour
     update: dict[str, Any] = {
         "scenes": scenes,
         "scene_count": len(scenes),
+        "location": location,
         "worlds": [
             PublicTourWorld.model_validate(w) for w in worlds if w.status == WorldStatus.ready
         ],
@@ -250,15 +266,33 @@ async def tour_detail_view(
     if viewer_id is not None and tour.user_id == viewer_id:
         worlds = await list_tour_worlds(db, tour.id)
         view = TourWithScenes.model_validate(tour)
-        return view.model_copy(
-            update={"worlds": [TourWorldSchema.model_validate(w) for w in worlds]}
+        owner_view = view.model_copy(
+            update={
+                "worlds": [TourWorldSchema.model_validate(w) for w in worlds],
+                "location": await get_tour_location(db, tour.id, viewer_id),
+            }
         )
-    return public_tour_view(tour, await list_tour_worlds(db, tour.id, ready_only=True))
+        if tour.generated_media or delivery.settings.TOUR_MEDIA_ORIGIN_LOCKED:
+            return delivery.projection(
+                owner_view,
+                delivery.preview_base(tour, "owner"),
+                await delivery.snapshot(db, tour, partial=True),
+                owner=True,
+            )
+        return owner_view
+    public_view = public_tour_view(
+        tour,
+        await list_tour_worlds(db, tour.id, ready_only=True),
+        location=await public_location(db, tour.id),
+    )
+    public_view.plan_models = await delivery.public_plans(db, tour, public_view)
+    return delivery.for_public(tour, public_view)
 
 
 def _apply_publish_state(tour: Tour) -> None:
     """Set the publish fields. An unlisted tour stays unlisted. Any other tour becomes public."""
     tour.status = TourStatus.published
+    tour.release_generation = str(uuid4())
     tour.published_at = utc_now()
     keeps_unlisted = tour.visibility == TourVisibility.unlisted
     _set_visibility(tour, TourVisibility.unlisted if keeps_unlisted else TourVisibility.public)
@@ -280,15 +314,25 @@ def _stored_settings(settings: TourSettings | None) -> dict[str, Any] | None:
 
 
 async def create_tour(
-    db: AsyncSession, user_id: int, data: TourCreate, *, is_admin: bool = False
+    db: AsyncSession,
+    user_id: int,
+    data: TourCreate,
+    *,
+    is_admin: bool = False,
+    idempotency_key: str | None = None,
 ) -> Tour:
     """Create a new tour as a draft. A property_id must name a property the caller owns.
 
     The tour gets no storage prefix here. The first upload ticket sets it
     (``ensure_tour_storage_prefix``), so a tour that never uses R2 has none.
     """
+    identity = await identify_request(db, user_id, "tours.create", idempotency_key, data)
+    if identity.resource_id is not None:
+        await get_owned_live_tour(db, identity.resource_id, user_id, lock=True)
+        return await get_tour(db, identity.resource_id, user_id, include_scenes=True)
     if data.property_id is not None:
         await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
+    delivery.restore_owner_media("", _stored_settings(data.settings))
     visibility = data.visibility or TourVisibility.private
 
     tour = Tour(
@@ -303,6 +347,7 @@ async def create_tour(
         source_mode=data.source_mode,
     )
 
+    identity.bind(db, tour.id)
     db.add(tour)
     await db.commit()
 
@@ -317,13 +362,20 @@ async def update_tour(
 
     A property_id must name a property the caller owns. An explicit null unlinks the tour.
     """
-    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
+    tour = await get_tour(db, tour_id, user_id, include_scenes=False, lock=True)
     _ensure_tour_ownership(tour, user_id, "update")
     if data.property_id is not None and data.property_id != tour.property_id:
         await ensure_property_link_allowed(db, data.property_id, user_id, is_admin)
 
+    old_id = tour.property_id
     update_data = data.model_dump(exclude_unset=True)
-    update_data.pop("settings", None)
+    existing = {"settings": tour.settings, "thumbnail_url": tour.thumbnail_url}
+    delivery.restore_owner_media(tour.id, update_data, existing)
+    if delivery.media_values(existing) != delivery.media_values(merge_json(existing, update_data)):
+        from app.services.tour.publication import invalidate_media
+
+        await invalidate_media(db, tour.id)
+    settings_patch = update_data.pop("settings", None)
 
     # Handle visibility/is_public sync for backward compatibility
     if "visibility" in update_data:
@@ -340,13 +392,17 @@ async def update_tour(
         if data.settings is None:
             tour.settings = None
         else:
-            patch = data.settings.model_dump(exclude_unset=True)
+            patch = settings_patch or {}
             merged = merge_json(drop_keys(tour.settings, set(TourSettings.model_fields)), patch)
             try:
                 tour.settings = TourSettings.model_validate(merged).model_dump(exclude_none=True)
             except ValidationError as exc:
                 raise client_input_error(exc, "body", "settings") from exc
 
+    if {"property_id", "visibility", "is_public"} & data.model_fields_set:
+        await sync_gallery(
+            db, tour, old_id, relink="property_id" in data.model_fields_set, allow_admin=is_admin
+        )
     await db.commit()
 
     logger.info("Tour updated: %s", tour_id)
@@ -360,13 +416,20 @@ async def delete_tour(db: AsyncSession, tour_id: str, user_id: int) -> bool:
     its Cloudinary folder in the worker. ``enqueue_job`` commits the delete and
     the job together, so a deleted tour always has its purge job.
     """
-    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
+    tour = await get_tour(db, tour_id, user_id, include_scenes=False, lock=True)
     _ensure_tour_ownership(tour, user_id, "delete")
 
     archived_at = utc_now()
     tour.archived_at = archived_at
     tour.deleted_at = archived_at
     tour.status = TourStatus.archived
+    if hasattr(tour, "release_generation"):
+        from app.services.tour.sharing import erase_links
+
+        await erase_links(db, tour.id)
+    tour.release_generation = None
+    tour.release_manifest = None
+    await sync_gallery(db, tour)
     await enqueue_job(
         db,
         user_id=tour.user_id,
@@ -387,7 +450,7 @@ async def publish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     world. Otherwise 400. A scene from an uploaded original is not ready until
     its pano_derive job ends.
     """
-    tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+    tour = await get_tour(db, tour_id, user_id, include_scenes=True, lock=True)
     _ensure_tour_ownership(tour, user_id, "publish")
 
     # Ready scenes first: the world query runs only for a tour without one.
@@ -397,6 +460,14 @@ async def publish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
             detail="Cannot publish a tour without a scene or a ready 3D world"
         )
 
+    if (
+        tour.release_generation
+        and tour.status == TourStatus.published
+        and is_publicly_visible(tour)
+    ):
+        return tour
+    tour, manifest = await delivery.review(db, tour)
+    tour.release_manifest = manifest
     _apply_publish_state(tour)
 
     # Assign a short share code on first publish; never cleared on unpublish
@@ -404,13 +475,17 @@ async def publish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     if not tour.short_code:
         tour.short_code = await generate_short_code(db)
     try:
+        await sync_gallery(db, tour, promote=True)
         await db.commit()
     except IntegrityError:
         # Race on short_code unique index: regenerate once and retry.
         await db.rollback()
-        tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+        tour = await get_tour(db, tour_id, user_id, include_scenes=True, lock=True)
+        tour, manifest = await delivery.review(db, tour)
+        tour.release_manifest = manifest
         _apply_publish_state(tour)
         tour.short_code = await generate_short_code(db)
+        await sync_gallery(db, tour, promote=True)
         await db.commit()
 
     logger.info("Tour published: %s", tour_id)
@@ -419,13 +494,16 @@ async def publish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
 
 async def unpublish_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     """Unpublish a tour (set to draft). An unlisted tour stays unlisted; any other becomes private."""
-    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
+    tour = await get_tour(db, tour_id, user_id, include_scenes=False, lock=True)
     _ensure_tour_ownership(tour, user_id, "unpublish")
 
     tour.status = TourStatus.draft
+    tour.release_generation = None
+    tour.release_manifest = None
     keeps_unlisted = tour.visibility == TourVisibility.unlisted
     _set_visibility(tour, TourVisibility.unlisted if keeps_unlisted else TourVisibility.private)
 
+    await sync_gallery(db, tour)
     await db.commit()
 
     logger.info("Tour unpublished: %s", tour_id)
@@ -450,10 +528,30 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
     await get_owned_live_tour(db, tour_id, user_id, lock=True)
     # The lock query does not refresh the loaded object; read the moderation
     # state of the locked row, so a flag that came first is seen.
-    await db.refresh(original, attribute_names=["moderation_status"])
+    original = (
+        await db.execute(
+            select(Tour)
+            .where(Tour.id == tour_id)
+            .options(
+                selectinload(Tour.scenes).selectinload(Scene.hotspots),
+                selectinload(Tour.floor_plans),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
     if not is_publicly_visible(original):
         status = getattr(original.moderation_status, "value", original.moderation_status)
         raise TourUnderModerationError(details={"moderation_status": status})
+
+    # Resolve every navigation target against the same locked set of scenes.
+    # A stale starting scene falls back to the copy's first scene.
+    scene_id_map = {scene.id: str(uuid4()) for scene in original.scenes or []}
+    settings = dict(original.settings) if isinstance(original.settings, dict) else None
+    if settings and "initial_scene_id" in settings:
+        initial = settings["initial_scene_id"]
+        settings["initial_scene_id"] = (
+            scene_id_map.get(initial) if isinstance(initial, str) else None
+        )
 
     new_tour = Tour(
         id=str(uuid4()),
@@ -462,41 +560,43 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
         description=original.description,
         status=TourStatus.draft,
         **_visibility_columns(original.visibility),
-        settings=original.settings,
+        settings=settings,
         thumbnail_url=original.thumbnail_url,
         source_mode=original.source_mode,
+        generated_media=original.generated_media,
     )
     db.add(new_tour)
 
-    # Map old scene IDs to new scene IDs for hotspot targets
-    scene_id_map: dict[str, str] = {}
+    unfinished: list[tuple[Scene, Scene]] = []
 
     for scene in original.scenes or []:
-        new_scene_id = str(uuid4())
-        scene_id_map[scene.id] = new_scene_id
-        db.add(
-            Scene(
-                id=new_scene_id,
-                tour_id=new_tour.id,
-                title=scene.title,
-                description=scene.description,
-                image_url=scene.image_url,
-                thumbnail_url=scene.thumbnail_url,
-                vr_url=scene.vr_url,
-                order_index=scene.order_index,
-                scene_metadata=scene.scene_metadata,
-                is_processed=scene.is_processed,
-                position_m=scene.position_m,
-                heading_deg=scene.heading_deg,
-                floor_index=scene.floor_index,
-                room_key=scene.room_key,
-                assets=scene.assets,
-                provenance=scene.provenance,
-                capture_meta=scene.capture_meta,
-            )
+        target = Scene(
+            id=scene_id_map[scene.id],
+            tour_id=new_tour.id,
+            title=scene.title,
+            description=scene.description,
+            image_url=scene.image_url,
+            thumbnail_url=scene.thumbnail_url,
+            vr_url=scene.vr_url,
+            order_index=scene.order_index,
+            scene_metadata=scene.scene_metadata,
+            is_processed=scene.is_processed,
+            position_m=scene.position_m,
+            heading_deg=scene.heading_deg,
+            floor_index=scene.floor_index,
+            room_key=scene.room_key,
+            assets=scene.assets,
+            provenance=scene.provenance,
+            capture_meta=scene.capture_meta,
         )
+        db.add(target)
+        if not scene.image_url:
+            unfinished.append((scene, target))
 
     await db.flush()
+    await copy_owner_location(db, original.id, new_tour.id)
+    for source, target in unfinished:
+        await queue_copy(db, source, target, original, new_tour)
 
     for scene in original.scenes or []:
         for hotspot in scene.hotspots or []:
@@ -529,7 +629,13 @@ async def duplicate_tour(db: AsyncSession, tour_id: str, user_id: int) -> Tour:
                 name=plan.name,
                 image_url=plan.image_url,
                 floor_number=plan.floor_number,
-                markers=[dict(marker) for marker in (plan.markers or [])],
+                markers=[
+                    {**marker, "scene_id": scene_id_map[marker["scene_id"]]}
+                    for marker in plan.markers or []
+                    if isinstance(marker, dict)
+                    and isinstance(marker.get("scene_id"), str)
+                    and marker["scene_id"] in scene_id_map
+                ],
             )
         )
 

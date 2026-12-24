@@ -14,7 +14,9 @@ from app.core.exceptions import ForbiddenException, SceneNotFoundException
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
+from app.schemas.stitch_v3 import LEGACY_FRAME_KEYS
 from app.schemas.tour import (
+    AIJobBase,
     AIJobResponse,
     Hotspot,
     HotspotCreate,
@@ -22,15 +24,42 @@ from app.schemas.tour import (
     SceneStitchRequest,
     SceneUpdate,
 )
+from app.schemas.tour_pipeline import ScenePreprocessOptions
 from app.schemas.user import User as UserSchema
 from app.services import tour as tour_service
 from app.services import tour_ai
+from app.services.tour.delivery import owner_hotspots, owner_page
+from app.services.tour_media.preprocess import request_preprocess
+from app.services.tour_media.stitch_v3 import request_scene_stitch_v3
 
 router = APIRouter()
 logger = get_logger(__name__)
 
 # Per-IP burst limit of the stitch route, which enqueues a panorama_stitch job.
 _stitch_limit = ai_limit("tours-ai:stitch", per_minute=6)
+_preprocess_limit = ai_limit("tours-media:preprocess", per_minute=30)
+
+
+@router.post(
+    "/{scene_id}/preprocess",
+    response_model=AIJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(_preprocess_limit)],
+    summary="Repeat panorama processing",
+    responses={
+        404: {"description": "Scene unavailable."},
+        409: {"description": "No original file is attached."},
+    },
+)
+async def preprocess_scene(
+    scene_id: str,
+    body: ScenePreprocessOptions,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> AIJobResponse:
+    """Use the attached private original. Keep the current photo until the new one is ready."""
+    job = await request_preprocess(db, scene_id=scene_id, user_id=current_user.id, options=body)
+    return AIJobResponse(job=AIJobBase.model_validate(job))
 
 
 @router.patch("/{scene_id}", response_model=Scene, summary="Update scene")
@@ -55,7 +84,7 @@ async def update_scene(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Scene not found or not authorized"
         )
-    return scene
+    return (await owner_page(db, scene.tour_id, current_user.id, [Scene.model_validate(scene)]))[0]
 
 
 @router.delete("/{scene_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete scene")
@@ -101,7 +130,8 @@ async def stitch_scene(
     """
     Stitch captured frames into a panorama for a scene in the cloud.
 
-    With per-frame metadata (`frames` + `camera_profile`) the metadata-driven
+    Complete calibrated poses and intrinsics select the CPU stitch v3 job.
+    With legacy per-frame metadata (`frames` + `camera_profile`) the metadata-driven
     equirect blend runs and the scene image is replaced only when quality
     validation passes. Legacy requests (frame_urls only) use the OpenCV
     path. Returns a job ID for tracking progress (also broadcast over the
@@ -114,8 +144,14 @@ async def stitch_scene(
         # Present foreign scenes as missing to avoid leaking their existence.
         raise SceneNotFoundException() from None
 
+    if stitch_data.uses_v3:
+        job = await request_scene_stitch_v3(
+            db, user_id=current_user.id, scene=scene, body=stitch_data
+        )
+        return {"job": job}
+
     frames = (
-        [f.model_dump() for f in stitch_data.frames]
+        [f.model_dump(include=LEGACY_FRAME_KEYS) for f in stitch_data.frames]
         if stitch_data.frames
         else None
     )
@@ -124,7 +160,7 @@ async def stitch_scene(
         user_id=current_user.id,
         tour_id=scene.tour_id,
         scene_id=scene_id,
-        frame_urls=stitch_data.frame_urls,
+        frame_urls=stitch_data.frame_urls or [],
         frames=frames,
         camera_profile=(
             stitch_data.camera_profile.model_dump() if stitch_data.camera_profile else None
@@ -154,7 +190,10 @@ async def list_hotspots(
         limit=page.limit,
         include_total=page.include_total,
     )
-    return build_cursor_page(items, limit=page.limit, next_payload=next_payload, total=total)
+    views = await owner_hotspots(
+        db, scene_id, current_user.id, [Hotspot.model_validate(item) for item in items]
+    )
+    return build_cursor_page(views, limit=page.limit, next_payload=next_payload, total=total)
 
 
 @router.post(
@@ -184,4 +223,8 @@ async def create_hotspot(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Scene not found or not authorized"
         )
-    return hotspot
+    return (
+        await owner_hotspots(
+            db, hotspot.scene_id, current_user.id, [Hotspot.model_validate(hotspot)]
+        )
+    )[0]

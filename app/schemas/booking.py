@@ -57,6 +57,7 @@ class BookingBase(BaseModel):
 
 
 class BookingCreate(WriteModel, BookingBase):
+    tour_id: str | None = Field(default=None, min_length=1, max_length=36)
     guest_details: dict[str, Any] | None = None
     user_id: int | None = Field(
         default=None,

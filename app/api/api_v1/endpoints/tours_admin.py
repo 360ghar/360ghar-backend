@@ -14,13 +14,28 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Path, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_admin
 from app.core.constants.limits import PG_INT4_MAX
 from app.core.database import get_db
-from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, TourModerationStatus
-from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
+from app.models.enums import (
+    AIJobQueue,
+    AIJobStatus,
+    AIJobType,
+    CreditLedgerReason,
+    TourModerationStatus,
+)
+from app.models.tour_credits import AICreditLedger
+from app.schemas.pagination import (
+    CursorPage,
+    CursorParams,
+    build_cursor_page,
+    keyset_filter,
+    keyset_payload,
+    keyset_sort_value,
+)
 from app.schemas.tour_admin import (
     AdminAIJob,
     AdminCreditAdjust,
@@ -241,5 +256,59 @@ async def moderate_tour(
     state. approved makes the tour public again. The note replaces the earlier
     note.
     """
-    tour = await moderation_service.moderate_tour(db, tour_id, body.action, body.note, admin.id)
+    tour = await moderation_service.moderate_tour(
+        db,
+        tour_id,
+        body.action,
+        body.note,
+        admin.id,
+        expected_review_revision=body.expected_review_revision,
+    )
     return AdminTourModerationItem.from_tour(tour)
+
+
+@router.get(
+    "/credits/{user_id}/ledger", responses=_ADMIN, summary="List tour credit ledger entries"
+)
+async def list_credit_ledger(
+    user_id: AdminUserId,
+    page: CursorParams = Depends(),
+    period: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    reason: CreditLedgerReason | None = None,
+    db: AsyncSession = Depends(get_db),
+    _admin: UserSchema = Depends(get_current_admin),
+) -> CursorPage[CreditLedgerEntry]:
+    """Read posted entries only. This never grants or reserves credits."""
+    filters = {"user_id": user_id, "period": period, "reason": reason}
+    ledger = AICreditLedger
+    stmt = select(ledger).where(ledger.user_id == user_id)
+    if period:
+        stmt = stmt.where(ledger.period == period)
+    if reason:
+        stmt = stmt.where(ledger.reason == reason)
+    total = (
+        await db.scalar(select(func.count()).select_from(stmt.subquery()))
+        if page.include_total
+        else None
+    )
+    predicate = keyset_filter(ledger.created_at, ledger.id, page.decoded(filters))
+    if predicate is not None:
+        stmt = stmt.where(predicate)
+    rows = list(
+        await db.scalars(
+            stmt.order_by(ledger.created_at.desc(), ledger.id.desc()).limit(page.limit + 1)
+        )
+    )
+    cursor = None
+    if len(rows) > page.limit:
+        rows = rows[: page.limit]
+        cursor = keyset_payload(keyset_sort_value(rows[-1].created_at), rows[-1].id)
+    return CursorPage[CreditLedgerEntry].model_validate(
+        build_cursor_page(
+            [CreditLedgerEntry.model_validate(r) for r in rows],
+            limit=page.limit,
+            next_payload=cursor,
+            total=total,
+            filters=filters,
+        )
+    )

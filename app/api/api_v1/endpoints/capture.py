@@ -13,11 +13,14 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
+from app.api.api_v1.dependencies.tour_request import TourRequestHeader
 from app.core.database import get_db
-from app.models.enums import CaptureSessionStatus
+from app.middleware.ai_limits import ai_limit
+from app.models.enums import CaptureSessionStatus, UserRole
 from app.schemas.capture import (
     CaptureFrameCreate,
     CaptureFrameResponse,
+    CaptureSessionComplete,
     CaptureSessionCreate,
     CaptureSessionDetail,
     CaptureSessionResponse,
@@ -25,7 +28,7 @@ from app.schemas.capture import (
 )
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.user import User as UserSchema
-from app.services.capture import session_service
+from app.services.capture import completion, session_service
 
 router = APIRouter()
 
@@ -38,11 +41,18 @@ router = APIRouter()
 )
 async def create_capture_session(
     data: CaptureSessionCreate,
+    idempotency_key: TourRequestHeader = None,
     db: AsyncSession = Depends(get_db),
     current_user: UserSchema = Depends(get_current_active_user),
 ) -> dict[str, Any]:
     """Create a new guided-capture session (draft)."""
-    return await session_service.create_session(db, current_user.id, data)
+    return await session_service.create_session(
+        db,
+        current_user.id,
+        data,
+        is_admin=current_user.role == UserRole.admin,
+        idempotency_key=idempotency_key,
+    )
 
 
 @router.get(
@@ -124,7 +134,7 @@ async def register_capture_frame(
     Attach an already-uploaded image to the session.
 
     Upload the binary via POST /upload or the presigned flow first, then
-    register the public URL / media_file_id here with pose metadata.
+    send its private r2_key with pose metadata. Legacy frames can use a URL or media_file_id.
     """
     return await session_service.add_frame(db, session_id, current_user.id, data)
 
@@ -133,18 +143,20 @@ async def register_capture_frame(
     "/{session_id}/complete",
     response_model=CaptureSessionResponse,
     summary="Complete capture session",
+    dependencies=[Depends(ai_limit("tours-capture:complete", per_minute=10))],
 )
 async def complete_capture_session(
     session_id: str,
+    body: CaptureSessionComplete | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: UserSchema = Depends(get_current_active_user),
 ) -> dict[str, Any]:
     """
     Mark the session complete and enqueue processing.
 
-    Phase 0: transitions to ready without tour generation (Phase 5).
+    One job per valid waypoint. A retry returns the same jobs and costs no more credits.
     """
-    return await session_service.complete_session(db, session_id, current_user.id)
+    return await completion.complete_session(db, session_id, current_user.id, body)
 
 
 @router.post(

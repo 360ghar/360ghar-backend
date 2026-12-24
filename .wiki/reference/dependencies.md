@@ -54,6 +54,7 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 
 ### Media and utilities
 
+- `pi-heif==1.4.0` decodes HEIC and HEIF. The binding uses BSD-3-Clause. The shared libheif and libde265 libraries use LGPL-3. See backend plan D4 for the distribution requirements.
 - `Pillow>=12.2.0` - image processing (thumbnails, EXIF)
 - `opencv-python-headless>=5.0.0.93` - panorama stitching (`cv2.Stitcher`) for tour scenes
 - `numpy>=2.4.2` - equirect→cubemap sampling for 3D world generation (also an OpenCV dependency)
@@ -107,3 +108,10 @@ The widget bridge (`chatgpt-widgets/src/utils/bridge.ts`) is framework-agnostic 
 ## Version policy
 
 Per `AGENTS.md`, the project always uses the latest stable versions of dependencies. `pyproject.toml` uses `>=` lower bounds (not pinned) and `uv.lock` records the resolved versions. When upgrading, review changelogs for breaking changes and verify compatibility with Python 3.10+, FastAPI, SQLAlchemy 2.x async, and Pydantic v2.
+
+## Face detection for Tours
+
+The [YuNet model](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+uses the MIT licence. The Dockerfile pins the March 2023 ONNX file and
+its licence by SHA-256. Keep both files in the image. OpenCV runs the
+model on the CPU. The plate detector uses image geometry.

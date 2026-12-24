@@ -314,3 +314,14 @@ async def _isolated_rate_limit_cache():
         patch.object(settings, "AGNES_AI_API_KEY", key),
     ):
         yield
+
+
+@pytest.fixture
+def reviewed_tour(monkeypatch):
+    """Unit fixture for legacy tests of the state transition after a review."""
+    from app.services.tour import delivery
+
+    async def reviewed(db, tour):
+        return tour, None
+
+    monkeypatch.setattr(delivery, "review", reviewed)

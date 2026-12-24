@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 from io import BytesIO
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from tenacity import stop_after_attempt, wait_none
@@ -61,12 +61,15 @@ def _fast_retry():
 
 
 def _fake_download_client(response_content: bytes, content_type: str = "image/jpeg") -> MagicMock:
+    async def chunks():
+        yield response_content
+
     fake_response = MagicMock()
-    fake_response.raise_for_status = MagicMock()
-    fake_response.content = response_content
+    fake_response.status_code = 200
+    fake_response.aiter_bytes = chunks
     fake_response.headers = {"content-type": content_type}
     fake_client = MagicMock()
-    fake_client.get = AsyncMock(return_value=fake_response)
+    fake_client.stream.return_value.__aenter__.return_value = fake_response
     return fake_client
 
 

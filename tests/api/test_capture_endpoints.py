@@ -7,6 +7,8 @@ from __future__ import annotations
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.models.tours import Tour
+
 
 @pytest.mark.asyncio
 async def test_cross_user_access_forbidden(
@@ -260,7 +262,7 @@ async def test_update_plan_and_register_frame(user_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_complete_and_cancel_session(user_client: AsyncClient):
+async def test_complete_and_cancel_session(user_client: AsyncClient, db_session):
     create = await user_client.post(
         "/api/v1/capture-sessions",
         json={"title": "Complete me"},
@@ -283,9 +285,14 @@ async def test_complete_and_cancel_session(user_client: AsyncClient):
     assert frame.status_code == 201, frame.text
 
     done = await user_client.post(f"/api/v1/capture-sessions/{session_id}/complete")
-    assert done.status_code == 200, done.text
-    assert done.json()["status"] == "ready"
-    assert done.json()["progress"] == 100
+    assert done.status_code == 400, done.text
+    assert done.json()["error"]["code"] == "CAPTURE_NOT_STITCHABLE"
+    assert done.json()["error"]["details"]["skipped"] == [
+        {"room_id": "r1", "waypoint_id": "w1", "reason": "too_few_frames"}
+    ]
+    assert (await user_client.get(f"/api/v1/capture-sessions/{session_id}")).json()[
+        "status"
+    ] == "capturing"
 
     # cancel another session
     create2 = await user_client.post(
@@ -297,6 +304,7 @@ async def test_complete_and_cancel_session(user_client: AsyncClient):
     cancelled = await user_client.post(f"/api/v1/capture-sessions/{sid2}/cancel")
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
+    assert (await db_session.get(Tour, create2.json()["tour_id"])).deleted_at is not None
 
 
 @pytest.mark.asyncio

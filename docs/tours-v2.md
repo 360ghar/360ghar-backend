@@ -1,8 +1,7 @@
-# 360 Tours v2 backend foundations (WS0)
+# 360 Tours v2 backend
 
-This document describes the backend base of 360 Tours v2: the durable job
-queue, the worker service, the GPU contract, R2 storage, the panorama derive
-and tiles, credits, schema v2, moderation and the media purge.
+Use this reference to build a tour from captured frames or uploaded panoramas.
+It describes the API, job queue, worker, media storage and privacy checks.
 
 - Implementation plan and decision log (`D1`–`D83`, surprises `S1`–`S35`):
   [WS0 plan](superpowers/plans/2026-12-16-tours-v2-ws0-foundations.md).
@@ -10,8 +9,9 @@ and tiles, credits, schema v2, moderation and the media purge.
   (sections "Tour model v2" and "WS0 — Foundations").
 - Request and response shapes: [`docs/openapi.json`](openapi.json).
 
-All new response fields are optional. Clients that do not know them keep
-working.
+Clients can ignore added response fields. When an owner adds an existing
+world, the request must omit `status` or set it to `ready`. Only a build
+job can start a world in another state.
 
 ## New routes
 
@@ -22,9 +22,16 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 |---|---|---|---|
 | GET | `/ai/credits` | Bearer | `TourCreditSummary` (tier, grant, period, balance, usage, costs) |
 | POST | `/tours/{tour_id}/uploads` | Owner | 201 `TourUploadTicket` (presigned PUT or multipart) |
+| POST | `/tours/{tour_id}/uploads/refresh` | Owner | `TourUploadTicket` for the same multipart upload |
 | POST | `/tours/{tour_id}/uploads/complete` | Owner | `TourUploadResult` |
 | POST | `/tours/{tour_id}/uploads/abort` | Owner | 204 |
-| POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its `pano_derive` job) |
+| POST | `/tours/{tour_id}/scenes/from-uploads` | Owner | 202 `SceneBatchDeriveResponse` (1–50 items) |
+| POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its media job) |
+| POST | `/scenes/{scene_id}/preprocess` | Owner | Repeat processing of the stored original |
+| PUT | `/tours/{tour_id}/property` | Owner or admin | `TourPropertyLinkResponse` |
+| POST | `/ai/tours/{tour_id}/assemble` | Owner | 202 `AIJobResponse`, `generate_tour` v2 |
+| PUT | `/tours/{tour_id}/scene-positions` | Owner | Correct positions and update geometry links |
+| POST | `/tours/{tour_id}/scene-positions/confirm` | Owner | Confirm selected positions or all estimates |
 | GET | `/tours/{tour_id}/worlds` | Owner | `CursorPage[TourWorld]` |
 | POST | `/tours/{tour_id}/worlds` | Owner | 201 `TourWorld` |
 | DELETE | `/tours/{tour_id}/worlds/{world_id}` | Owner | 204 |
@@ -41,6 +48,139 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 
 The tours-app deep link (`/tours/create/{propertyId}`, `tours360://create/{propertyId}`)
 is in [deep-linking.md](deep-linking.md), section 3.1.
+
+## P1
+
+See the [implementation plan](superpowers/plans/2026-12-17-tours-v2-p1-stitch-upload-assembly.md)
+and [capture session guide](capture-sessions.md). Sign in for all routes in
+this table. Only the session or tour owner can use the resource unless the
+table gives another role.
+
+| Method | Path under `/api/v1` | Result |
+|---|---|---|
+| POST | `/capture-sessions` | 201. A new or existing draft with `tour_id`, `created_tour` and `capture_meta` |
+| POST | `/capture-sessions/{id}/frames` | 201. Register a frame with one source, including a private `r2_key` |
+| POST | `/capture-sessions/{id}/complete` | Stitch job IDs in `processing.items` and reasons in `processing.skipped` |
+| POST | `/capture-sessions/{id}/cancel` | Cancel pending work and remove unused draft scenes |
+| POST | `/scenes/{scene_id}/stitch` | 202. Calibrated v3 or legacy stitch job |
+| POST | `/tours/{tour_id}/scenes/from-upload` | 202. Scene and image job |
+| POST | `/tours/{tour_id}/scenes/from-uploads` | 202. Results for 1 to 50 uploads, including individual errors |
+| POST | `/scenes/{scene_id}/preprocess` | 202. Process the saved original again |
+| GET, PATCH | `/tours/{tour_id}/location` | Read or correct the map anchor and north |
+| PUT | `/tours/{tour_id}/scene-positions` | Correct positions in metres |
+| POST | `/tours/{tour_id}/scene-positions/confirm` | Confirm positions after review |
+| POST | `/ai/tours/{tour_id}/assemble` | 202. A `generate_tour` job for assembly v2 |
+| PUT | `/tours/{tour_id}/property` | Owner or admin can link or unlink a property |
+
+### Capture and retry
+
+Get consent before capture and upload. Request the GPS fix and compass
+heading once at the start, outside the AR session. A missing fix does not
+block capture. Send the actual mode and tracking source. A calibrated
+stitch requires `capture_mode`. Set it in session `capture_meta` or, for
+a session created without metadata, in the completion body. Individual
+frame metadata keeps its legacy `multi_yaw` default. The server never
+infers the session mode from that value. Legacy `frame_urls` requests
+may omit the mode. Reuse the same `Idempotency-Key` and body after
+a lost tour, session or assembly response. A key with a different body
+returns 409 `IDEMPOTENCY_KEY_CONFLICT`. The receipt stores digests and a
+resource ID. It contains no frames or coordinates. The API allows the
+`Idempotency-Key` header in CORS preflight requests from the configured
+origins. Send only the ticket headers to the storage provider.
+
+Use a `capture_frame` ticket to put a JPEG in private storage. Send the
+key, pose, camera data and exposure to the session. Completing a session
+again returns its existing jobs. Each accepted room and waypoint costs
+five credits. Follow `next_job_id` to the image job before showing a
+public scene. Treat the local preview as private.
+
+If the stitch succeeds and the image job fails, send `{}` to
+`POST /scenes/{scene_id}/preprocess`. Follow the job ID in that response.
+The API reuses the private stitch when the expected scene image still
+matches. A retry costs zero credits. The old image stays in place until
+the new one passes the checks. A new phone image replaces the old crop,
+location and lens metadata. It keeps unrelated owner metadata.
+
+### Calibrated stitching
+
+Each of 2 to 64 calibrated frames needs a camera-to-world unit quaternion
+`{w,x,y,z}`, pixel intrinsics `{fx,fy,cx,cy}` and `[width,height]`. The
+camera looks along −z with +x right and +y up. Send `position_m` in
+metres when available. Describe lens distortion with OpenCV coefficients
+or the iOS lookup table. Use the uploaded grid before EXIF rotation.
+The worker scales intrinsics for the same aspect ratio within 0.5%.
+The legacy request requires 2 to 32 permitted HTTPS `frame_urls`.
+
+The CPU worker undistorts frames and matches overlapping SIFT features.
+Reject a pair without a homography or with rotation error above 3°.
+Refine rotations per component with fixed intrinsics. An unmatched frame
+keeps its seed pose and a flag. Compensate exposure, find seams, blend
+and fill the masked nadir on a cube face. A main component below half
+the frames or a failed equirectangular quality check stops the stitch.
+The job stores the private 8192 × 4096 original by default. It queues
+`pano_preprocess` for blur and derivation with the expected scene image.
+A later image edit takes precedence. A replacement keeps the old image
+until the final write. A new image invalidates the old `assets` and `vr_url`.
+
+### Map anchor and north
+
+The service locks the tour before it writes `tour_locations`. It uses
+the first row by `created_at` then `id`. Capture or EXIF data can fill
+missing values. An owner correction protects the whole row from later
+automatic changes. Send both coordinates as null to clear the public
+marker. Non-owners see only a valid pair rounded to 0.01 degrees
+(roughly one kilometre), plus the heading when valid. The owner's
+precise fix, accuracy and street address stay private.
+The scene list applies the same public field rules to every viewer other
+than the owner. It withholds the original GPS, EXIF, device data,
+processing errors and inactive hotspots.
+
+Yaw zero is at the centre of the panorama. Positive yaw turns right.
+In plan space +y is up. +z is the first scene's forward direction.
+`scenes.heading_deg` is the clockwise plan bearing of a scene's yaw
+zero. `tour_locations.heading_deg` is the true compass bearing of plan
++z. Add these headings modulo 360 to get the scene's compass bearing.
+Plan points use `[x,z]`. Plan north is `(-tour heading) mod 360`.
+
+### Errors and limits
+
+- A session with no usable group gives 400 `CAPTURE_NOT_STITCHABLE`.
+  An unavailable store gives 503 `R2_NOT_CONFIGURED`. Insufficient
+  credits give 402 `QUOTA_EXCEEDED`.
+- Check `UPLOAD_NOT_FOUND`, `UPLOAD_NOT_IN_STORAGE`,
+  `UPLOAD_TYPE_NOT_ALLOWED` and `UPLOAD_LIMIT_EXCEEDED` before retry.
+  For 422 `INSTA360_EXPORT_REQUIRED`, show “Export as 360 photo from the
+  Insta360 app first”. For `NOT_A_PANORAMA`, ask for another image.
+- A missing source gives 409 `SCENE_HAS_NO_ORIGINAL`. Wait for image
+  jobs on `SCENES_PROCESSING` or `SCENE_NOT_READY`. A changed scene can
+  fail a running job with `SCENE_IMAGE_REPLACED`.
+- Check failed job messages for `FRAME_GEOMETRY_MISMATCH`,
+  `STITCH_QUALITY_FAILED`, `PRIVACY_UNAVAILABLE` and the intake codes.
+- Handle `PROPERTY_NOT_FOUND` and `PROPERTY_OWNERSHIP_REQUIRED` before
+  saving a link. Admin `user_id` inputs outside 1 to 2147483647 give
+  422 `VALIDATION_ERROR`.
+- The per-IP limits are 10 completions, 10 batches, 30 preprocess
+  requests and 3 assemblies per minute. Assembly also has a limit
+  of 20 per hour.
+
+### Capture and scene settings
+
+| Setting | Default | Use |
+|---|---|---|
+| `TOUR_STITCH_V3_WIDTH` | 8192 | Even width of the equirectangular image in pixels |
+| `TOUR_STITCH_V3_MAX_FRAMES` | 64 | Maximum number of images in a calibrated stitch |
+| `TOUR_INPAINT_PROVIDER` | `opencv` | Fill a masked patch on the nadir face. The `lama` slot needs a provider. |
+| `TOUR_PRIVACY_DETECTOR` | `cpu` | Detect faces and plates. Other values are `egoblur`, `fake` and `disabled`. |
+| `TOUR_FACE_DETECTOR_MODEL_PATH` | Empty | YuNet ONNX file. The worker image sets the path. Missing weights stop required blur. |
+| `TOUR_DEPTH_PROVIDER` | `disabled` | Optional `da2` provider or `fake` for tests |
+| `TOUR_POSE_PROVIDER` | `disabled` | Optional `panovggt` provider or `fake` for tests |
+| `TOUR_CAMERA_HEIGHT_M` | 1.5 | Reference camera height in metres for scale |
+
+Use fakes only in tests. The M5 device gate, worker timing on Railway,
+111-property evaluation and the LaMa, EgoBlur, DA-2 and PanoVGGT slots
+are NOT-RUN. They need hardware, source data or an approved provider.
+Inspect privacy results before release. A CPU detector can miss a face
+or plate and can blur unrelated detail.
 
 ## Job queue (`ai_jobs`)
 
@@ -176,8 +316,10 @@ when `app.services.tour_ai` is imported, so the API reads the queue and
 | `analyze_scene`, `generate_description`, `suggest_hotspots`, `analyze_floor_plan` | cpu | 3 | 600 s |
 | `panorama_stitch` | cpu | 3 | 900 s |
 | `pano_derive` | cpu | 3 | 1800 s |
+| `pano_preprocess` | cpu | 3 | 2400 s |
 | `tour_media_purge` | cpu | 3 | 1800 s |
-| `pano_stitch_v3`, `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint` | gpu | 2 | 300 s (submit only; GPU time limit is `GPU_JOB_TIMEOUT_S`) |
+| `pano_stitch_v3` | cpu | 2 | 1800 s |
+| `floorplan_build`, `floorplan_render`, `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint` | gpu | 2 | 300 s (submit only; GPU time limit is `GPU_JOB_TIMEOUT_S`) |
 
 The tour AI handlers call the existing runners with the payload as keyword
 arguments. A payload that does not fit the runner fails without retry. A
@@ -186,7 +328,7 @@ row above), so for these types the attempts count only a handler timeout, a
 lost lease or a worker crash. The AI provider retries transient HTTP errors
 inside one attempt.
 
-`pano_derive` and `tour_media_purge` do not use runners. Their handlers raise
+`pano_stitch_v3`, `pano_preprocess`, `pano_derive` and `tour_media_purge` use direct handlers. Their handlers raise
 the error, and the worker records it and retries the job up to the attempts
 above. `NonRetryableJobError` (for example a bad payload or a deleted tour)
 fails the job without retry.
@@ -215,16 +357,34 @@ the GPU sweep. It never builds the FastAPI app or its lifespan. Code:
   env or that env file. When neither sets them, it uses `1` and `12`.
 - The worker refuses to start when the background pool is smaller than
   `WORKER_CONCURRENCY`, or when `WORKER_QUEUES` names an unknown queue.
-- At start the worker waits for the queue columns (`ai_jobs.queue`,
-  `payload`, `lease_until`). While a column is missing, it logs a warning and
+- Before recovery or job claims, the worker waits for the queue columns
+  (`ai_jobs.queue`, `payload`, `lease_until`) and the publication columns on
+  `tours` (`generated_media`, `release_generation`, `release_manifest`,
+  `reviewed_digest`, `purge_recheck_at`). If a column is missing, it logs a warning and
   waits 5 s, doubling up to `WORKER_SCHEMA_WAIT_MAX_S` (60 s). It does not
   exit, so it does not restart-loop before the API migration has run.
 - On SIGTERM or SIGINT the worker stops claiming, waits
   `WORKER_SHUTDOWN_GRACE_S` (25 s), and then releases the jobs that still run
   (`pending`, `attempts − 1`, `run_after = now()`).
-- `pano_derive` runs one at a time per process (memory limit), whatever the
+- `pano_preprocess` and `pano_derive` share one slot per process (memory limit), whatever the
   concurrency is.
 - Sentry uses the tag `service=worker`.
+
+### Image memory
+
+One calibrated stitch and one preprocess or derive can overlap in the
+same process. Plan memory for both when `WORKER_CONCURRENCY` is 2.
+Local Linux tests on synthetic inputs gave the following results.
+
+| Operation | Input and output | Elapsed | Peak resident memory |
+|---|---|---|---|
+| Stitch replay | 25 frames at 12 MP to 8192 × 4096 | 68 s including startup | 3170 MiB |
+| Preprocessing | 16384 × 8192 with CPU blur and level | 18.1 s | 2554 MiB |
+
+Actual memory varies with image size and content. The frame reader
+limits one frame to 50 million pixels and a batch to 800 million pixels.
+Check the worker with representative captures before increasing any
+limit. The hosted load test is NOT-RUN.
 
 ### Worker settings
 
@@ -348,16 +508,22 @@ open item; it needs project access and was not run.
 
 ### Deploy order
 
+Before a backend merge, run
+`uv run python scripts/run_supabase_migrations.py --dry-run --env .env.dev`
+from the review branch. Check the list of pending files against the diff.
+The preview uses a read-only transaction. A new database keeps its empty
+schema. A database with users and no baseline record still fails the check.
+
 After the queue change, the API only enqueues tour AI jobs. No job runs until
 the worker service exists.
 
 1. Deploy the API release that has the queue. Its pre-deploy command
    (`scripts/run_supabase_migrations.py`, a `web` service setting) adds the
-   queue columns before the new API starts. A failed migration fails the
+   queue and publication columns before the new API starts. A failed migration fails the
    deploy, and the old deployment stays live.
 2. Create the worker service (steps above) and deploy the same commit with
    that API release. A worker that starts before the migration waits for the
-   queue columns.
+   queue and publication columns.
 3. Jobs that the new API enqueues before the worker runs stay `pending` and
    run when the worker starts. Rows that an old API process wrote during the
    rolling deploy have no payload; recovery fails them after
@@ -429,7 +595,7 @@ Code: [`app/services/tour_credits/`](../app/services/tour_credits/). Tables:
 | `floorplan_render` | 30 |
 | `video_to_tour` | 60 |
 | `video_to_world` | 100 |
-| `pano_derive`, `tour_media_purge` | 0 |
+| `pano_derive`, `pano_preprocess`, `tour_media_purge` | 0 |
 
 `GET /api/v1/ai/credits` returns the costs with the summary.
 
@@ -509,7 +675,7 @@ t/{prefix}/scenes/{scene_id}/{rev}/tiles/{level}/{col}_{row}.jpg
 t/{prefix}/worlds/{world_id}/{name}
 ```
 
-`rev` is the first 12 hex characters of the `pano_derive` job id. A new
+`rev` is the first 12 hex characters of the media job id. A new
 derive writes a new folder, so cached files never go stale.
 
 ### Uploads
@@ -523,18 +689,23 @@ The API never handles the file bytes.
    - A larger file gets a multipart upload with 64 MiB parts. The ticket has
      every part URL (6 h).
 2. The client sends the bytes. For multipart, it reads the `ETag` header of
-   each part response.
+   each part response. Keep the key, upload ID, size, type, part numbers
+   and ETags. To resume, send `{key, multipart_upload_id, content_type, size_bytes}`
+   to `POST /tours/{tour_id}/uploads/refresh`. Upload only the missing parts.
+   Discard expired URLs.
 3. `POST /tours/{tour_id}/uploads/complete` with `{key, multipart_upload_id?, parts?}`.
    The server reads the object (HEAD) and checks the size and type again. An
    object over the limits is deleted (422). A missing object gives 409
    `UPLOAD_NOT_IN_STORAGE`. A key outside this tour gives 404
    `UPLOAD_NOT_FOUND`. A repeat call after success gives 200.
 4. To stop, `POST /tours/{tour_id}/uploads/abort` with `{key, multipart_upload_id?}`
-   (204). It aborts the multipart upload and deletes the object.
+   (204). The server aborts the multipart upload and removes the object.
+   A reference from a scene, a capture frame or an active media job gives
+   409 `UPLOAD_IN_USE`. This includes copies that share the source file.
 
 | Kind | Max size | Content types |
 |---|---|---|
-| `pano_original` | 200 MiB | `image/jpeg`, `image/png`, `image/webp`. No HEIC: convert HEIC to JPEG on the device. |
+| `pano_original` | 200 MiB | `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`. |
 | `video` | 4 GiB | `video/mp4`, `video/quicktime` |
 | `capture_log` | 500 MiB | `application/zip`, `application/x-zip-compressed` |
 | `floor_plan` | 50 MiB | JPEG, PNG, WebP, GIF, HEIC, HEIF, AVIF, TIFF, BMP, PDF. No SVG. |
@@ -587,33 +758,60 @@ After a change to the public bucket rules on a custom domain, purge the CDN
 cache so cached files get the new headers. R2 sends no CORS headers on an
 expired presigned URL response.
 
-## Full-resolution panoramas (`pano_derive`)
+## Full-resolution panoramas (`pano_preprocess` and `pano_derive`)
 
-Code: [`app/services/tour_media/derive.py`](../app/services/tour_media/derive.py).
+[Intake](../app/services/tour_media/intake_service.py) reads up to 256 KiB
+from the private file. [The worker](../app/services/tour_media/derive.py)
+checks the full image again. A raw `.insp` or `.insv` file or a pair of
+fisheye images gives `INSTA360_EXPORT_REQUIRED`. Export as a 360 photo from
+the Insta360 app first.
+
+For a folder, send `{items: [ … ]}` to `POST /tours/{tour_id}/scenes/from-uploads`.
+Each item has the same fields as the single request. Each response item has
+an index, the original key, and either a scene and job or an error with a code
+and message. A file error does not roll back other files. Reuse the original
+key on retry. A lock on the tour protects scene order and returns the existing
+scene and job for a key that is still attached.
 
 1. Upload the original as `pano_original` (above).
-2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
+2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, preprocess?, filename?, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
    - The key must be a `pano_original` of this tour that exists (404
      `UPLOAD_NOT_FOUND`, 409 `UPLOAD_NOT_IN_STORAGE`).
    - The route creates the scene with `image_url = ""`, `is_processed=false`
-     and `assets.original`, and enqueues `pano_derive` (0 credits). It
-     returns 202 with the scene and the job.
+     and `assets.original`, and queues `pano_preprocess` (0 credits). Set all steps
+     to off for `pano_derive`. The route returns 202 with the scene and the job.
    - When the body has no `provenance`, the scene stores `null`. The server
      never guesses `camera_360`. Clients send the provenance that they know.
-3. The worker derive:
-   - reads the original (at most 200 MiB) and checks it: JPEG, PNG or WebP,
-     2:1 within 0.02, width at most 16384, pixels at most 16384 × 8192.
-     Another shape fails without retry;
-   - makes the Cloudinary web variant (4096 px WebP) and thumbnail (512 px);
-   - writes the VR texture (`vr.jpg`, width `min(8192, source width)`, JPEG
-     quality 88) and the tiles to the public bucket;
-   - writes `image_url`, `thumbnail_url`, `vr_url`, `is_processed=true` and
+3. The worker reads at most 200 MiB and checks the decoded image.
+   - Accept JPEG, PNG, WebP or HEIF. The limit is 16384 × 8192 pixels.
+     A full panorama has an aspect ratio within 0.02 of 2 and a width of at
+     most 16384. A narrower image needs a valid GPano crop.
+   - GPano crop bounds give exact coverage. A wider photo without bounds
+     uses an estimated 65° vertical field of view. The owner gets the angles
+     in `capture_meta`. Viewers get `assets.coverage`. The VR texture has black
+     padding outside the crop. The worker skips tiles for a crop.
+   - EXIF coordinates set `scene_metadata.gps` and fill missing location
+     fields. Owner corrections take precedence. GPano compass heading stays
+     in `capture_meta`.
+   - Make the Cloudinary web variant (4096 px WebP) and thumbnail (512 px).
+   - Write the VR texture (`vr.jpg`, width `min(8192, source width)`, JPEG
+     quality 88) and the tiles to the public bucket.
+   - Write `image_url`, `thumbnail_url`, `vr_url`, `is_processed=true` and
      `assets` (`original`, `web`, `vr`, `tiles`).
 4. Follow the job on `/ws/jobs/{job_id}`.
 
-A failed, cancelled or timed-out derive leaves `image_url = ""`. There is no
-re-derive route: delete the scene and call `from-upload` again with the same
-key. Existing scenes keep their URLs.
+A failed derive leaves a new scene empty. The owner can inspect
+`processing_error` and repeat the job with `POST /scenes/{scene_id}/preprocess`.
+Send `ScenePreprocessOptions` in the body. The API takes the key from the scene.
+A missing original gives 409 `SCENE_HAS_NO_ORIGINAL`. The owner can also
+repeat a job on a ready scene. Its old image stays in place until the new
+job succeeds.
+
+If the response is lost, repeat the request with the same options. For the
+same gallery original and current scene image, the API returns the active
+job while it is pending or processing. A change to these options returns
+409 `SCENES_PROCESSING`. Wait for the job to finish before changing the
+options. After a job ends, an explicit request starts a new job.
 
 A new image sets `thumbnail_url`, `assets` and `vr_url` to `null`, because
 they were made from the old image: a `PATCH /scenes/{scene_id}` that changes
@@ -626,6 +824,39 @@ purge.
 `SCENE_ORIGINAL`, `SCENE_WEB`, `GENERIC_UPLOAD`) is now cut to 4096 px, not
 2048 px. Other folders keep their bound.
 
+### Process a scene before delivery
+
+The worker reads and classifies the private original once. It applies
+these steps before creating the web image, VR texture and tiles.
+
+1. Level a full panorama. Use GPano pitch and roll if present. Otherwise
+   use vertical lines when the estimate has confidence of 0.6 or more.
+   Ignore tilts below 0.3° or above 15°. A phone stitch skips this step.
+2. Blur faces and licence plates by default. `TOUR_PRIVACY_DETECTOR=cpu`
+   uses YuNet and an OpenCV plate detector on 14 perspective views.
+   A partial scene uses overlapping crops. The Docker image pins the
+   YuNet weights and MIT licence by SHA-256. A local worker needs the
+   same weights at `TOUR_FACE_DETECTOR_MODEL_PATH`. If required detection
+   fails, the job stops with `PRIVACY_UNAVAILABLE` before it writes a photo.
+   The detector can miss subjects or blur signs and repeated patterns.
+   Check each result before publishing. Only an explicit `blur=false`
+   disables this step. The report records the reason and counts.
+3. To cover the tripod, choose `nadir=inpaint` or `nadir=logo` and a radius
+   from 5° to 45°. Supply `nadir_logo_url` on an allowed HTTPS host for a
+   logo. The default is `none`. The patch writes `assets.fill_mask_url`.
+   The mask is a binary 8-bit grayscale PNG at a quarter of the width
+   and height of the VR texture.
+4. Request depth by default. `TOUR_DEPTH_PROVIDER=disabled` records
+   `not_run`. A metric provider writes `assets.depth_url` as a 16-bit PNG
+   of 1024 × 512 pixels in millimetres. Zero means unknown. The worker can scale relative
+   depth with the floor and `TOUR_CAMERA_HEIGHT_M` (1.5 m). A partial
+   panorama skips level, nadir and depth.
+
+The report is in `capture_meta.preprocess`. `pano_preprocess` returns the
+report and a nested `derive` result. A copy of an unfinished scene runs
+`pano_derive` with the same privacy checks. EgoBlur and Depth Anything V2
+are provider slots. Tests can use local fakes.
+
 ### Scene readiness
 
 A scene is ready when `image_url != ""`.
@@ -636,6 +867,105 @@ A scene is ready when `image_url != ""`.
 - `analyze_scene`, `generate_description` and `suggest_hotspots` on a scene
   that is not ready give 409 `SCENE_NOT_READY` before the enqueue, so no
   credits are reserved.
+
+## Assemble a tour from ready scenes
+
+Send `POST /ai/tours/{tour_id}/assemble` with an empty JSON object for
+default options. The CPU job reserves 10 credits once. Reuse the same
+`Idempotency-Key` and options after response loss. A different request
+with the same key gives 409 `IDEMPOTENCY_KEY_CONFLICT`. The older form
+`POST /ai/tours/generate` still uses v1 unless `assembly=v2` is supplied.
+
+Both algorithms use the same private intake, including requests that omit
+`assembly`. They accept 1 to 50 JPEG, PNG, WebP, HEIC or HEIF panoramas
+up to 200 MiB in total. R2 must be configured. Originals go into the
+private folder of the new tour. Reuse the same `Idempotency-Key` with the
+same ordered files and options on retries.
+The server adds a delayed purge before the first write. If the process
+stops, the purge can remove abandoned uploads after 24 hours. The
+transaction that saves the draft, image jobs and credit reserve also
+removes this purge. A normal upload failure triggers immediate cleanup.
+
+Each image runs the default privacy checks before publication. The
+generation job waits for all of these jobs without spending attempts.
+Both algorithms lock the tour and reload the scenes, original keys and
+processed web URLs before vision starts. They release the locks before
+storage and AI calls, then recheck the same inputs under lock before
+saving output. A failed, added, removed, replaced or reordered input
+stops generation and refunds the 10 credits. The draft stays available
+to the owner for repair.
+Cancelling generation leaves the separate image jobs in the draft.
+Use the presigned uploader for larger batches or resumable transfers.
+On the v2 form, set `spatial=false` to disable doorway detection. Then
+`suggest_hotspots=true` adds links in scene order. With both options off,
+the worker adds no links. The result lists the IDs it saved and includes
+the current owner tour fields, including the listing and share code.
+
+An empty scene with an open stitch, preprocess or derive job gives
+409 `SCENES_PROCESSING` with `details.scene_ids`. The owner can send
+`skip_processing_scenes=true`. With no ready scenes, the response is
+409 `SCENE_NOT_READY`. A cancelled job or failed scene does not block
+the remaining images. The result includes `assembly.skipped_scenes`
+with reasons `processing`, `failed` or `not_ready`.
+
+The worker reads the web variant without redirects. It stops the
+download above 25 MiB and checks that the image decodes before it sends
+the variant to Agnes. For a partial image, the worker maps doorway
+fractions into its covered angles. It skips full-sphere refinement on
+that image and keeps navigation links inside the visible crop. It assigns room types and
+unique room keys. It fills missing titles by default. To fill missing
+descriptions, set `generate_descriptions=true`. Use `language` for the
+output language. The owner can turn off `generate_titles`, `positions`,
+`hotspots`, `plan` or `replace_ai_hotspots`.
+
+`TOUR_POSE_PROVIDER=disabled` uses the AI doorway graph. `panovggt` is
+a deployment slot and `fake` is for local tests. With poses, the worker
+uses metric floor depth or a 1.5 m camera height to scale the layout.
+Confirmed positions anchor the other cameras. The worker makes two-way
+links from a spanning tree and nearby pairs. New geometry has up to four
+neighbours per scene. A relink keeps manual and legacy hotspots. Moving
+or retargeting a link makes it manual. A title change leaves its source
+unchanged.
+
+Position coordinates are metres. The y axis points up. Plan heading 0°
+points along +z, and 90° points along +x. For a scene, `heading_deg` is
+the plan bearing of panorama yaw 0. Add the tour heading for the compass
+bearing. A plan uses [x, z] pairs. Its north bearing is the negative tour
+heading modulo 360.
+
+With depth, floor 0 can have a `plan_models` row with `source=panoramas`
+and `verified=false`. The worker keeps verified plans and plans from
+other sources. Show estimates for review. The owner can correct up to
+200 positions in `items` with `scene_id`, `x`, `y`, `z` and optional
+`heading_deg` and `floor_index`. A correction confirms that position.
+Set `recompute_hotspots=false` to leave geometry links in place. Send
+`scene_ids` to the confirmation route or omit the field to confirm all
+positions. Confirm the plan separately.
+
+## Link a property
+
+Send `PUT /tours/{tour_id}/property` with `{"property_id":123}`. An
+owner must own both records. An administrator can link any live tour
+to any existing property. Send `{"property_id":null}` to unlink.
+A missing or foreign tour gives 404 `TOUR_NOT_FOUND`. A missing property
+gives 404 `PROPERTY_NOT_FOUND`. A different property owner gives
+403 `PROPERTY_OWNERSHIP_REQUIRED`. The P1 route sets `tours.property_id`.
+
+## Evaluate assembly
+
+Use `uv run python scripts/eval_tour_assembly.py --provider fake --out /tmp/tour-eval`
+for a local smoke check. Supply `--seed-dir` to use a folder other than
+`seed_data/hardcoded/properties`. `--limit 20` uses the first 20 properties
+in path order. A missing folder produces a `NOT-RUN` message. The script
+writes `summary.json` and one line per property in `rows.jsonl`.
+
+The script gets labels from scene ids in `tour.json`. It omits unknown
+ids from room accuracy. It counts a navigation link once in either
+direction. Scores use total correct labels and links across all evaluated
+properties. A zero denominator gives null. The fixed local provider and
+fake poses only test the pipeline. `--provider agnes` sends web images
+to the configured model and checks the doorway graph. Get approval and
+check image consent before a live run.
 
 ## Tiles layout and Photo Sphere Viewer mapping
 
@@ -697,7 +1027,8 @@ limits:   {timeout_s, max_video_s: 600, max_input_bytes: 4294967296, max_plan_ro
 callback: {url, signature_header: "X-Tours-GPU-Signature"}
 ```
 
-`job_type` is one of `pano_stitch_v3`, `floorplan_build`, `floorplan_render`,
+The contract still accepts `pano_stitch_v3`. The worker runs that job on
+the CPU queue. GPU dispatch accepts `floorplan_build`, `floorplan_render`,
 `video_to_tour`, `video_to_world`, `depth`, `blur`, `inpaint`. Inputs must be
 files of the job's tour. Signed URLs are valid for the GPU timeout + 1 h.
 
@@ -746,8 +1077,11 @@ output key must be `t/{prefix}/jobs/{job_id}/{name}`. The job stores
    - success gives 200 `GpuEventAck {job_id, status, applied}`. A duplicate
      event, an event for a final job and an event for a retried (`pending`)
      job change nothing (`applied=false`);
-   - `completed` stores `gpu_seconds` and `gpu_cost_usd` and completes the
-     job; `failed` fails it, with retry when `error.retryable` is true;
+   - `completed` stores the reported GPU time and optional provider cost.
+     A versioned job checks the output keys, sizes and content types. It locks
+     the draft and corresponding world, checks the plan revision if present,
+     then commits the world, scenes and completed job together. A failed
+     event can trigger one retry when `error.retryable` is true.
    - rate limit 600 calls a minute per IP.
 3. The worker sweep (every recovery tick, when the worker claims `gpu`) polls
    rows past `lease_until` or unchanged for 600 s. Past the deadline it
@@ -766,31 +1100,41 @@ output key must be `t/{prefix}/jobs/{job_id}/{name}`. The job stores
   `GPU_WEBHOOK_SECRET`, else 503 `GPU_NOT_CONFIGURED`. The callback base URL is
   `GPU_CALLBACK_BASE_URL` or `PUBLIC_BASE_URL`. The live check is NOT-RUN.
 
-No GPU job type does work yet. Every slot of the GPU worker returns
-`not_implemented` (`retryable: false`), the job fails and the credits come
-back. No route enqueues a GPU job yet.
+The owner route `POST /api/v1/tours/{tour_id}/builds` creates a pending
+world and an AI job in one transaction. A versioned `floorplan_build`
+includes rendering. A versioned `video_to_world` includes keyframe
+extraction for indoor tours. Massing runs on the CPU queue. The other
+GPU handler slots remain unavailable unless the worker explicitly
+supports the job family and payload version.
+
+The API signs the dispatch attempt. Modal reserves each call before it
+starts work. A second paid call requires a newer attempt and a matching
+terminal failure marked retryable. Check an ambiguous reservation before
+resubmitting. If the final webhook fails, the Modal function still returns
+the event for the worker sweep to recover. See the
+[GPU worker guide](../workers/gpu/README.md) for image checks, device
+requirements and output formats. Live GPU compatibility and cost remain
+unverified.
 
 ### World providers
 
-[`app/services/tour_ai/world_providers/`](../app/services/tour_ai/world_providers/)
-has the `WorldProvider` protocol, `SelfHostedProvider` and `AtlasProvider`.
-`WORLD_PROVIDER` selects one (`self_hosted` default).
-
-- `SelfHostedProvider` maps (video, splat) and (video, mesh) to
-  `video_to_world`, and (floor_plan, dollhouse or massing) to
-  `floorplan_build`. It creates a `pending` world and its gpu job in one
-  transaction. The world row has `job_id` in that commit, so a worker that
-  ends the job at once still finds the world.
-- `AtlasProvider` raises 503 `WORLD_PROVIDER_NOT_CONFIGURED`.
-- When the job ends `failed` or `cancelled`, the world becomes `failed`.
-- No route starts a world build yet.
+The versioned builds route selects its own CPU or GPU job. The
+[world provider interface](../app/services/tour_ai/world_providers/)
+also exposes `SelfHostedProvider` and `AtlasProvider`. The separate
+`POST /api/v1/tours/{tour_id}/atlas` route accepts perspective stills.
+It returns 503 `WORLD_PROVIDER_NOT_CONFIGURED` without the Atlas
+selection, key and paid training opt-out. Configure the download host
+allowlist before enabling paid calls. The worker checks it before a
+remote asset download. A failed or cancelled build marks its pending
+world failed.
 
 ## Schema v2
 
 Migrations: `supabase/migrations/20261216000000_tours_v2_schema.sql` and
 `20261216000100_tours_v2_queue_and_credits.sql`; for P1,
 `20261217000000_plan_model_source_panoramas.sql` and
-`20261217000100_tours_v2_p1_capture_and_location.sql`. All changes are additive.
+`20261217000100_tours_v2_p1_capture_and_location.sql` shipped with P0.
+P1 adds `20261217000200_tour_request_keys.sql`. All changes are additive.
 
 | Table | New columns or table |
 |---|---|
@@ -798,8 +1142,9 @@ Migrations: `supabase/migrations/20261216000000_tours_v2_schema.sql` and
 | `tours` | `source_mode`, `storage_prefix`, `moderation_status` (default `none`), `moderation_note`, `moderated_by`, `moderated_at` |
 | `hotspots` | `auto_source` |
 | `tour_locations` | `heading_deg`. P1: `source` (`TourLocationSource`), `accuracy_m`, `heading_accuracy_deg`. There is no unique index on `tour_id`; the service keeps one row per tour. |
-| `capture_sessions` (P1) | `capture_meta` (JSON client data, at most 16 KB), `processing` (JSON server data of complete), `created_tour` (default `false`). The session API does not return `capture_meta` yet (P1 Task 5). |
-| `capture_frames` (P1) | `r2_key` (private R2 key of a `capture_frame` upload). The frame API does not accept it yet (P1 Task 5). |
+| `capture_sessions` (P1) | `capture_meta` (at most 7800 UTF-8 bytes together with `device_info` on create), `processing` (JSON server data of complete), `created_tour` (default `false`). The owner receives `capture_meta`. |
+| `capture_frames` (P1) | `r2_key` (private R2 key of a `capture_frame` upload). Use exactly one source. |
+| `tour_request_keys` | Retry receipts keyed by `user_id`, `scope` and `key_hash`. Each holds `request_hash`, `resource_id` and `created_at`. |
 | `tour_worlds` (new) | `kind`, `format`, `url`, `transform_4x4` (16 numbers, row-major), `geo_anchor`, `splat_count`, `provenance`, `status`, `job_id` |
 | `plan_models` (new) | `floor_index`, `floor_plan_id`, `source`, `plan` (JSON `tours360.plan-model/1`), `verified`, `verified_by`, `verified_at`; one row per tour and floor |
 | `ai_jobs` | the [queue columns](#queue-columns) |
@@ -837,7 +1182,12 @@ Response rules:
   a client value; the server never fills it.
 - A position written with `estimated=false` is confirmed by a person.
 - `duplicate_tour` copies the v2 scene and hotspot fields, `vr_url` and
-  `source_mode`. It does not copy `storage_prefix` or the moderation state.
+  `source_mode`. Each unfinished copy has a zero-credit `pano_derive` job
+  and its own output prefix. The copy keeps an independent record of an
+  owner correction or a cleared map pin. A pending job waits for the original stitch.
+  A cancelled or failed stitch gives the copy `SOURCE_STITCH_FAILED`. The
+  [copy service](../app/services/tour_media/copies.py) checks the owner of the
+  original on each attempt. The copy starts with a new moderation state.
   A tour that moderation flagged or rejected gives 409
   `TOUR_UNDER_MODERATION` (`details.moderation_status`), so a copy cannot
   make hidden content public again.
@@ -852,6 +1202,8 @@ The server sets `auto_source`; no request body accepts it. Clients show
 | `POST /scenes/{scene_id}/hotspots` (owner) | `manual` |
 | Owner applies AI suggestions; AI tour plan and spatial connect | `llm` |
 | Sequential fallback links at yaw 0 | `geometry` |
+| Generated phone and 360 video navigation links | `geometry`. Correcting a scene position or heading updates both directions unless the owner has moved the marker. |
+| Links through floor-plan doorways | `null`. Keep the doorway bearing when the owner moves a room marker. |
 | `PATCH /hotspots/{id}` with `position` or `target_scene_id`, or `PUT /hotspots/{id}/position` (the confirm action) | `manual` |
 | `PATCH` of other fields only | unchanged |
 | `duplicate_tour` | copied |
@@ -882,7 +1234,12 @@ scene (`image_url != ""`) or at least one `ready` world. Otherwise it gives
   1000 m; every `opening.wall_id` names a wall). Each `PUT` sets
   `verified=false`; `confirm` sets it to `true`. A `floor_plan_id` of another
   tour gives 422 `FLOOR_PLAN_NOT_IN_TOUR`. A missing model gives 404
-  `PLAN_MODEL_NOT_FOUND`.
+  `PLAN_MODEL_NOT_FOUND`. On confirmation, pass the plan's exact `updated_at`
+  string as the optional `expected_updated_at` query parameter. Preserve the
+  timezone and fractional seconds. The server checks it under the plan row
+  lock and returns 409 `PLAN_MODEL_CHANGED` if the plan has changed. Fetch
+  the latest plan and ask the owner to review it again. Omitting the parameter
+  keeps the original behavior of confirming the current plan.
 
 ## Moderation
 
@@ -957,20 +1314,40 @@ Rules:
   retries, or `cancelled`), so media can remain.
 - The user cannot cancel the purge, and `/ws/user` sends no notice for it.
   `GET /ai/jobs` lists it.
-- Media jobs that are still running: `pano_derive` checks the tour before
-  and when it writes the scene. A panorama stitch and the scene thumbnail
-  step lock the tour row (`FOR SHARE`) when they write the scene. When the
-  tour was deleted first, they delete their new file and write nothing; when
-  they write first, the delete waits and the purge then deletes their file.
+- A stitch, preprocess or derive worker schedules a separate purge before
+  it writes files. It removes this job under the live tour lock after all
+  writes stop. If the tour was deleted during a write, the job runs as
+  soon as the worker finishes. This also covers a write that saved a file
+  but returned a timeout. If the worker stops unexpectedly, the job runs
+  after 24 hours. It checks for a live tour and live copies before deletion.
+  A cancelled R2 write waits for its storage thread to finish.
+- The older stitch and thumbnail steps check the tour under a shared
+  lock when they write the scene. They discard a new file if the tour was
+  deleted. If they write first, the delete waits for their transaction.
+
+- A successful R2 purge that started within 24 hours of deletion schedules
+  one more pass at the end of that window. The worker checks both buckets
+  and open multipart uploads again. This covers previously signed PUTs
+  (15 minutes), GPU output URLs (up to 5 hours), multipart parts (6 hours)
+  and transfers that finish within 24 hours of deletion. Shared media
+  retains the same live-copy guard. Monitor failed jobs and transfers
+  that exceed this window. The sweep depends on a running CPU worker.
 
 Limits (open items in the plan):
 
 - Account deletion does not purge the user's tours yet.
 - Wizard uploads (`uploads/{user_id}`) and media library rows are not purged.
-- A single-PUT URL lives 15 min. A file sent with a URL issued just before the
-  delete can arrive after the purge and stays in R2.
 - When two tours that use each other's media are deleted within seconds, a
   skipped part can stay.
+
+### Disclosure on public share previews
+
+Both `/share/tours/{tour_id}` and `/v/{code}` label ready plan renders as
+“AI visualisation — artist’s impression” in the page, Open Graph and Twitter
+metadata. This includes recipient links and a mixed tour that starts on a
+photograph. Generated and edited imagery keeps its own label. A pending
+upload or a pending world cannot add a disclosure. World URLs stay out of
+these previews. The visibility, moderation and redirect checks still apply.
 
 ## Configuration
 
@@ -1006,3 +1383,104 @@ uploads, bucket CORS, the `media.360ghar.com` domain), live Cloudinary upload
 and delete, the Railway worker service and its deploy, hosted Supabase
 migrations, deep links on devices, live Agnes calls, and the browser render of
 the tiles. The plan lists each one with its reason.
+
+## Phase 2 publication and revocation
+
+### Cutover
+
+Apply migration `20261218000000_tour_publication.sql` before deploying web and worker. Drain old writers and cached public responses. Keep `TOUR_RELEASE_MODE=blocked` during the rollout. Set `PUBLIC_BASE_URL` to the API origin. Disable anonymous reads of both storage buckets, including custom-domain and development endpoints, invalidate previously cached renditions and test old URLs anonymously. Keep `R2_PUBLIC_BASE_URL` as the logical rendition prefix. Only then set `TOUR_MEDIA_ORIGIN_LOCKED=true` on both processes. Verify the vision provider and explicit moderation path before setting `TOUR_RELEASE_MODE=review_required`. Test publication, unpublish, rejection and republish against disposable owned media before launch. Roll back by blocking new releases and keeping origins locked.
+
+External URLs require managed re-upload. Neither app revocation nor a database migration retracts third-party assets, downloaded copies, old public CDN links or an in-flight transfer. Retire historical Cloudinary URLs at the origin and invalidate caches separately. Existing production tours lacking a release need review and republishing. A new deployment should prepare this migration before traffic moves.
+
+### Behavior
+
+Publishing a managed panorama sends only its web rendition to vision review. A timeout or malformed result blocks publication. Any draft with a ready world requires human approval of the current media, even when panoramas are present. Re-upload external world assets to managed storage before review. Admin clients GET `/admin/tours/{id}/preview` and submit its `review_revision` as `expected_review_revision` with approval. Refresh the preview on 409. The owner publishes the approved draft. Authenticated preview requests require a bearer token, including media requests. The public stream checks publication, visibility, moderation, manifest and generation on every request. It accepts one byte range. Unpublish retires that generation. Republish creates a new one. A copied tour has its own release even when the objects are shared. A published public tour replaces a managed gallery selection until the next explicit selection. External gallery URLs remain untouched.
+
+The recipient link API uses an opaque code and a per-tour request UUID. Count a matching session start once per link and session digest. A link is attribution, never an authorization credential. Optional tour IDs on lead, booking and visit requests are checked against the current property. The public minimap strips measurements and provenance not in the viewer allowlist. The verified capture signal stays false until there is trusted evidence.
+
+Run `pytest tests/api/test_publication_v2.py tests/integration/tour_queue/test_publication_races.py tests/unit/services/tour_media/test_purge.py` against a disposable local database. These tests simulate the provider and storage. They cannot verify deployed origin ACLs, purge propagation or provider safety.
+
+## Building a draft in Phases 3 to 5
+
+The routes below use the authenticated owner and the `/api/v1/tours/{tour_id}` prefix. Clients must keep the same `Idempotency-Key` for retries of the same build, Atlas or staging request. Plan parse and confirmation also accept this key. A replay must still match the stored upload version, owner and current plan. Retry PLAN_PARSE_RUNNING with the same key. Review the current drawing again after PLAN_MODEL_CHANGED. Use a new key for changed input. Refresh the job and tour before showing the result. Run the API and worker with the same contract.
+
+| Route | Accepted input and effect |
+| --- | --- |
+| POST `/plan-model/parse` | Use a stored plan drawing or RoomPlan JSON. Pass the current floor revision when replacing a plan. Parsing reserves a CPU job and returns the model. Check dimensions, openings and scale before confirmation. |
+| POST `/floor-plans/{floor_plan_id}/analyze` | Match the floor image to rooms with the existing analysis worker. |
+| POST `/builds` | A dollhouse needs the confirmed plan timestamp, style and daylight. Massing needs an anchor, floor count and zero-based selected floor. Draw a local polygon in metres if OpenStreetMap has no footprint. The map job requests nearby buildings and roads together. It prefers an outline that contains the pin. Otherwise it selects the nearest wall within 12 m. Check which building it selected before publishing. Road widths are illustrative. The road mesh is limited to 2,048 segments within 300 m. An owner outline needs no network request. The GLB node extras record the local footprint, selected floor, elevation and level height in metres for placement. The horizontal axes point east and south. A video needs a private key, duration and mode. A drone exterior also needs coordinates. |
+| POST `/staging` | Send a processed scene, style, mode and consent. Inspect the AI-edited alternative and its original before approval. |
+| POST `/atlas` | Use 2 to 12 distinct ordinary photos, consent and draft or restyle mode. Supply a prompt for a restyle. Require a paid account with training disabled. |
+| POST `/street-view` | Require operator evidence for the exact released image, the owner's Google access token, explicit consent and acknowledgement of separate publication. A later tour deletion cannot recall an external copy. |
+
+The schematic generator writes a private PNG and registers it with the
+tour under the owner lock. A new generation invalidates the old release.
+The owner receives a protected preview. A publication creates a separate
+public link for that generation. If R2 is unavailable, retry after storage
+is configured. Never fall back to an unrestricted image upload.
+
+Assembly and room analysis use authenticated storage for managed scene
+images. The reader checks the owner's storage prefixes and the expected
+rendition path. A private job output also needs a matching entry in the
+tour's generated media. Keep the origin locked. Only approved legacy
+hosts use the HTTP downloader.
+
+A floor-plan render uses one panorama camera per room polygon. A partition inside a room does not create another panorama. The camera needs 14 cm of clearance around walls, including openings, and 10 cm around tall furniture. If no sampled location is clear, the build request returns `PLAN_GEOMETRY_INVALID`. Review the walls and furniture. Tracked video uses the recorded cameras. Only the door links are needed to check that a video floor is connected.
+
+The video worker checks the stored version and reads with If-Match. It exports a self-contained SOG for playback plus SPZ and GLB archives. Generated scenes stay in the draft. The room label job uses the existing scene analysis queue and preserves edits. Only scale-aligned captures with sufficient horizon returns can add an estimated plan. An existing plan takes priority. Camera motion and dimensions need human review. Rendering, staging and generation must retain their provenance labels.
+
+The new credit costs in `app/services/tour_credits/costs.py` are provisional. The release owner must confirm pricing before live use. Before enabling Atlas, configure `WORLD_PROVIDER=atlas`, `ATLAS_PAID_NO_TRAINING=true`, `ATLAS_API_KEY` and `ATLAS_DOWNLOAD_HOSTS`. A flag alone does not change a provider agreement. The worker must have access to the approved privacy detector. Keep the direct media origin locked.
+
+The Atlas adapter requests one draft with 500,000 splats. Verify that the paid account supports this target before enabling it. Restyle requests use 1,280 × 720 frames and omit depth confidence maps for Chisel. Each operation requests provider cleanup. Confirm the provider retention policy separately. The adapter copies the result into owner storage. It accepts a single gzip member for SPZ versions 1 to 3 or a complete set of Zstandard streams for version 4. Unsupported extensions, truncated streams and results over 500,000 splats fail validation before the draft can become ready.
+
+A phone track must match the source video timestamps. Missing or repeated measurements, a difference above 10 ms, insufficient motion or poor image support stop tracked reconstruction. The worker does not silently discard a submitted track. A clip without a track follows the uncalibrated path. Do not promise metric measurements for an unscaled reconstruction.
+
+## Capture review and remote viewing
+
+A privileged operator can check an evidence document with `uv run python -m scripts.review_tour_capture < evidence.json`. Use the `CaptureProof` fields from `app/services/tour_ai/street_view.py`. Review the original source, GPS, time, heading, edits, redaction and the SHA-256 digest of the released web rendition independently. Do not check this document into Git. The default run rolls back. Only the authorized operator can use `--apply` to store the decision. The public scene receives a boolean. The owner separately authorizes Street View. A change of release invalidates the previous proof.
+
+Use WebSocket upgrades on `/api/v1/public/tours/{tour_id}/co-view` and shared Redis. The first message supplies the host credential or a guest invitation. Never log frames or invitations. The host can share only a scene in the current release. Disconnect, unpublish and expiry end access. A worker crash can leave a session key for up to 60 seconds. Ordinary viewing must work without co-view.
+
+The `ready.expires_in` value is the hard invite lifetime (30 minutes).
+Hosts and guests send `{"type":"ping"}` every 20 seconds while connected,
+including when no scene changes. The server responds with `{"type":"pong"}`
+and closes connections with no client input for 60 seconds. Redis polling
+checks the release independently and cannot keep a disconnected host alive.
+
+## Reproducible evaluation
+
+Run `uv run python -m scripts.eval_floor_plans --results DIR` on locally saved, uncorrected traces. The module docstring describes the human reference files. The test counts extra and missing rooms. It compares type counts independent of predicted room IDs. Record the method with the metrics. Passing requires 111 properties, 80% exact counts, 85% matching room types and 70% of total areas within 10%. Missing references block evaluation. This check does not call a provider.
+
+## Branded tour hosts
+
+The optional host adapter checks a Cloudflare for SaaS hostname. It never
+creates a custom hostname, requests a certificate or changes DNS. A hosting
+operator must onboard the hostname, configure TLS and route the customer
+host to the trusted edge. Keep `TOUR_HOST_PROVIDER=disabled` until that work
+is complete.
+
+1. On the API, set `TOUR_HOST_ZONE_ID` to the 32-character hexadecimal
+   Cloudflare zone ID. Set `TOUR_HOST_API_TOKEN` to a read-only credential
+   scoped to custom hostname status for that zone.
+2. Store the same high-entropy `TOUR_HOST_EDGE_SECRET` on the API and the
+   trusted edge. Use 32 to 256 visible ASCII characters. Keep both tokens
+   out of browser code, logs and query strings. Set `TOUR_HOST_PROVIDER=cloudflare`.
+3. The owner creates a domain at `POST /api/v1/custom-domains`. Publish the
+   exact TXT value at `_360ghar-verify.{hostname}`. Check it with
+   `POST /api/v1/custom-domains/{domain_id}/verify`. Retain the TXT record.
+   If DNS succeeds before TLS, repeat the check after the provider reports
+   the hostname and SSL status as active.
+4. The edge accepts the customer's HTTPS path `/view/{tour_id}`. Derive the
+   lower-case hostname from the validated incoming URL. Send a fresh GET to
+   `/tours-host/{hostname}/view/{tour_id}` on the fixed API origin. Set
+   `X-Tour-Host-Secret` on that request only. Do not forward visitor headers,
+   cookies or query parameters. Never cache the response.
+
+The API checks DNS and certificate status again for each viewer. It then
+checks the latest mapping, active owner and public release. Missing proof,
+an inactive certificate, an unpublished tour or another owner's tour gives
+404. The HTML only frames the canonical tour embed. Remove access by
+deleting the mapping or unpublishing the tour. Deprovision the provider
+hostname and DNS separately. Run `tests/api/test_hosted_tour.py` locally
+with simulated DNS and provider responses. A live routing and TLS check
+needs operator access.

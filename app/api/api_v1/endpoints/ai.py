@@ -15,8 +15,7 @@ reserves the job's credits when it enqueues. Too few credits give 402
 
 from __future__ import annotations
 
-import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,27 +24,28 @@ from app.api.api_v1.dependencies.auth import (
     get_current_active_user,
     get_current_active_user_short_session,
 )
+from app.api.api_v1.dependencies.tour_request import TourRequestHeader
 from app.core.database import get_bg_session_factory, get_db
-from app.core.exceptions import QuotaExceededError
-from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
-from app.models.enums import AIJobStatus, AIJobType
+from app.models.enums import AIJobStatus
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     AIJobBase,
     AIJobResponse,
     AIJobStatusResponse,
     DescriptionOptions,
+    TourAssembleRequest,
     TourGenerationRequest,
     TourGenerationResponse,
 )
 from app.schemas.tour_credits import TourCreditSummary
 from app.schemas.user import User as UserSchema
 from app.services import tour_ai, tour_credits
-from app.services.storage import storage_service
+from app.services.tour.delivery import owner_job_result
+from app.services.tour_ai.assembly import enqueue_assembly
+from app.services.tour_media.form_intake import generate_from_private_images
 
 router = APIRouter()
-logger = get_logger(__name__)
 
 # Per-IP burst limits of the routes that enqueue a tour AI job.
 _analyze_limit = ai_limit("tours-ai:analyze", per_minute=10)
@@ -138,6 +138,31 @@ async def connect_tour_spatial(
 
 
 @router.post(
+    "/tours/{tour_id}/assemble",
+    response_model=AIJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Assemble ready scenes into a tour",
+    dependencies=[Depends(ai_limit("tours-ai:assemble", per_minute=3, per_hour=20))],
+    responses={
+        **JOB_ROUTE_RESPONSES,
+        409: {"description": "SCENES_PROCESSING, SCENE_NOT_READY or IDEMPOTENCY_KEY_CONFLICT."},
+    },
+)
+async def assemble_tour(
+    tour_id: str,
+    body: TourAssembleRequest,
+    idempotency_key: TourRequestHeader = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserSchema = Depends(get_current_active_user),
+) -> AIJobResponse:
+    """Use existing ready scenes. Reserve 10 credits and return a generate_tour job."""
+    job = await enqueue_assembly(
+        db, tour_id, current_user.id, body, idempotency_key=idempotency_key
+    )
+    return AIJobResponse(job=AIJobBase.model_validate(job))
+
+
+@router.post(
     "/tours/generate",
     response_model=TourGenerationResponse,
     summary="Generate tour",
@@ -153,6 +178,7 @@ async def generate_tour(
     suggest_hotspots: bool = Form(
         False, description="Suggest hotspot placements without spatial detection"
     ),
+    assembly: Literal["v1", "v2"] = Form("v1", description="Use v2 for estimated plan geometry"),
     spatial: bool = Form(True, description="Use spatial doorway detection for hotspot placement"),
     apply_to_scenes: bool = Form(
         True, description="Apply the generated titles and descriptions to the scenes"
@@ -160,12 +186,14 @@ async def generate_tour(
     language: str | None = Form(
         None, max_length=20, description="Language for generated text, for example en"
     ),
+    idempotency_key: TourRequestHeader = None,
     current_user: UserSchema = Depends(get_current_active_user_short_session),
 ):
     """
     Generate a new tour from uploaded 360 images using AI.
 
-    Accepts multipart/form-data with image files and tour options.
+    Accepts multipart/form-data with up to 200 MiB of images. Use presigned
+    uploads for larger sets. Reuse Idempotency-Key on retries of v2 requests.
     Images are uploaded to storage and then processed by AI to:
     - Detect room types
     - Generate scene titles and descriptions
@@ -179,8 +207,9 @@ async def generate_tour(
     if not images:
         raise HTTPException(status_code=400, detail="At least one image is required")
 
-    # Validate image files
-    allowed_types = {"image/jpeg", "image/png", "image/webp"}
+    # Assembly selects the worker algorithm only. Every new scene needs a
+    # private original and a checked rendition for release.
+    allowed_types = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
     for img in images:
         if img.content_type not in allowed_types:
             raise HTTPException(
@@ -188,72 +217,23 @@ async def generate_tour(
                 detail=f"Invalid file type: {img.content_type}. Allowed: {', '.join(allowed_types)}",
             )
 
-    # Check the credits before the uploads, in a short session (this route holds
-    # no request session). The enqueue checks again under the entitlement lock.
-    session_factory = get_bg_session_factory()
-    async with session_factory() as credit_db:
-        await tour_credits.assert_can_afford(credit_db, current_user.id, AIJobType.generate_tour)
-
-    # Upload images to storage
-    upload_results = await storage_service.upload_batch(
-        images,
-        db=None,
-        user_id=current_user.id,
-        visibility="private",
-    )
-
-    # upload_batch returns one item per file: {index, filename, status, result?, error?}.
-    # Only "uploaded" items carry result["public_url"].
-    image_urls: list[str] = []
-    stored_paths: list[str] = []
-    for item in upload_results:
-        if item["status"] != "uploaded":
-            logger.warning("Tour image upload failed: %s", item.get("error"))
-            continue
-        result = item.get("result") or {}
-        if result.get("file_path"):
-            stored_paths.append(result["file_path"])
-        url = result.get("public_url")
-        if url:
-            image_urls.append(url)
-        else:
-            logger.warning("Upload result missing URL: %s", item)
-
-    if not image_urls:
-        raise HTTPException(status_code=500, detail="Failed to upload images")
-
-    # Generate a default title if not provided
     tour_title = title if title else f"AI Generated Tour ({len(images)} scenes)"
-
-    # Create TourGenerationRequest with uploaded image URLs.
-    # spatial=True uses vision-based doorway detection; when spatial is off, the
-    # naive suggest_hotspots fallback is used only if suggest_hotspots is set.
-    payload = TourGenerationRequest(
+    options = TourGenerationRequest(
         title=tour_title,
         description=description,
-        image_urls=image_urls,
         generate_titles=generate_titles,
         generate_descriptions=generate_descriptions,
         suggest_hotspots=suggest_hotspots and not spatial,
         spatial=spatial,
+        assembly=assembly,
         apply_to_scenes=apply_to_scenes,
         language=language,
     )
-
-    try:
-        async with session_factory() as db:
-            job, tour, scene_ids = await tour_ai.generate_tour(
-                db=db,
-                user_id=current_user.id,
-                data=payload,
-            )
-            return {"job": job, "tour_id": tour.id, "scene_ids": scene_ids}
-    except QuotaExceededError:
-        # The check above is advisory: a parallel request can use the credits
-        # first. The enqueue then rolled back the tour, so delete the uploads.
-        for path in stored_paths:
-            await asyncio.to_thread(storage_service.delete_file, path)
-        raise
+    session_factory = get_bg_session_factory()
+    async with session_factory() as db:
+        return await generate_from_private_images(
+            db, current_user.id, images, options, idempotency_key=idempotency_key
+        )
 
 
 # ====================
@@ -392,7 +372,7 @@ async def get_ai_job(
         job_id=job_id,
         user_id=current_user.id,
     )
-    return {"job": job, "result": job.result}
+    return {"job": job, "result": owner_job_result(job)}
 
 
 @router.post(
@@ -429,4 +409,4 @@ async def cancel_ai_job(
             },
         )
     job = await tour_ai.get_ai_job(db=db, job_id=job_id, user_id=current_user.id)
-    return {"job": job, "result": job.result}
+    return {"job": job, "result": owner_job_result(job)}
