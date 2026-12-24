@@ -5,7 +5,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Callable
-from datetime import UTC, date
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 
@@ -288,12 +288,8 @@ def _parse_currency(val: str) -> float | None:
         return None
 
 
-def _parse_date(val: str) -> str | None:
-    """Try common Indian date formats. Returns ISO date string or None."""
-    if not val:
-        return None
-    from datetime import datetime
-
+def _parse_date(val: str) -> date | None:
+    """Try common Indian date formats."""
     for fmt in (
         "%d/%m/%Y",
         "%d-%m-%Y",
@@ -302,9 +298,10 @@ def _parse_date(val: str) -> str | None:
         "%d %b %Y",
         "%d %B %Y",
         "%B %d, %Y",
+        "%b %d, %Y",
     ):
         try:
-            return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date().isoformat()
+            return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date()
         except ValueError:
             continue
     return None
@@ -320,6 +317,42 @@ def _infer_property_type(text: str, category_map: dict[str, str]) -> str | None:
     return None
 
 
+# The first match wins. City names come before localities, and Delhi after the other
+# cities, because "Noida, Delhi NCR" and "Dwarka Expressway, Gurugram" name both.
+_CITY_PATTERNS = [
+    (re.compile(rf"\b(?:{names})\b", re.IGNORECASE), city)
+    for names, city in (
+        ("greater noida", "Greater Noida"),
+        ("noida", "Noida"),
+        ("gurugram|gurgaon", "Gurugram"),
+        ("faridabad", "Faridabad"),
+        ("ghaziabad", "Ghaziabad"),
+        ("meerut", "Meerut"),
+        ("chandigarh|mohali", "Chandigarh"),
+        ("mumbai|bombay|thane", "Mumbai"),
+        ("bangalore|bengaluru", "Bangalore"),
+        ("pune", "Pune"),
+        ("hyderabad", "Hyderabad"),
+        ("chennai", "Chennai"),
+        ("kolkata|calcutta", "Kolkata"),
+        ("ahmedabad", "Ahmedabad"),
+        ("jaipur", "Jaipur"),
+        ("lucknow", "Lucknow"),
+        ("delhi", "Delhi"),
+        ("indirapuram|vaishali", "Ghaziabad"),
+        (
+            "narela|jhilmil|nangloi|dwarka|rohini|saket|karol bagh|lajpat nagar",
+            "Delhi",
+        ),
+    )
+]
+
+
+def _detect_city(text: str) -> str:
+    """The city a listing names, or an empty string."""
+    return next((city for pattern, city in _CITY_PATTERNS if pattern.search(text)), "")
+
+
 def _extract_city_from_text(text: str, known_cities: list[str]) -> str | None:
     """Extract city name from text by matching known city names."""
     text_lower = text.lower()
@@ -331,17 +364,27 @@ def _extract_city_from_text(text: str, known_cities: list[str]) -> str | None:
 
 # "sq ft", "Sq. Yds.", "sqmtr", "square metres": the letters after "sq" name the unit.
 _AREA_UNIT = re.compile(
-    r"sq(?:uare)?[\s.-]*(ft|feet|foot|yd|yard|m)|(gaj|yard|acre|hectare)", re.IGNORECASE
+    r"sq(?:uare)?[\s.-]*(ft|feet|foot|yd|yard|m)|(sft|gaj|yard|kanal|marla|acre|hectare)", re.IGNORECASE
 )
 _AREA = re.compile(rf"(\d[\d,]*\.?\d*|\.\d+)\s*(?:{_AREA_UNIT.pattern})", re.IGNORECASE)
-_SQFT_PER_UNIT = {"yd": 9, "yard": 9, "gaj": 9, "m": 10.7639, "acre": 43560, "hectare": 107639}
+_SQFT_PER_UNIT = {
+    "yd": 9,
+    "yard": 9,
+    "gaj": 9,
+    "m": 10.7639,
+    "kanal": 5445,
+    "marla": 272.25,
+    "acre": 43560,
+    "hectare": 107639,
+}
 
 
-def _parse_area_sqft(val: str, header: str = "") -> float | None:
+def _parse_area_sqft(val: str, header: str = "", assume_sqft: bool = True) -> float | None:
     """The first area in a cell, in sqft.
 
     A cell without a unit takes the one in its column header, as in "Area (sqm)".
-    With no unit in either, assume sqft (common in Indian auctions).
+    With no unit in either, assume sqft (common in Indian auctions), or give None when
+    ``assume_sqft`` is False.
     """
     match = _AREA.search(val)
     if match:
@@ -350,6 +393,8 @@ def _parse_area_sqft(val: str, header: str = "") -> float | None:
     if not number:
         return None
     unit = _AREA_UNIT.search(val) or _AREA_UNIT.search(header)
+    if not unit and not assume_sqft:
+        return None
     return _to_sqft(number.group(), unit.group(1) or unit.group(2) if unit else "ft")
 
 

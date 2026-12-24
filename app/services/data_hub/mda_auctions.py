@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 
 from bs4 import BeautifulSoup
 from sqlalchemy import func, literal, or_, select
@@ -19,6 +19,7 @@ from app.services.data_hub.utils import (
     BANK_AUCTION_DEFAULT_SET,
     _parse_area_sqft,
     _parse_currency,
+    _parse_date,
     address_hash,
     normalize_address,
     upsert_bank_auction,
@@ -57,16 +58,6 @@ def _infer_property_type(text: str) -> str | None:
     for keyword, ptype in _MDA_CATEGORY_MAP.items():
         if keyword in text_lower:
             return ptype
-    return None
-
-
-def _parse_date(val: str) -> date | None:
-    """Try common Indian date formats."""
-    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y"):
-        try:
-            return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date()
-        except ValueError:
-            continue
     return None
 
 

@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
+from app.services.data_hub.utils import _detect_city
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ class BaankNetAuctionScraper(BankAuctionSource):
                     elif "address" in h or "location" in h or "city" in h:
                         record["full_address"] = val
                         # Detect city from content
-                        record["city"] = self._detect_city(val) or "Delhi NCR"
+                        record["city"] = _detect_city(val) or "Delhi NCR"
                     elif "reserve" in h or "base" in h or "price" in h:
                         try:
                             record["reserve_price"] = float(re.sub(r"[,₹\s]", "", val))
@@ -116,19 +117,3 @@ class BaankNetAuctionScraper(BankAuctionSource):
                     records.append(record)
 
         return records
-
-    @staticmethod
-    def _detect_city(text: str) -> str:
-        """Detect city from address text."""
-        text_lower = text.lower()
-        city_keywords = {
-            "Delhi": ["delhi", "new delhi", "narela", "jhilmil", "nangloi", "dwarka", "rohini"],
-            "Gurugram": ["gurugram", "gurgaon"],
-            "Noida": ["noida", "greater noida"],
-            "Faridabad": ["faridabad"],
-            "Ghaziabad": ["ghaziabad", "indirapuram"],
-        }
-        for city, keywords in city_keywords.items():
-            if any(kw in text_lower for kw in keywords):
-                return city
-        return ""

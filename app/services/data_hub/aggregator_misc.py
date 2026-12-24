@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
+from app.services.data_hub.utils import _detect_city
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ class AggregatorMiscAuctionScraper(BankAuctionSource):
                         record["property_type"] = val
                     elif "address" in h or "location" in h or "city" in h or "area" in h:
                         record["full_address"] = val
-                        record["city"] = self._detect_city(val) or "Gurugram"
+                        record["city"] = _detect_city(val) or "Gurugram"
                     elif "description" in h or "detail" in h:
                         record["property_description"] = val
                     elif "reserve" in h or "price" in h or "base" in h or "value" in h:
@@ -136,7 +137,7 @@ class AggregatorMiscAuctionScraper(BankAuctionSource):
                 if not record.get("full_address"):
                     record["full_address"] = " ".join(cells)
                 record.setdefault(
-                    "city", self._detect_city(record.get("full_address", "")) or "Gurugram"
+                    "city", _detect_city(record.get("full_address", "")) or "Gurugram"
                 )
 
                 if record.get("property_description"):
@@ -159,7 +160,7 @@ class AggregatorMiscAuctionScraper(BankAuctionSource):
                     "bank_name": source_cfg["bank_name"],
                     "property_description": text[:500],
                     "full_address": text[:500],
-                    "city": self._detect_city(text) or "Gurugram",
+                    "city": _detect_city(text) or "Gurugram",
                     "source_url": link_url,
                     "raw_data": {"text": text[:1000], "aggregator": source_cfg["name"]},
                 }
@@ -188,35 +189,3 @@ class AggregatorMiscAuctionScraper(BankAuctionSource):
                 records.append(record)
 
         return records
-
-    @staticmethod
-    def _detect_city(text: str) -> str:
-        """Detect city from listing content."""
-        text_lower = text.lower()
-        city_keywords = {
-            "Delhi": [
-                "delhi",
-                "new delhi",
-                "narela",
-                "jhilmil",
-                "nangloi",
-                "dwarka",
-                "rohini",
-                "saket",
-            ],
-            "Gurugram": ["gurugram", "gurgaon"],
-            "Noida": ["noida", "greater noida"],
-            "Faridabad": ["faridabad"],
-            "Ghaziabad": ["ghaziabad", "indirapuram", "vaishali"],
-            "Chandigarh": ["chandigarh"],
-            "Mumbai": ["mumbai", "bombay", "thane", "navi mumbai"],
-            "Bangalore": ["bangalore", "bengaluru"],
-            "Pune": ["pune"],
-            "Hyderabad": ["hyderabad"],
-            "Chennai": ["chennai"],
-            "Kolkata": ["kolkata", "calcutta"],
-        }
-        for city, keywords in city_keywords.items():
-            if any(kw in text_lower for kw in keywords):
-                return city
-        return ""

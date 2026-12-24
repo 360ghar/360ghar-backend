@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
 
 from bs4 import BeautifulSoup
 
@@ -65,7 +64,6 @@ _DDA_CITIES = ["Delhi", "New Delhi", "North Delhi", "South Delhi", "East Delhi",
 class DdaAuctionScraper(BankAuctionSource):
     name = "dda_auctions"
     default_city = "Delhi"
-    iso_dates = True
     update_fields = BANK_AUCTION_EXTENDED_SET
 
     async def _scrape(self) -> list[dict]:
@@ -165,9 +163,6 @@ class DdaAuctionScraper(BankAuctionSource):
                 if area is not None:
                     record["area_sqft"] = area
 
-        # Fallback: if no auction_date found, use sentinel
-        if "auction_date" not in record:
-            record["auction_date"] = date(1970, 1, 1).isoformat()
 
         # Build property description if missing
         if not record.get("property_description"):

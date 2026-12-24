@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
 
 from bs4 import BeautifulSoup
 
@@ -66,7 +65,6 @@ _SOURCES = [
 class HsvpAuctionScraper(BankAuctionSource):
     name = "hsvp_auctions"
     default_city = "Gurugram"
-    iso_dates = True
     update_fields = BANK_AUCTION_EXTENDED_SET
 
     async def _scrape(self) -> list[dict]:
@@ -177,9 +175,6 @@ class HsvpAuctionScraper(BankAuctionSource):
                 if area is not None:
                     record["area_sqft"] = area
 
-        # Fallback: if no auction_date found, use sentinel
-        if "auction_date" not in record:
-            record["auction_date"] = date(1970, 1, 1).isoformat()
 
         # Build property description if missing
         if not record.get("property_description"):
@@ -266,9 +261,6 @@ class HsvpAuctionScraper(BankAuctionSource):
         sector_match = re.search(r"(?:sector|scheme|estate)[\s:]*([A-Za-z0-9\s\-]+)", text, re.IGNORECASE)
         if sector_match:
             record["locality"] = sector_match.group(1).strip()
-
-        if not record.get("auction_date"):
-            record["auction_date"] = date(1970, 1, 1).isoformat()
 
         record["full_address"] = f"{record.get('locality', '')}, {city}".strip(", ").strip()
         return record

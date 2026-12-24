@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from app.core.database import get_bg_session_factory
-from app.services.data_hub.utils import address_hash, upsert_bank_auction
+from app.services.data_hub.utils import _parse_date, address_hash, upsert_bank_auction
 
 logger = logging.getLogger(__name__)
 
@@ -383,7 +383,6 @@ class BankAuctionSource(AuctionScraper):
 
     default_city: str | None = None
     update_fields: dict[str, Any] | None = None
-    iso_dates = False
 
     async def _write_auction(self, db: AsyncSession, rec: dict) -> None:
         addr = rec.get("full_address") or rec.get("property_description") or ""
@@ -392,19 +391,8 @@ class BankAuctionSource(AuctionScraper):
         rec["normalized_address_hash"] = address_hash(addr)
         if self.default_city:
             rec.setdefault("city", self.default_city)
-        if self.iso_dates and isinstance(rec.get("auction_date"), str):
-            try:
-                rec["auction_date"] = datetime.fromisoformat(rec["auction_date"]).date()
-            except ValueError:
-                rec["auction_date"] = date(1970, 1, 1)
         await upsert_bank_auction(db, rec, set_fields=self.update_fields)
 
     @staticmethod
     def _parse_date(val: str) -> date:
-        """Attempt multiple date formats."""
-        for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y"):
-            try:
-                return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date()
-            except ValueError:
-                continue
-        return date(1970, 1, 1)
+        return _parse_date(val) or date(1970, 1, 1)

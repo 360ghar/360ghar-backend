@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
+from app.services.data_hub.utils import _parse_area_sqft
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ class DFCDelhiAuctionScraper(BankAuctionSource):
                     elif "type" in h:
                         record["property_type"] = self._classify_type(val)
                     elif "area" in h or "size" in h or "sq" in h:
-                        area_sqft = self._parse_area(val)
+                        area_sqft = _parse_area_sqft(val, h, assume_sqft=False)
                         if area_sqft:
                             record["area_sqft"] = area_sqft
                     elif "reserve" in h or "price" in h or "base" in h or "bid" in h:
@@ -176,29 +177,3 @@ class DFCDelhiAuctionScraper(BankAuctionSource):
         elif any(kw in text_lower for kw in ["flat", "apartment", "residential"]):
             return "residential"
         return "industrial"  # DFC default
-
-    @staticmethod
-    def _parse_area(val: str) -> float | None:
-        """Extract area in sqft from text like '500 sqft', '50 sqm', '200 sqyd'."""
-        # sqft
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*ft|sft|sqft)", val, re.I)
-        if m:
-            try:
-                return float(m.group(1).replace(",", ""))
-            except ValueError:
-                pass
-        # sqm → sqft (1 sqm = 10.764 sqft)
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*m|sqm)", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 10.764, 2)
-            except ValueError:
-                pass
-        # sqyd → sqft (1 sqyd = 9 sqft)
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*yd|sqyd|sq\.?\s*yards?)", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 9, 2)
-            except ValueError:
-                pass
-        return None

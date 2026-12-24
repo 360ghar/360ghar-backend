@@ -11,13 +11,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import UTC, date, datetime
 from typing import Any
 
 from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
+from app.services.data_hub.utils import _detect_city, _parse_area_sqft
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ class BankSpecificAuctionScraper(BankAuctionSource):
                         record["property_type"] = val
                     elif ("address" in h or "location" in h or "area" in h) and "type" not in h:
                         record["full_address"] = val
-                        record["city"] = self._detect_city(val) or "Gurugram"
+                        record["city"] = _detect_city(val) or "Gurugram"
                     elif "description" in h or "detail" in h or "particular" in h:
                         record["property_description"] = val
                         record["full_address"] = val
@@ -133,7 +133,7 @@ class BankSpecificAuctionScraper(BankAuctionSource):
                     elif "date" in h and ("auction" in h or "bid" in h or "sale" in h):
                         record["auction_date"] = self._parse_date(val)
                     elif "area" in h or "size" in h or "sq" in h:
-                        area_sqft = self._parse_area(val)
+                        area_sqft = _parse_area_sqft(val, h, assume_sqft=False)
                         if area_sqft:
                             record["area_sqft"] = area_sqft
                     elif "contact" in h or "person" in h:
@@ -145,7 +145,7 @@ class BankSpecificAuctionScraper(BankAuctionSource):
                 if not record.get("full_address"):
                     record["full_address"] = " ".join(cells)
                 record.setdefault(
-                    "city", self._detect_city(record.get("full_address", "")) or "Gurugram"
+                    "city", _detect_city(record.get("full_address", "")) or "Gurugram"
                 )
 
                 if record.get("property_description"):
@@ -168,7 +168,7 @@ class BankSpecificAuctionScraper(BankAuctionSource):
                     "bank_name": bank_cfg["bank_name"],
                     "property_description": text[:500],
                     "full_address": text[:500],
-                    "city": self._detect_city(text) or "Gurugram",
+                    "city": _detect_city(text) or "Gurugram",
                     "source_url": link_url,
                     "raw_data": {"text": text[:1000], "bank": bank_cfg["name"]},
                 }
@@ -195,73 +195,3 @@ class BankSpecificAuctionScraper(BankAuctionSource):
             records.append(record)
 
         return records
-
-    @staticmethod
-    def _detect_city(text: str) -> str:
-        """Detect city from listing content."""
-        text_lower = text.lower()
-        city_keywords = {
-            "Delhi": [
-                "delhi",
-                "new delhi",
-                "narela",
-                "jhilmil",
-                "nangloi",
-                "dwarka",
-                "rohini",
-                "saket",
-                "karol bagh",
-                "lajpat nagar",
-            ],
-            "Gurugram": ["gurugram", "gurgaon"],
-            "Noida": ["noida", "greater noida"],
-            "Faridabad": ["faridabad"],
-            "Ghaziabad": ["ghaziabad", "indirapuram", "vaishali"],
-            "Mumbai": ["mumbai", "bombay", "thane", "navi mumbai"],
-            "Bangalore": ["bangalore", "bengaluru"],
-            "Pune": ["pune"],
-            "Hyderabad": ["hyderabad"],
-            "Chennai": ["chennai"],
-            "Kolkata": ["kolkata", "calcutta"],
-            "Ahmedabad": ["ahmedabad"],
-            "Jaipur": ["jaipur"],
-            "Lucknow": ["lucknow"],
-            "Chandigarh": ["chandigarh", "mohali"],
-        }
-        for city, keywords in city_keywords.items():
-            if any(kw in text_lower for kw in keywords):
-                return city
-        return ""
-
-    @staticmethod
-    def _parse_area(val: str) -> float | None:
-        """Extract area in sqft from text."""
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*ft|sft|sqft)", val, re.I)
-        if m:
-            try:
-                return float(m.group(1).replace(",", ""))
-            except ValueError:
-                pass
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*m|sqm)", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 10.764, 2)
-            except ValueError:
-                pass
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*yd|sqyd|sq\.?\s*yards?)", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 9, 2)
-            except ValueError:
-                pass
-        return None
-
-    @staticmethod
-    def _parse_date(val: str) -> date:
-        """Attempt multiple date formats."""
-        for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y", "%b %d, %Y"):
-            try:
-                return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date()
-            except ValueError:
-                continue
-        return date(1970, 1, 1)

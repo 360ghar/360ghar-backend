@@ -5,13 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import UTC, date, datetime
 
 from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
-from app.services.data_hub.utils import _parse_area_sqft, _parse_currency
+from app.services.data_hub.utils import (
+    _detect_city,
+    _parse_area_sqft,
+    _parse_currency,
+    _parse_date,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,36 +33,6 @@ _SOURCES = [
 ]
 
 # City detection keywords → canonical city name
-_CITY_KEYWORDS = [
-    (r"\bgurgaon\b", "Gurugram"),
-    (r"\bgurugram\b", "Gurugram"),
-    (r"\bdelhi\b", "Delhi"),
-    (r"\bmeerut\b", "Meerut"),
-    (r"\bnoida\b", "Noida"),
-    (r"\bgreater noida\b", "Greater Noida"),
-    (r"\bfaridabad\b", "Faridabad"),
-    (r"\bghaziabad\b", "Ghaziabad"),
-]
-
-
-def _detect_city(text: str) -> str:
-    """Try to detect city from listing content; default to Gurugram."""
-    text_lower = text.lower()
-    # Check longer phrases first to avoid partial matches
-    for pattern, city in sorted(_CITY_KEYWORDS, key=lambda x: -len(x[0])):
-        if re.search(pattern, text_lower):
-            return city
-    return "Gurugram"
-
-
-def _parse_date(val: str) -> date | None:
-    """Try common Indian date formats."""
-    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y", "%d %b %Y"):
-        try:
-            return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date()
-        except ValueError:
-            continue
-    return None
 
 
 class AggregatorEauctionsScraper(BankAuctionSource):
@@ -129,7 +103,7 @@ class AggregatorEauctionsScraper(BankAuctionSource):
                 if parsed:
                     record["auction_date"] = parsed
             # Detect city from full card text
-            record["city"] = _detect_city(text)
+            record["city"] = _detect_city(text) or "Gurugram"
             if record.get("property_description"):
                 records.append(record)
 
@@ -178,7 +152,7 @@ class AggregatorEauctionsScraper(BankAuctionSource):
         # Detect city from combined text if not explicitly set
         if not record.get("city"):
             combined = " ".join(cells)
-            record["city"] = _detect_city(combined)
+            record["city"] = _detect_city(combined) or "Gurugram"
 
         if record.get("property_description"):
             return record

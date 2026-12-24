@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
 
 from bs4 import BeautifulSoup
 
@@ -58,7 +57,6 @@ _YEIDA_CITIES = [
 
 class YeidaAuctionScraper(BankAuctionSource):
     name = "yeida_auctions"
-    iso_dates = True
 
     async def _scrape(self) -> list[dict]:
         results = []
@@ -158,9 +156,6 @@ class YeidaAuctionScraper(BankAuctionSource):
             ptype = _infer_property_type(record["property_description"], _YEIDA_CATEGORY_MAP)
             if ptype:
                 record["property_type"] = ptype
-
-        if "auction_date" not in record:
-            record["auction_date"] = date(1970, 1, 1).isoformat()
 
         # Extract city from text (not hardcoded)
         if "city" not in record:

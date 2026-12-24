@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
+from app.services.data_hub.utils import _parse_area_sqft
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ class HSVPProcure247AuctionScraper(BankAuctionSource):
                     elif "type" in h:
                         record["property_type"] = self._classify_type(val)
                     elif "area" in h or "size" in h or "sq" in h:
-                        area_sqft = self._parse_area(val)
+                        area_sqft = _parse_area_sqft(val, h, assume_sqft=False)
                         if area_sqft:
                             record["area_sqft"] = area_sqft
                     elif "reserve" in h or "price" in h or "base" in h or "bid" in h:
@@ -208,39 +209,3 @@ class HSVPProcure247AuctionScraper(BankAuctionSource):
         elif any(kw in text_lower for kw in ["plot", "site"]):
             return "plot"
         return "plot"  # HSVP default
-
-    @staticmethod
-    def _parse_area(val: str) -> float | None:
-        """Extract area in sqft from text."""
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*ft|sft|sqft)", val, re.I)
-        if m:
-            try:
-                return float(m.group(1).replace(",", ""))
-            except ValueError:
-                pass
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*m|sqm)", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 10.764, 2)
-            except ValueError:
-                pass
-        m = re.search(r"([\d,.]+)\s*(?:sq\s*yd|sqyd|sq\.?\s*yards?)", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 9, 2)
-            except ValueError:
-                pass
-        # Marla/Kanal (Haryana common) → 1 kanal = 5445 sqft, 1 marla = 272.25 sqft
-        m = re.search(r"([\d,.]+)\s*kanal", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 5445, 2)
-            except ValueError:
-                pass
-        m = re.search(r"([\d,.]+)\s*marla", val, re.I)
-        if m:
-            try:
-                return round(float(m.group(1).replace(",", "")) * 272.25, 2)
-            except ValueError:
-                pass
-        return None

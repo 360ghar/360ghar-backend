@@ -1,6 +1,8 @@
-"""The area and city parsers of the auction scrapers."""
+"""The area, city and date parsers of the auction scrapers."""
 
 from __future__ import annotations
+
+from datetime import date
 
 import pytest
 from hypothesis import given
@@ -8,10 +10,7 @@ from hypothesis import strategies as st
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.aggregator_eauctions import AggregatorEauctionsScraper
-from app.services.data_hub.aggregator_misc import AggregatorMiscAuctionScraper
-from app.services.data_hub.baanknet_auctions import BaankNetAuctionScraper
-from app.services.data_hub.bank_specific_auctions import BankSpecificAuctionScraper
-from app.services.data_hub.utils import _parse_area_sqft
+from app.services.data_hub.utils import _detect_city, _parse_area_sqft, _parse_date
 from app.services.data_hub.yeida_auctions import YeidaAuctionScraper
 
 SQFT_PER_UNIT = {
@@ -50,6 +49,9 @@ def test_every_spelling_of_a_square_unit_converts(number, grouped, gap, square, 
         ("200 gaj", 1800),
         (".5 acre", 21780),
         ("2 hectares", 215278),
+        ("2 Kanal", 10890),
+        ("10 marla", 2722.5),
+        ("900 sft", 900),
         # The unit belongs to the number beside it, not to the first number in the text.
         ("Plot 45, 100 sqm", 1076.39),
         ("100 sqm (119.6 sq yd)", 1076.39),
@@ -93,8 +95,36 @@ def test_the_eauction_aggregator_reads_the_unit() -> None:
 
 
 @pytest.mark.parametrize(
-    "scraper", [AggregatorMiscAuctionScraper, BankSpecificAuctionScraper, BaankNetAuctionScraper]
+    ("text", "city"),
+    [
+        ("Plot 9, Sector 62, Noida", "Noida"),
+        ("Plot 9, Sector 62", ""),
+        ("Shop in Alpha 1, GREATER NOIDA", "Greater Noida"),
+        ("Flat in Sector 78, Noida, Delhi NCR", "Noida"),
+        ("Tower B, Dwarka Expressway, Gurgaon", "Gurugram"),
+        ("Dwarka Sector 10, New Delhi", "Delhi"),
+        ("DDA flat, Rohini", "Delhi"),
+        ("Indirapuram", "Ghaziabad"),
+        ("Plot at Thanesar", ""),
+    ],
 )
-@pytest.mark.parametrize("city", ["Noida", "Faridabad", "Ghaziabad", "Gurugram"])
-def test_a_sector_number_does_not_decide_the_city(scraper, city: str) -> None:
-    assert scraper._detect_city(f"Plot 9, Sector 62, {city}") == city
+def test_city_text(text: str, city: str) -> None:
+    assert _detect_city(text) == city
+
+
+def test_a_size_without_a_unit_is_not_guessed_when_asked() -> None:
+    assert _parse_area_sqft("250", "size", assume_sqft=False) is None
+    assert _parse_area_sqft("250", "size (sqm)", assume_sqft=False) == pytest.approx(2690.975)
+
+
+@pytest.mark.parametrize(
+    "text", ["05/03/2026", "5-3-2026", "2026-03-05", "05.03.2026", "5 Mar 2026", "5 March 2026",
+             "March 5, 2026", "Mar 5, 2026", " 2026-03-05 "]
+)
+def test_date_text(text: str) -> None:
+    assert _parse_date(text) == date(2026, 3, 5)
+
+
+@pytest.mark.parametrize("text", ["", "30/02/2026", "To be announced"])
+def test_a_date_that_cannot_be_read_is_none(text: str) -> None:
+    assert _parse_date(text) is None

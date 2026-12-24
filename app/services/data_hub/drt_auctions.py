@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
+from app.services.data_hub.utils import _detect_city
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,7 @@ class DRTAuctionScraper(BankAuctionSource):
                     record["full_address"] = " ".join(cells)
 
                 # Detect city from content
-                detected_city = self._detect_city(record.get("full_address", ""))
+                detected_city = _detect_city(record.get("full_address", ""))
                 if detected_city:
                     record["city"] = detected_city
 
@@ -188,28 +189,3 @@ class DRTAuctionScraper(BankAuctionSource):
                 records.append(record)
 
         return records
-
-    @staticmethod
-    def _detect_city(text: str) -> str:
-        """Detect city from address text."""
-        text_lower = text.lower()
-        city_keywords = {
-            "Delhi": [
-                "delhi",
-                "new delhi",
-                "narela",
-                "jhilmil",
-                "nangloi",
-                "dwarka",
-                "rohini",
-                "saket",
-            ],
-            "Gurugram": ["gurugram", "gurgaon"],
-            "Noida": ["noida", "greater noida"],
-            "Faridabad": ["faridabad"],
-            "Ghaziabad": ["ghaziabad", "indirapuram"],
-        }
-        for city, keywords in city_keywords.items():
-            if any(kw in text_lower for kw in keywords):
-                return city
-        return ""
