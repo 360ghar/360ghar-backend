@@ -100,7 +100,6 @@ Add a new notification type by registering it in `NOTIFICATION_TYPES` (with cate
 | POST | `/api/v1/notifications/deliveries/{delivery_id}/opened` | 200 with `read_at`. A second call keeps the first time. Other users get 403. |
 | GET | `/api/v1/notifications/users/{user_id}` | Admin. Deliveries of one user, by DB id. |
 | POST | `/api/v1/notifications/send/typed/user` | Admin. `type_key` must be a registered key (422 otherwise). Returns per-channel outcomes. |
-| POST | `/api/v1/notifications/send/topic` | Admin. Always 409 `TOPIC_CHANNEL_DISABLED`. |
 | POST | `/api/v1/notifications/marketing/broadcast` | Admin. Marketing types only. Covers every active user, in batches. |
 | POST | `/api/v1/notifications/marketing/segment` | Admin. Marketing types only. Same batching. |
 

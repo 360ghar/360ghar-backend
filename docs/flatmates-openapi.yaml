@@ -1795,46 +1795,6 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /flatmates/moderation/prescreen/{listing_id}:
-    post:
-      tags: [Admin Moderation]
-      summary: Pre-screen a listing
-      description: |
-        Run deterministic AI pre-screening for a flatmates listing.
-        Checks: photos present, required fields, pricing anomalies, spam keywords.
-        Requires admin role.
-      operationId: prescreenListing
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: listing_id
-          in: path
-          required: true
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: Pre-screen result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  listing_id:
-                    type: integer
-                  prescreen_result:
-                    type: object
-                  prescreen_flags:
-                    type: array
-                    items:
-                      type: string
-                  prescreen_reason:
-                    type: string
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
 components:
   securitySchemes:
     BearerAuth:

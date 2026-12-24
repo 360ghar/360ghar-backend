@@ -331,25 +331,6 @@ class TestAdminSends:
         assert response.json()["channels"]["push"]["error"] == "FCM_RATE_LIMITED"
 
     @pytest.mark.asyncio
-    async def test_topic_send_is_409_topic_channel_disabled(
-        self, admin_authenticated_client: AsyncClient
-    ):
-        response = await admin_authenticated_client.post(
-            "/api/v1/notifications/send/topic",
-            json={"topic": "all", "title": "T", "body": "B"},
-        )
-        assert response.status_code == 409
-        assert response.json()["error"]["code"] == "TOPIC_CHANNEL_DISABLED"
-
-    @pytest.mark.asyncio
-    async def test_topic_send_requires_admin(self, authenticated_client: AsyncClient):
-        response = await authenticated_client.post(
-            "/api/v1/notifications/send/topic",
-            json={"topic": "all", "title": "T", "body": "B"},
-        )
-        assert response.status_code == 403
-
-    @pytest.mark.asyncio
     async def test_raw_token_user_and_bulk_sends_are_removed(
         self, admin_authenticated_client: AsyncClient
     ):

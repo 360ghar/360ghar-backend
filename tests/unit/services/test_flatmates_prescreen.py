@@ -99,7 +99,6 @@ def test_apply_prescreen_metadata_persists_preferences():
     listing = _listing(images=[], main_image_url=None)
     result = apply_listing_prescreen_metadata(
         listing,
-        admin_user_id=7,
         now=datetime(2026, 5, 7, tzinfo=timezone.utc),
     )
 
@@ -108,5 +107,4 @@ def test_apply_prescreen_metadata_persists_preferences():
     assert preferences["ai_prescreen_result"] == "flagged"
     assert preferences["ai_prescreen_flags"]
     assert preferences["ai_prescreen_reason"] == result["flag_reason"]
-    assert preferences["ai_prescreened_by"] == 7
     assert preferences["ai_prescreened_at"] == "2026-05-07T00:00:00+00:00"

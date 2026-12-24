@@ -14320,64 +14320,6 @@
         ]
       }
     },
-    "/api/v1/flatmates/moderation/prescreen/{listing_id}": {
-      "post": {
-        "tags": [
-          "flatmates-admin"
-        ],
-        "summary": "Prescreen listing",
-        "description": "Run deterministic AI pre-screening for a flatmates listing. Requires admin role.",
-        "operationId": "prescreen_listing_api_v1_flatmates_moderation_prescreen__listing_id__post",
-        "parameters": [
-          {
-            "name": "listing_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Listing Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListingPrescreenResult"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error. Every non-2xx response has this body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/v1/flatmates/maintenance/pause-stale-listings": {
       "post": {
         "tags": [
@@ -14834,73 +14776,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotificationDispatchResult"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error. Every non-2xx response has this body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/notifications/send/topic": {
-      "post": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Send notification to topic (disabled)",
-        "description": "Always returns 409 TOPIC_CHANNEL_DISABLED.\n\nA topic message reaches every subscriber without a consent check, and no\nclient subscribes to a topic. The route stays until the admin UI removes\nits topic tab.",
-        "operationId": "send_topic_api_v1_notifications_send_topic_post",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendToTopic"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationDispatchResult"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The topic channel is disabled. No client subscribes to topics.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -19983,48 +19858,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VastuAnalyzeResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error. Every non-2xx response has this body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/vastu/health": {
-      "get": {
-        "tags": [
-          "vastu"
-        ],
-        "summary": "Vastu health check",
-        "description": "Health check endpoint for the Vastu analyzer service.",
-        "operationId": "health_check_api_v1_vastu_health_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VastuHealthOut"
                 }
               }
             }
@@ -57394,59 +57227,6 @@
         "title": "ListingPreferences",
         "description": "Listing preferences stored in properties.listing_preferences (JSONB).\n\nModerator keys (moderated_by, moderation_reason, ai_prescreen_*, auto_paused_*)\nare not declared here. They are kept in the stored dict and returned to admins\nonly. See ``app.services.visibility.mask_listing_preferences``."
       },
-      "ListingPrescreenResult": {
-        "properties": {
-          "listing_id": {
-            "type": "integer",
-            "title": "Listing Id"
-          },
-          "prescreen_result": {
-            "type": "string",
-            "title": "Prescreen Result"
-          },
-          "flags": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Flags"
-          },
-          "flagged": {
-            "type": "boolean",
-            "title": "Flagged"
-          },
-          "flag_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Flag Reason"
-          },
-          "photo_count": {
-            "type": "integer",
-            "title": "Photo Count"
-          },
-          "prescreened_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Prescreened At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "listing_id",
-          "prescreen_result",
-          "flagged",
-          "photo_count",
-          "prescreened_at"
-        ],
-        "title": "ListingPrescreenResult"
-      },
       "ListingSharingType": {
         "type": "string",
         "enum": [
@@ -75957,63 +75737,6 @@
         "title": "SelfUser",
         "description": "The signed-in user's own record (GET/PUT /users/me and the profile routes)."
       },
-      "SendToTopic": {
-        "properties": {
-          "topic": {
-            "type": "string",
-            "maxLength": 900,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9\\-_.~%]+$",
-            "title": "Topic"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Title"
-          },
-          "body": {
-            "type": "string",
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Body"
-          },
-          "data": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Data"
-          },
-          "deep_link": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deep Link"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "topic",
-          "title",
-          "body"
-        ],
-        "title": "SendToTopic"
-      },
       "ShareLink": {
         "properties": {
           "id": {
@@ -81095,33 +80818,6 @@
         ],
         "title": "VastuDefect",
         "description": "A Vastu defect identified in the floor plan."
-      },
-      "VastuHealthOut": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "service": {
-            "type": "string",
-            "title": "Service"
-          },
-          "providers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Providers"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "service",
-          "providers"
-        ],
-        "title": "VastuHealthOut",
-        "description": "Health of the Vastu analyzer service."
       },
       "VastuRemedy": {
         "properties": {

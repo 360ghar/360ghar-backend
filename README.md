@@ -399,7 +399,6 @@ Additional endpoints:
 - `POST /api/v1/notifications/devices/register` — Register or refresh device token (uses auth header when present)
 - `POST /api/v1/notifications/send/token` — Send to a single token (admin only)
 - `POST /api/v1/notifications/send/user` — Send to all tokens for a user (admin only)
-- `POST /api/v1/notifications/send/topic` — Broadcast to an FCM topic (admin only)
 - `POST /api/v1/notifications/send/bulk` — Bulk send to up to 500 tokens (admin only)
 - `POST /api/v1/notifications/deliveries/{delivery_id}/opened` — Mark a delivery as opened
 

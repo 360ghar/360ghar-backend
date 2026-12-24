@@ -111,16 +111,6 @@ class ReportModerationResult(BaseModel):
     moderator_notes: str | None = None
 
 
-class ListingPrescreenResult(BaseModel):
-    listing_id: int
-    prescreen_result: str
-    flags: list[dict[str, Any]] = Field(default_factory=list)
-    flagged: bool
-    flag_reason: str | None = None
-    photo_count: int
-    prescreened_at: UtcDateTime
-
-
 class StaleListingPauseResult(BaseModel):
     """How many flatmate/PG listings the maintenance job auto-paused."""
 

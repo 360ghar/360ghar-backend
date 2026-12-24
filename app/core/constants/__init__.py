@@ -8,9 +8,6 @@ that must not drift across modules.
 
 from app.config import settings
 
-# Valid vision provider identifiers
-VALID_VISION_PROVIDERS: tuple[str, ...] = ("agnes",)
-
 
 def __getattr__(name: str):
     """Lazily resolve constants from settings to avoid stale import-time values."""

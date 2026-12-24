@@ -6,7 +6,6 @@ Tests cover:
 - moderate_listing with approve / reject / request_edit actions
 - moderate_report with dismiss / warn_user / suspend_user / escalate actions
 - get_pending_listings and get_pending_reports pagination
-- prescreen_listing requires admin
 - Database and service calls are mocked throughout
 """
 
@@ -28,7 +27,6 @@ from app.api.api_v1.endpoints.flatmates_admin import (
     moderate_listing,
     moderate_report,
     pause_stale_listings,
-    prescreen_listing,
 )
 from app.schemas.flatmates import ListingModerationAction, ReportModerationAction
 from app.schemas.pagination import CursorParams
@@ -364,24 +362,6 @@ class TestModerateReportAuth:
             await moderate_report(
                 report_id=1,
                 payload=payload,
-                current_user=user,
-                db=db,
-            )
-
-        assert exc_info.value.status_code == 403
-
-
-class TestPrescreenListingAuth:
-    """Non-admin users must receive 403 on prescreen_listing."""
-
-    @pytest.mark.asyncio
-    async def test_regular_user_gets_403(self):
-        db = _mock_db()
-        user = _make_user_schema(role="user")
-
-        with pytest.raises(HTTPException) as exc_info:
-            await prescreen_listing(
-                listing_id=1,
                 current_user=user,
                 db=db,
             )
@@ -907,47 +887,6 @@ class TestGetPendingReportsPagination:
 
         assert result["items"] == []
         assert result["has_more"] is False
-
-
-# ===========================================================================
-# Prescreen listing
-# ===========================================================================
-
-
-class TestPrescreenListing:
-    """Tests for prescreen_listing endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_admin_can_prescreen(self):
-        db = _mock_db()
-        admin = _make_admin_user_schema()
-
-        with patch(
-            "app.api.api_v1.endpoints.flatmates_admin.prescreen_flatmate_listing",
-            new=AsyncMock(return_value={"listing_id": 1, "result": "pass"}),
-        ) as mock_prescreen:
-            result = await prescreen_listing(
-                listing_id=1,
-                current_user=admin,
-                db=db,
-            )
-
-        assert result["listing_id"] == 1
-        mock_prescreen.assert_awaited_once_with(db, 1, admin_user_id=admin.id)
-
-    @pytest.mark.asyncio
-    async def test_non_admin_gets_403(self):
-        db = _mock_db()
-        user = _make_user_schema(role="user")
-
-        with pytest.raises(HTTPException) as exc_info:
-            await prescreen_listing(
-                listing_id=1,
-                current_user=user,
-                db=db,
-            )
-
-        assert exc_info.value.status_code == 403
 
 
 # ===========================================================================

@@ -8,9 +8,8 @@ No authentication required.
 import base64
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from pydantic import BaseModel
 
-from app.core.constants import DEFAULT_VISION_PROVIDER, VALID_VISION_PROVIDERS
+from app.core.constants import DEFAULT_VISION_PROVIDER
 from app.core.logging import get_logger
 from app.middleware.ai_limits import ai_limit
 from app.services.ai.vastu import (
@@ -135,21 +134,3 @@ async def analyze_floor_plan(
     logger.info("Vastu analysis completed: score=%s", result.data.vastu_score)
 
     return result
-
-
-class VastuHealthOut(BaseModel):
-    """Health of the Vastu analyzer service."""
-
-    status: str
-    service: str
-    providers: list[str]
-
-
-@router.get("/health", summary="Vastu health check", response_model=VastuHealthOut)
-async def health_check() -> VastuHealthOut:
-    """Health check endpoint for the Vastu analyzer service."""
-    return VastuHealthOut(
-        status="healthy",
-        service="vastu-analyzer",
-        providers=list(VALID_VISION_PROVIDERS),
-    )

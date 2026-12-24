@@ -30,7 +30,6 @@ from app.schemas.flatmates_admin import (
     FlatmateListingAdmin,
     FlatmateReportAdmin,
     ListingModerationResult,
-    ListingPrescreenResult,
     ReportModerationResult,
     StaleListingPauseResult,
 )
@@ -46,7 +45,7 @@ from app.schemas.pagination import (
     keyset_payload,
     keyset_sort_value,
 )
-from app.services.flatmates import pause_stale_flatmate_listings, prescreen_flatmate_listing
+from app.services.flatmates import pause_stale_flatmate_listings
 
 logger = get_logger(__name__)
 
@@ -405,26 +404,6 @@ async def moderate_report(
         "status": report.status,
         "moderator_notes": report.moderator_notes,
     }
-
-
-@router.post(
-    "/moderation/prescreen/{listing_id}",
-    response_model=ListingPrescreenResult,
-    summary="Prescreen listing",
-)
-async def prescreen_listing(
-    listing_id: int,
-    current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Run deterministic AI pre-screening for a flatmates listing. Requires admin role."""
-    if not _is_admin_user(current_user):
-        raise HTTPException(status_code=403, detail="Admin access required")
-    return await prescreen_flatmate_listing(
-        db,
-        listing_id,
-        admin_user_id=current_user.id,
-    )
 
 
 @router.post(

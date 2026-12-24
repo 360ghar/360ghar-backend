@@ -10,10 +10,9 @@ from typing import Any
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.config import settings
-from app.core.exceptions import BadRequestException, NotFoundException, PropertyNotFoundException
+from app.core.exceptions import BadRequestException, NotFoundException
 from app.models.enums import (
     PG_FLATMATE_TYPES,
     ConversationStatus,
@@ -229,7 +228,6 @@ def build_listing_prescreen_result(
 def apply_listing_prescreen_metadata(
     listing: Any,
     *,
-    admin_user_id: int | None = None,
     image_urls: list[str] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -240,38 +238,8 @@ def apply_listing_prescreen_metadata(
     preferences["ai_prescreen_reason"] = result["flag_reason"]
     preferences["ai_prescreen_photo_count"] = result["photo_count"]
     preferences["ai_prescreened_at"] = result["prescreened_at"]
-    if admin_user_id is not None:
-        preferences["ai_prescreened_by"] = admin_user_id
     listing.listing_preferences = preferences
     return result
-
-
-async def prescreen_flatmate_listing(
-    db: AsyncSession,
-    listing_id: int,
-    *,
-    admin_user_id: int | None = None,
-) -> dict[str, Any]:
-    stmt = (
-        select(Property)
-        .options(selectinload(Property.images))
-        .where(
-            Property.id == listing_id,
-            Property.property_type.in_(PG_FLATMATE_TYPES),
-            Property.purpose == PropertyPurpose.rent,
-        )
-    )
-    listing = (await db.execute(stmt)).scalar_one_or_none()
-    if listing is None:
-        raise PropertyNotFoundException(property_id=listing_id)
-
-    result = apply_listing_prescreen_metadata(listing, admin_user_id=admin_user_id)
-    await db.flush()
-    await db.commit()
-    return {
-        "listing_id": listing.id,
-        **result,
-    }
 
 
 async def list_blocks(

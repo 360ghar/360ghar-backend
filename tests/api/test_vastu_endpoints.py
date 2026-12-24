@@ -263,21 +263,6 @@ class TestVastuAnalyzeEndpoint:
             assert response.status_code == 200
 
 
-class TestVastuHealthEndpoint:
-    """Tests for GET /api/v1/vastu/health endpoint."""
-
-    @pytest.mark.asyncio
-    async def test_vastu_health_check(self, client: AsyncClient):
-        """Test Vastu service health check."""
-        response = await client.get("/api/v1/vastu/health")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "healthy"
-        assert data["service"] == "vastu-analyzer"
-        assert "providers" in data
-
-
 @pytest.fixture(autouse=True)
 def _no_vastu_rate_limit(test_app):
     """The 5/min limiter would trip across this file when CI uses a shared cache."""

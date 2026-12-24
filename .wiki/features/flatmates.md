@@ -35,7 +35,7 @@ app/models/enums.py        # SwipeAction, SwipeTargetType, ConversationStatus, e
 | `_canonical_pair` | `app/services/flatmates/helpers.py` | Sorts `(user_one_id, user_two_id)` so pairs are stable |
 | `list_discoverable_profiles` | `app/services/flatmates/profiles.py` | Cursor-paginated feed of swipable peers |
 | `calculate_compatibility` | `app/services/flatmates/compatibility.py` | 7-dimension lifestyle compatibility engine; powers `match_percentage` and `compatibility_score` |
-| `prescreen_flatmate_listing` | `app/services/flatmates/moderation.py` | Auto prescreen: photo count, suspicious rent, spam patterns |
+| `apply_listing_prescreen_metadata` | `app/services/flatmates/moderation.py` | Auto prescreen: photo count, suspicious rent, spam patterns |
 | `pause_stale_flatmate_listings` | `app/services/flatmates/moderation.py` | Pauses flatmate/PG listings not updated in STALE_LISTING_PAUSE_DAYS (default 60) |
 | `EnumStringType` | `app/models/social.py` | TypeDecorator storing enums as strings with DB CHECK constraints |
 | `queue_flatmates_realtime_event` | `app/services/flatmates/realtime.py` | After-commit publisher to `flatmates:user:{local_user_id}` Supabase channels |
@@ -63,7 +63,7 @@ graph TD
     MOD -->|moderation_status| LP[listing_preferences JSONB]
 ```
 
-Moderation runs in two layers. `prescreen_flatmate_listing` runs synchronously on profile create/update and writes `moderation_status` (`pending_review`, `live`, `rejected`) plus prescreen metadata into the property's `listing_preferences` JSONB. It checks `MIN_REVIEW_PHOTO_COUNT` (2), flags rents above `SUSPICIOUS_RENT_CEILING` (1,000,000), and scans descriptions against `_SPAM_PATTERNS` (adult content, illegal substances, commercial spam, off-platform spam). Stale-listing cleanup no longer runs on request: a nightly GitHub Actions workflow (01:15 IST) calls the cron endpoint `POST /api/v1/flatmates/maintenance/pause-stale-listings` (guarded by the `CRON_SECRET` setting via the `X-Cron-Secret` header), which flips listings not updated in `STALE_LISTING_PAUSE_DAYS` (default 60 days) to `paused`. The workflow needs the `BACKEND_BASE_URL` and `CRON_SECRET` repository secrets and skips with a notice when either is missing. The admin moderation endpoint in `flatmates_admin.py` exposes approve/reject/request_edit actions and applies `REPORT_AUTO_PAUSE_THRESHOLD` (3 reports triggers an auto-pause).
+Moderation runs in two layers. `apply_listing_prescreen_metadata` runs synchronously on profile create/update and writes `moderation_status` (`pending_review`, `live`, `rejected`) plus prescreen metadata into the property's `listing_preferences` JSONB. It checks `MIN_REVIEW_PHOTO_COUNT` (2), flags rents above `SUSPICIOUS_RENT_CEILING` (1,000,000), and scans descriptions against `_SPAM_PATTERNS` (adult content, illegal substances, commercial spam, off-platform spam). Stale-listing cleanup no longer runs on request: a nightly GitHub Actions workflow (01:15 IST) calls the cron endpoint `POST /api/v1/flatmates/maintenance/pause-stale-listings` (guarded by the `CRON_SECRET` setting via the `X-Cron-Secret` header), which flips listings not updated in `STALE_LISTING_PAUSE_DAYS` (default 60 days) to `paused`. The workflow needs the `BACKEND_BASE_URL` and `CRON_SECRET` repository secrets and skips with a notice when either is missing. The admin moderation endpoint in `flatmates_admin.py` exposes approve/reject/request_edit actions and applies `REPORT_AUTO_PAUSE_THRESHOLD` (3 reports triggers an auto-pause).
 
 Supabase Realtime private Broadcast is the real-time backbone. The bootstrap response includes the private topic and supported events. The backend publishes to `flatmates:user:{local_user_id}` through the Realtime REST Broadcast API after DB commit. Supabase Realtime Authorization on `realtime.messages` restricts each authenticated user to their own channel. Event types are `new_match`, `new_message`, `conversation_updated`, `visit_updated`, `listing_status_changed`, and `new_notification`.
 
@@ -78,7 +78,7 @@ Supabase Realtime private Broadcast is the real-time backbone. The bootstrap res
 
 ## Entry points for modification
 
-Add new realtime event types by extending `app/services/flatmates/realtime.py`, queuing from the relevant service method, and updating AGENTS.md. New moderation rules belong in `prescreen_flatmate_listing` or `apply_listing_prescreen_metadata`. Conversation and match queries always use the canonical pair to avoid duplicate rows; never query `UserConversation` by unordered user IDs.
+Add new realtime event types by extending `app/services/flatmates/realtime.py`, queuing from the relevant service method, and updating AGENTS.md. New moderation rules belong in `build_listing_prescreen_result`. Conversation and match queries always use the canonical pair to avoid duplicate rows; never query `UserConversation` by unordered user IDs.
 
 ## Key source files
 

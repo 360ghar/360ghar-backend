@@ -2825,30 +2825,6 @@
             "description": "Analyze a floor plan image for Vastu Shastra compliance. Returns overall score, room-by-room analysis, defects, remedies, and a markdown report."
           },
           "response": []
-        },
-        {
-          "name": "Vastu Health Check",
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/vastu/health",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "vastu",
-                "health"
-              ]
-            },
-            "description": "Health check endpoint for the Vastu analyzer service. No authentication required."
-          },
-          "response": []
         }
       ],
       "description": "Vastu Shastra floor plan analysis endpoints. Public endpoints - no authentication required."

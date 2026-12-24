@@ -19,7 +19,6 @@ from app.core.db_resilience import (
     raise_read_service_unavailable,
 )
 from app.core.exceptions import (
-    ConflictException,
     ForbiddenException,
     NotFoundException,
     UnauthorizedException,
@@ -317,38 +316,6 @@ async def send_typed_user(
     if result.get("error") == "user_not_found":
         raise NotFoundException(detail="User not found", error_code="USER_NOT_FOUND")
     return NotificationDispatchResult(**result)
-
-
-class SendToTopic(WriteModel):
-    topic: str = Field(min_length=1, max_length=900, pattern=r"^[A-Za-z0-9\-_.~%]+$")
-    title: str = Field(min_length=1, max_length=200)
-    body: str = Field(min_length=1, max_length=1000)
-    data: dict[str, str] | None = None
-    deep_link: str | None = Field(default=None, max_length=512)
-
-
-@router.post(
-    "/send/topic",
-    response_model=NotificationDispatchResult,
-    responses={
-        409: {"description": "The topic channel is disabled. No client subscribes to topics."}
-    },
-    summary="Send notification to topic (disabled)",
-)
-async def send_topic(
-    req: SendToTopic,
-    _: UserSchema = Depends(get_current_admin),
-) -> NotificationDispatchResult:
-    """Always returns 409 TOPIC_CHANNEL_DISABLED.
-
-    A topic message reaches every subscriber without a consent check, and no
-    client subscribes to a topic. The route stays until the admin UI removes
-    its topic tab.
-    """
-    raise ConflictException(
-        detail="The topic channel is disabled. Send to typed users instead.",
-        error_code="TOPIC_CHANNEL_DISABLED",
-    )
 
 
 class MarketingNotification(WriteModel):

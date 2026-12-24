@@ -2177,42 +2177,6 @@
           "response": []
         },
         {
-          "name": "📣 Send to Topic (Admin)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"topic\": \"{{notification_topic}}\",\n  \"title\": \"System Notice\",\n  \"body\": \"Scheduled maintenance tonight\",\n  \"data\": {\n    \"screen\": \"home\"\n  },\n  \"deep_link\": \"app://home\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/notifications/send/topic",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "notifications",
-                "send",
-                "topic"
-              ]
-            },
-            "description": "Admin-only broadcast to a topic."
-          },
-          "response": []
-        },
-        {
           "name": "📦 Send Bulk Tokens (Admin)",
           "request": {
             "method": "POST",
@@ -4208,30 +4172,6 @@
               ]
             },
             "description": "Analyze a floor plan image for Vastu compliance. Public endpoint, no auth required."
-          },
-          "response": []
-        },
-        {
-          "name": "Vastu Service Health",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/vastu/health",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "vastu",
-                "health"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            },
-            "description": "Check Vastu AI service health status."
           },
           "response": []
         }
