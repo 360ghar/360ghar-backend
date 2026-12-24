@@ -177,6 +177,10 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 
 `tour.publication` serializes gallery changes and validates conversion attribution. `tour.delivery` handles review and generation-scoped streaming. `tour.sharing` serializes recipient opens and revocation.
 
+## Shared implementation paths
+
+Agent pagination lives in `agent/crud.py`. Upload validation and extension handling live in `storage/helpers.py`. The Data Hub auction scrapers pass source-specific parsing strategies to `_parse_auction_with_fallback` in `data_hub/utils.py`.
+
 ## Visit conflicts
 
 For a given visitor and property, `app/services/visit.py` checks whether any active visit starts strictly inside the requested start time plus or minus the visit duration and buffer. Equal endpoints are allowed. Rescheduling excludes the current visit.

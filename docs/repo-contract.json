@@ -201,7 +201,6 @@
   "documented_service_modules": [
     "agent/analytics.py",
     "agent/crud.py",
-    "agent/helpers.py",
     "agent/interactions.py",
     "ai/base.py",
     "ai/image_gen/schemas.py",

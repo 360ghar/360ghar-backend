@@ -758,18 +758,6 @@ class StorageService:
         await db.refresh(media)
         return media
 
-    def _is_valid_upload(self, file: UploadFile, *, allow_documents: bool = False) -> bool:
-        return is_valid_upload(file, allow_documents=allow_documents)
-
-    def _is_valid_content_type(self, content_type: str, *, allow_documents: bool = False) -> bool:
-        return is_valid_content_type(content_type, allow_documents=allow_documents)
-
-    def _infer_content_type_from_extension(self, ext: str) -> str | None:
-        return infer_content_type_from_extension(ext)
-
-    def _get_file_extension(self, filename: str, *, content_type: str | None = None) -> str:
-        return get_file_extension(filename, content_type=content_type)
-
     async def delete_batch(
         self,
         db: AsyncSession,

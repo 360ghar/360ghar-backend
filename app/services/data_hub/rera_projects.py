@@ -21,7 +21,6 @@ not exist on the page.
 from __future__ import annotations
 
 import logging
-import re
 from datetime import datetime
 from typing import Any
 
@@ -36,21 +35,7 @@ from app.services.data_hub.base_scraper import BaseScraper, ScrapeResult
 logger = logging.getLogger(__name__)
 
 _HRERA_URL = "https://haryanarera.gov.in/view_project/search_project"
-_DETAIL_LINK = re.compile(r"project_preview_open/(\d+)")
-
-# The search form's real field names, read from the served markup. The authority
-# select offers RERA-PKL, RERA-GRG, and H-REAT; the year select runs 2018 onward.
-_SEARCH_FIELDS = ("t_case_type", "t_case_no", "t_case_year", "captcha")
 _CAPTCHA_BLOCKED = "HRERA_SEARCH_REQUIRES_CAPTCHA"
-
-
-def _portal_project_id(row: Any) -> str | None:
-    """The portal's project id, read from the filing link in a result row."""
-    for anchor in row.find_all("a", href=True):
-        match = _DETAIL_LINK.search(anchor["href"])
-        if match:
-            return match.group(1)
-    return None
 
 
 class ReraProjectScraper(BaseScraper):

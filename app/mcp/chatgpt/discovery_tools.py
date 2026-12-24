@@ -85,12 +85,6 @@ SHORTLIST_META = build_widget_tool_meta(
 )
 
 
-async def _get_db():
-    """Get database session."""
-    async with AsyncSessionLocal() as db:
-        yield db
-
-
 async def _get_optional_user(db):
     """Get user if authenticated, None for guests."""
     return await get_user_from_mcp_context(db)
