@@ -18,7 +18,9 @@ from app.mcp.tool_ops import (
     compute_portfolio_stats,
     compute_rent_due_items,
     create_lease,
+    create_property,
     enrich_properties_with_lease_info,
+    get_property_detail,
     list_leases,
     list_maintenance_requests,
     list_properties_enriched,
@@ -29,9 +31,6 @@ from app.mcp.tool_ops import (
     update_property_fields,
 )
 from app.mcp.utils import (
-    serialize_lease,
-    serialize_property_basic,
-    serialize_property_full,
     serialize_rent_payment,
 )
 from app.models.enums import (
@@ -42,7 +41,6 @@ from app.models.enums import (
 )
 from app.schemas.pagination import decode_cursor, encode_cursor
 from app.services.ai_agent.tools.helpers import AgentDeps, _user_schema, owner_scope
-from app.services.property import attach_owner_agents, load_viewer
 from app.utils.validators import ValidationUtils
 
 logger = get_logger(__name__)
@@ -113,29 +111,16 @@ async def owner_properties_create(
     Note: For rent/flatmate/PG listings, ``monthly_rent`` must be a positive
     number. The schema validator will reject the request otherwise.
     """
-    from app.schemas.property import PropertyCreate
-    from app.services.pm_properties import create_managed_property
-
     db, user = ctx.deps.db, ctx.deps.user
     assert db is not None
-    prop_type = property_type
-    prop_purpose = purpose
-
-    if main_image_url is not None and not ValidationUtils.is_absolute_url(main_image_url):
-        logger.warning(
-            "Non-absolute main_image_url in AI agent owner_properties_create: %s", main_image_url
-        )
-    if virtual_tour_url is not None and not ValidationUtils.is_absolute_url(virtual_tour_url):
-        logger.warning(
-            "Non-absolute virtual_tour_url in AI agent owner_properties_create: %s",
-            virtual_tour_url,
-        )
-
-    data = PropertyCreate(
+    return await create_property(
+        db,
+        actor=user,
+        owner_id=user.id,
         title=title,
         description=description,
-        property_type=prop_type,
-        purpose=prop_purpose,
+        property_type=property_type,
+        purpose=purpose,
         full_address=full_address,
         city=city,
         locality=locality,
@@ -157,15 +142,10 @@ async def owner_properties_create(
         floor_number=floor_number,
         total_floors=total_floors,
         max_occupancy=max_occupancy,
-        minimum_stay_days=minimum_stay_days if minimum_stay_days is not None else 1,
+        minimum_stay_days=minimum_stay_days,
         main_image_url=main_image_url,
         virtual_tour_url=virtual_tour_url,
     )
-    prop = await create_managed_property(
-        db, actor=_user_schema(user), owner_id=user.id, property_data=data
-    )
-    await db.commit()
-    return {"message": "Property created successfully", "property": serialize_property_basic(prop)}
 
 
 async def owner_properties_get(
@@ -173,20 +153,9 @@ async def owner_properties_get(
     property_id: int,
 ) -> dict[str, Any]:
     """Get detailed information about one of the user's properties."""
-    from app.services.pm_properties import get_managed_property_detail
-
     db, user = ctx.deps.db, ctx.deps.user
     assert db is not None
-    result = await get_managed_property_detail(
-        db, actor=_user_schema(user), property_id=property_id
-    )
-    prop = result["property"]
-    active_lease = result.get("active_lease")
-    await attach_owner_agents(db, [prop])
-    return {
-        "property": serialize_property_full(prop, viewer=await load_viewer(db, user)),
-        "active_lease": serialize_lease(active_lease, user) if active_lease else None,
-    }
+    return await get_property_detail(db, actor=user, property_id=property_id)
 
 
 async def owner_properties_update(
@@ -290,20 +259,9 @@ async def agent_properties_get(
     property_id: int,
 ) -> dict[str, Any]:
     """Get managed property details including owner, lease, and tenant info."""
-    from app.services.pm_properties import get_managed_property_detail
-
     db, user = ctx.deps.db, ctx.deps.user
     assert db is not None
-    result = await get_managed_property_detail(
-        db, actor=_user_schema(user), property_id=property_id
-    )
-    prop = result["property"]
-    lease = result.get("active_lease")
-    await attach_owner_agents(db, [prop])
-    return {
-        "property": serialize_property_full(prop, viewer=await load_viewer(db, user)),
-        "active_lease": serialize_lease(lease, user) if lease else None,
-    }
+    return await get_property_detail(db, actor=user, property_id=property_id)
 
 
 async def agent_properties_create_for_owner(
@@ -325,12 +283,12 @@ async def agent_properties_create_for_owner(
     bathrooms: int | None = None,
 ) -> dict[str, Any]:
     """Create a property listing on behalf of an owner."""
-    from app.schemas.property import PropertyCreate
-    from app.services.pm_properties import create_managed_property
-
     db, user = ctx.deps.db, ctx.deps.user
     assert db is not None
-    data = PropertyCreate(
+    return await create_property(
+        db,
+        actor=user,
+        owner_id=owner_id,
         title=title,
         description=description,
         property_type=property_type,
@@ -346,11 +304,6 @@ async def agent_properties_create_for_owner(
         bedrooms=bedrooms,
         bathrooms=bathrooms,
     )
-    prop = await create_managed_property(
-        db, actor=_user_schema(user), owner_id=owner_id, property_data=data
-    )
-    await db.commit()
-    return {"message": "Property created for owner", "property": serialize_property_basic(prop)}
 
 
 async def agent_properties_verify(

@@ -891,3 +891,57 @@ async def test_lease_terminate_tools_run_the_service(world, monkeypatch):
     assert refused["error"] is True
     await world.db.refresh(world.lease_b)
     assert world.lease_b.status == LeaseStatus.active
+
+
+@pytest.mark.asyncio
+async def test_property_get_tools_answer_like_the_mcp_tools_on_denial(world):
+    from app.mcp.tool_ops import get_property_detail
+
+    for tool, user, role in (
+        (owner_tools.owner_properties_get, world.owner_a, "user"),
+        (owner_tools.agent_properties_get, world.rm_a, "agent"),
+    ):
+        for property_id, code in ((world.prop_b.id, "FORBIDDEN"), (999_999_999, "NOT_FOUND")):
+            result = await tool(_ctx(user, role, world.db), property_id=property_id)
+
+            assert result["code"] == code
+            assert result == await get_property_detail(
+                world.db, actor=user, property_id=property_id
+            )
+
+
+@pytest.mark.asyncio
+async def test_property_create_tools_return_the_full_listing(world):
+    listing = {
+        "title": "Two rooms near the park",
+        "description": "Bright and quiet",
+        "property_type": PropertyType.apartment,
+        "purpose": PropertyPurpose.rent,
+        "full_address": "1 Test Road",
+        "city": "Gurugram",
+        "locality": "Sector 45",
+        "latitude": 28.45,
+        "longitude": 77.06,
+        "base_price": 20000,
+        "monthly_rent": 20000,
+        "bedrooms": 2,
+    }
+
+    mine = await owner_tools.owner_properties_create(
+        _ctx(world.owner_a, "user", world.db), **listing
+    )
+    on_behalf = await owner_tools.agent_properties_create_for_owner(
+        _ctx(world.rm_a, "agent", world.db), owner_id=world.owner_a.id, **listing
+    )
+
+    for result in (mine, on_behalf):
+        assert result["property"]["bedrooms"] == 2
+        # Only the full serializer carries the description.
+        assert result["property"]["description"] == "Bright and quiet"
+
+    owners = await world.db.execute(
+        select(Property.owner_id).where(
+            Property.id.in_([mine["property"]["id"], on_behalf["property"]["id"]])
+        )
+    )
+    assert owners.scalars().all() == [world.owner_a.id, world.owner_a.id]
