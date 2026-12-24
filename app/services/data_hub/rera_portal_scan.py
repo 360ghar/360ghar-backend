@@ -101,6 +101,7 @@ class ReraPortalIdScanner(BaseScraper):
 
     name = "rera_portal_scan"
     requires_playwright = True
+    requires_hrera_rights = True
 
     def __init__(
         self,
@@ -116,12 +117,8 @@ class ReraPortalIdScanner(BaseScraper):
         )
 
     async def run(self, run_type: str = "cron", triggered_by: int | None = None) -> dict:
-        if not settings.HRERA_DATA_ENABLED:
-            return {
-                "status": "disabled",
-                "run_id": None,
-                "reason": "hrera_disabled_by_configuration",
-            }
+        if refusal := self._rights_refusal():
+            return refusal
         if self.end_id is None:
             # Without an end id there is nothing to walk. Fail loudly rather than
             # silently defaulting to an open-ended crawl.

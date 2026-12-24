@@ -41,11 +41,7 @@ _CAPTCHA_BLOCKED = "HRERA_SEARCH_REQUIRES_CAPTCHA"
 class ReraProjectScraper(BaseScraper):
     name = "rera_projects"
     requires_playwright = True
-
-    async def run(self, run_type: str = "cron", triggered_by: int | None = None) -> dict:
-        if not settings.HRERA_DATA_ENABLED:
-            return {"status": "disabled", "run_id": None, "reason": "hrera_disabled_by_configuration"}
-        return await super().run(run_type=run_type, triggered_by=triggered_by)
+    requires_hrera_rights = True
 
     async def _scrape(self) -> ScrapeResult:
         """Report the CAPTCHA blocker instead of returning an empty success.

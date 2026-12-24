@@ -46,11 +46,7 @@ def _classify_complaint_nature(text: str) -> ComplaintNature:
 class ReraComplaintScraper(BaseScraper):
     name = "rera_complaints"
     requires_playwright = True
-
-    async def run(self, run_type: str = "cron", triggered_by: int | None = None) -> dict:
-        if not settings.HRERA_DATA_ENABLED:
-            return {"status": "disabled", "run_id": None, "reason": "hrera_disabled_by_configuration"}
-        return await super().run(run_type=run_type, triggered_by=triggered_by)
+    requires_hrera_rights = True
 
     async def _scrape(self) -> ScrapeResult:
         """Read the case search. A read that parses no complaint fails the run.

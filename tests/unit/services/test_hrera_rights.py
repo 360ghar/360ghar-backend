@@ -1,3 +1,7 @@
+import importlib
+import inspect
+import pkgutil
+import re
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -7,10 +11,10 @@ import pytest
 
 from app.config import settings
 from app.schemas.data_hub import ReraVerifyResult
+from app.services import data_hub
 from app.services.content import digest, facts
 from app.services.data_hub import provenance
-from app.services.data_hub.rera_complaints import ReraComplaintScraper
-from app.services.data_hub.rera_projects import ReraProjectScraper
+from app.services.data_hub.base_scraper import BaseScraper
 from app.services.data_hub_scheduler import _run_daily_scrapers, _run_weekly_scrapers
 
 
@@ -30,8 +34,31 @@ def _source(source_key: str, checked_at: datetime) -> dict:
     }
 
 
+def _scrapers_that_name_a_rera_model() -> list[type[BaseScraper]]:
+    scrapers = []
+    for info in pkgutil.iter_modules(data_hub.__path__, f"{data_hub.__name__}."):
+        module = importlib.import_module(info.name)
+        if not re.search(r"\bRera[A-Z]", inspect.getsource(module)):
+            continue
+        scrapers += [
+            cls
+            for cls in vars(module).values()
+            if inspect.isclass(cls)
+            and issubclass(cls, BaseScraper)
+            and cls.__module__ == module.__name__
+        ]
+    return scrapers
+
+
+HRERA_SCRAPERS = _scrapers_that_name_a_rera_model()
+
+
+def test_hrera_scraper_discovery_finds_every_rera_source() -> None:
+    assert len(HRERA_SCRAPERS) >= 11
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scraper_type", [ReraProjectScraper, ReraComplaintScraper])
+@pytest.mark.parametrize("scraper_type", HRERA_SCRAPERS)
 async def test_disabled_hrera_scraper_stops_before_run_creation(
     scraper_type, monkeypatch
 ) -> None:
@@ -45,7 +72,11 @@ async def test_disabled_hrera_scraper_stops_before_run_creation(
 
     result = await scraper.run(run_type="manual")
 
-    assert result["status"] == "disabled"
+    assert result == {
+        "status": "disabled",
+        "run_id": None,
+        "reason": "hrera_disabled_by_configuration",
+    }
     scraper._scrape.assert_not_awaited()
 
 

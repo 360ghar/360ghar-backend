@@ -501,6 +501,7 @@ class MicroMarketScraper(BaseScraper):
 
     name = "micro_market"
     requires_playwright = False
+    requires_hrera_rights = True
 
     #: The coverage dict ``_scrape`` built for this run. ``_upsert`` runs after
     #: ``_scrape`` and is where the markets get their ids, so it is the only place
@@ -508,15 +509,6 @@ class MicroMarketScraper(BaseScraper):
     #: that ``_scrape`` already handed to the run, not in a log line. A fresh
     #: scraper instance is built per run, so this is per-run state.
     _coverage: dict[str, Any] | None = None
-
-    async def run(self, run_type: str = "cron", triggered_by: int | None = None) -> dict:
-        if not settings.HRERA_DATA_ENABLED:
-            return {
-                "status": "disabled",
-                "run_id": None,
-                "reason": "hrera_disabled_by_configuration",
-            }
-        return await super().run(run_type=run_type, triggered_by=triggered_by)
 
     async def _scrape(self) -> ScrapeResult:
         if not settings.HRERA_DATA_ENABLED:

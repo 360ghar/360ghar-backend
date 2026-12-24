@@ -14,6 +14,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.services.data_hub.utils import _parse_date, address_hash, upsert_bank_auction
 
@@ -97,6 +98,18 @@ class BaseScraper(ABC):
 
     name: str = ""                      # e.g. "circle_rates"
     requires_playwright: bool = False
+    #: True for every scraper that reads or derives RERA register data. ``run``
+    #: refuses it while ``HRERA_DATA_ENABLED`` is off.
+    requires_hrera_rights: bool = False
+
+    def _rights_refusal(self) -> dict | None:
+        if self.requires_hrera_rights and not settings.HRERA_DATA_ENABLED:
+            return {
+                "status": "disabled",
+                "run_id": None,
+                "reason": "hrera_disabled_by_configuration",
+            }
+        return None
 
     async def run(self, run_type: str = "cron", triggered_by: int | None = None) -> dict:
         """Orchestrate: start_run → _scrape (no DB session) → open session → _upsert → finish_run.
@@ -105,6 +118,8 @@ class BaseScraper(ABC):
         session so the background pool is not exhausted while waiting for
         external HTTP responses.
         """
+        if refusal := self._rights_refusal():
+            return refusal
         session_factory = get_bg_session_factory()
 
         # Phase 1: open a short-lived session just to record the run start
