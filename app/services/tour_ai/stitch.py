@@ -41,7 +41,6 @@ logger = get_logger(__name__)
 # widen to a bounded pool if stitch throughput ever matters.
 _STITCH_SEMAPHORE = asyncio.Semaphore(1)
 
-MAX_STITCH_FRAMES = 32
 MAX_FRAME_LONG_SIDE = 1600  # downscale frames to bound stitcher memory
 STITCH_TIMEOUT_SECONDS = 300
 JPEG_QUALITY = 92

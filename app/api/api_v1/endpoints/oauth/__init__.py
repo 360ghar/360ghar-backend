@@ -6,8 +6,6 @@ from .helpers import (
     OAUTH_ACCESS_TOKEN_LIFETIME,
     OAUTH_AUTHORIZATION_CODE_LIFETIME,
     OAUTH_REFRESH_TOKEN_LIFETIME,
-    OAuthAuthorizeRequest,
-    OAuthTokenRequest,
     fetch_client_metadata,
     generate_access_token,
     generate_auth_code,
@@ -33,8 +31,6 @@ __all__ = [
     "CHATGPT_REDIRECT_URIS",
     "CHATGPT_REDIRECT_PREFIXES",
     # Schemas
-    "OAuthAuthorizeRequest",
-    "OAuthTokenRequest",
     "ClientRegistrationRequest",
     # Helpers
     "generate_auth_code",

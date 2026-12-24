@@ -31,13 +31,6 @@ from app.schemas.base import Money, UtcDateTime, WriteModel
 # ---------------------------------------------------------------------------
 
 
-class DataHubMeta(BaseModel):
-    """Metadata attached to every paginated data-hub list response."""
-
-    last_updated: UtcDateTime | None = None
-    is_stale: bool = False
-
-
 class DataHubProvenanceSource(BaseModel):
     """Public-safe source metadata; never includes content, artifacts, or reviewer notes."""
 

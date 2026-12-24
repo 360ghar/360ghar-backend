@@ -5,10 +5,6 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from app.schemas.base import NotNullable, PatchModel, WriteModel
 
 
-class MessageResponse(BaseModel):
-    message: str
-
-
 class NotificationSettings(BaseModel):
     """Notification preferences: one key per channel or category, as returned by the API.
 

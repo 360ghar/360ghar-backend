@@ -11,7 +11,6 @@ from app.services.ai_agent.agent_service import (
     _build_message_history,
     _is_error_result,
     _structured,
-    sse_event,
 )
 
 
@@ -67,9 +66,3 @@ def test_structured_wraps_list_and_string_widget_results():
     assert _structured([1, 2]) == {"raw": [1, 2]}
     assert _structured("plain text") == {"raw": "plain text"}
     assert _structured('{"items": []}') == {"items": []}
-
-
-def test_sse_event_format_is_valid():
-    event = sse_event("done", {"k": "v"})
-    assert event.startswith("event: done\ndata: ")
-    assert event.endswith("\n\n")

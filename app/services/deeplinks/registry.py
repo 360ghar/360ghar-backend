@@ -82,10 +82,6 @@ class AppLinkConfig:
     # here fall back to ``fingerprint_setting``.
     package_fingerprint_overrides: tuple[tuple[str, str], ...] = ()
 
-    @property
-    def primary_android_package(self) -> str:
-        return self.android_packages[0]
-
     def fingerprint_setting_for(self, package: str) -> str:
         """Return the Settings attribute holding ``package``'s fingerprints.
 

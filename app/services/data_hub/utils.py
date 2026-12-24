@@ -130,12 +130,6 @@ def normalize_auction_property_type(raw: object) -> str | None:
     return None
 
 
-def auction_property_type(raw: object) -> AuctionPropertyType | None:
-    """Enum form of normalize_auction_property_type, for response models."""
-    value = normalize_auction_property_type(raw)
-    return AuctionPropertyType(value) if value is not None else None
-
-
 async def upsert_bank_auction(
     db: AsyncSession,
     rec: dict[str, Any],

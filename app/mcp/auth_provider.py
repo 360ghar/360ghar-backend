@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 
-from fastmcp.server.auth import AccessToken, RemoteAuthProvider, TokenVerifier
+from fastmcp.server.auth import AccessToken, TokenVerifier
 
 from app.config import settings
 from app.core.logging import get_logger
@@ -159,55 +159,3 @@ class SupabaseTokenVerifier(TokenVerifier):
 
         logger.debug("Token verification failed")
         return None
-
-
-class SupabaseAuthProvider(RemoteAuthProvider):
-    """
-    RemoteAuthProvider that validates first-party OAuth access tokens
-    for MCP HTTP endpoints.
-
-    It exposes protected resource metadata for the MCP endpoints and
-    advertises the backend's OAuth authorization server located under
-    `/mcp/oauth/*`.
-
-    Note: Supabase JWT authentication is no longer supported in MCP endpoints.
-    All MCP clients must use OAuth 2.1 authorization code flow.
-    """
-
-    def __init__(self) -> None:
-        """
-        Initialize the auth provider using backend configuration.
-
-        FastMCP may instantiate this class without arguments based on the
-        `FASTMCP_SERVER_AUTH` setting. We derive the public base URL from
-        configuration so that MCP HTTP auth works in both local and production
-        environments.
-        """
-        public_base_url = get_public_base_url()
-
-        # Resource server base URL (used to build the protected `/mcp` URL)
-        resource_base_url = public_base_url
-        expected_resource = f"{public_base_url}/mcp"
-
-        # OAuth authorization server issuer URL (path-aware as per RFC 8414)
-        # This will result in metadata being discovered at:
-        #   {scheme}://{host}/.well-known/oauth-authorization-server/mcp/oauth
-        auth_server_url = f"{public_base_url}/mcp/oauth"
-
-        # Initialize token verifier with required scopes and expected resource for audience validation
-        required_scopes = ["mcp:read", "mcp:write"]
-        token_verifier = SupabaseTokenVerifier(
-            required_scopes=required_scopes,
-            expected_resource=expected_resource,
-        )
-
-        super().__init__(
-            token_verifier=token_verifier,
-            authorization_servers=[auth_server_url],  # type: ignore[list-item]
-            base_url=resource_base_url,
-            resource_name="360Ghar MCP API",
-            resource_documentation=f"{public_base_url}/docs",  # type: ignore[arg-type]
-        )
-
-
-

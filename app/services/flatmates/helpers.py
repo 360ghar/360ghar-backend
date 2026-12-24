@@ -50,13 +50,12 @@ def _flatmates_preferences(user: User) -> dict[str, Any]:
 # Profile and Peer Builders
 # ---------------------------------------------------------------------------
 
-# Privacy buckets for flatmates age. Exact ages are never exposed on peer
-# payloads; clients only receive the bucket (see age_bucket_for_age).
-AGE_BUCKETS = ("18-24", "25-30", "31-35", "36-40", "41-45", "46+")
-
 
 def age_bucket_for_age(age: int | None) -> str | None:
-    """Map an exact age to a privacy bucket, or None when the age is unknown."""
+    """Map an exact age to a privacy bucket, or None when the age is unknown.
+
+    Exact ages are never exposed on peer payloads; clients only receive the bucket.
+    """
     if age is None:
         return None
     if age <= 24:

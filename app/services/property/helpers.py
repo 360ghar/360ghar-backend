@@ -18,9 +18,6 @@ def validate_listing_contract(property_type: PropertyType, purpose: PropertyPurp
         raise BadRequestException(detail="PG and flatmate listings must use purpose 'rent'")
 
 
-_validate_listing_contract = validate_listing_contract
-
-
 def build_location_wkt(latitude: float | None, longitude: float | None) -> str | None:
     """Build a PostGIS WKT POINT string with SRID=4326.
 

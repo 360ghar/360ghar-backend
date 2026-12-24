@@ -18,7 +18,6 @@ from app.services.property.crud import (
     update_property,
 )
 from app.services.property.helpers import (
-    _validate_listing_contract,
     build_location_wkt,
     validate_listing_contract,
 )
@@ -61,6 +60,5 @@ __all__ = [
     "get_property_recommendations",
     # Helpers
     "validate_listing_contract",
-    "_validate_listing_contract",
     "build_location_wkt",
 ]

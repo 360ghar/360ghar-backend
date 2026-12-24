@@ -1,17 +1,12 @@
 from __future__ import annotations
 
-import hashlib
-import hmac
 import uuid
-from datetime import datetime
 
-from fastapi import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.core.logging import RequestIDFilter as RequestIDFilter
 from app.core.logging import get_logger, reset_request_id, set_request_id
-from app.core.utils import make_tz_aware, utc_now
 
 logger = get_logger(__name__)
 
@@ -166,66 +161,3 @@ class SecurityHeadersMiddleware:
             await original_send(message)
 
         await self.app(scope, receive, send_with_security_headers)
-
-
-class RequestSignatureValidator:
-    """Validate request signatures for webhook security"""
-
-    @staticmethod
-    def generate_signature(
-        secret: str,
-        method: str,
-        path: str,
-        body: bytes,
-        timestamp: str
-    ) -> str:
-        """Generate HMAC signature for request"""
-        message = f"{method}:{path}:{body.decode('utf-8', errors='replace')}:{timestamp}"
-        signature = hmac.new(
-            secret.encode(),
-            message.encode(),
-            hashlib.sha256
-        ).hexdigest()
-        return signature
-
-    @staticmethod
-    async def validate_request(
-        request: Request,
-        secret: str,
-        max_age_seconds: int = 300
-    ) -> bool:
-        """Validate request signature and timestamp"""
-        # Get signature and timestamp from headers
-        signature = request.headers.get("X-Signature")
-        timestamp = request.headers.get("X-Timestamp")
-
-        if not signature or not timestamp:
-            return False
-
-        # Check timestamp age
-        try:
-            # Normalize ISO 8601 'Z' suffix for Python < 3.11 compatibility
-            normalized_ts = timestamp.replace("Z", "+00:00")
-            request_time = make_tz_aware(datetime.fromisoformat(normalized_ts))
-            if request_time is None:
-                return False
-            if (utc_now() - request_time).total_seconds() > max_age_seconds:
-                logger.warning("Request timestamp too old")
-                return False
-        except ValueError:
-            return False
-
-        # Get request body
-        body = await request.body()
-
-        # Generate expected signature
-        expected_signature = RequestSignatureValidator.generate_signature(
-            secret,
-            request.method,
-            request.url.path,
-            body,
-            timestamp
-        )
-
-        # Compare signatures
-        return hmac.compare_digest(signature, expected_signature)

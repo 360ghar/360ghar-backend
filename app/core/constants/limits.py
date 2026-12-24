@@ -1,8 +1,5 @@
 """Application-wide size and dimension limits."""
 
-# Image processing limits
-THUMBNAIL_MAX_SIZE_PX: int = 512
-WEBP_MAX_DIMENSION_PX: int = 4096
 MAX_STAGING_SOURCE_BYTES: int = 24 * 1024**2
 
 # FCM token refresh buffer (seconds before actual expiry)

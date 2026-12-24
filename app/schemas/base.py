@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Annotated, Any
+from typing import Annotated
 
 from pydantic import (
     AfterValidator,
@@ -37,14 +36,6 @@ def _reject_null(value: object) -> object:
 
 # Put on a PATCH field that must not be cleared: Annotated[str | None, NotNullable] = None.
 NotNullable = BeforeValidator(_reject_null)
-
-
-def apply_patch(obj: Any, body: BaseModel, *, exclude: Iterable[str] = ()) -> None:
-    """Set only the fields the client sent (``model_fields_set``) on an ORM object."""
-    skipped = set(exclude)
-    for name in body.model_fields_set:
-        if name not in skipped:
-            setattr(obj, name, getattr(body, name))
 
 
 def _to_money(value: object) -> float:

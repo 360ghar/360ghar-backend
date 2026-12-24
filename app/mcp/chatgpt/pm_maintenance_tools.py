@@ -10,7 +10,6 @@ from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
     AuthRequiredError,
-    build_widget_tool_meta,
 )
 from app.mcp.chatgpt import get_widget_for_tool
 from app.mcp.chatgpt.pm_shared import _get_optional_user
@@ -38,13 +37,6 @@ from app.schemas.pagination import (
 )
 
 logger = get_logger(__name__)
-
-# ChatGPT tool metadata for widget linkage
-MAINTENANCE_META = build_widget_tool_meta(
-    widget_uri="ui://widget/maintenancewidget.html",
-    invoking="Loading maintenance requests...",
-    invoked="Maintenance data loaded",
-)
 
 
 @user_mcp.tool(

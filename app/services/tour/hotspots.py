@@ -32,14 +32,6 @@ from app.services.tour.scenes import get_scene
 logger = get_logger(__name__)
 
 
-async def get_hotspots(
-    db: AsyncSession, scene_id: str, user_id: int | None = None
-) -> list[Hotspot]:
-    """Get all hotspots for a scene."""
-    items, _, _ = await get_hotspots_page(db, scene_id, user_id, {}, limit=10_000)
-    return items
-
-
 async def get_hotspots_page(
     db: AsyncSession,
     scene_id: str,
@@ -277,7 +269,6 @@ __all__ = [
     "create_hotspot",
     "delete_hotspot",
     "get_hotspot",
-    "get_hotspots",
     "get_hotspots_page",
     "update_hotspot",
     "update_hotspot_position",

@@ -127,15 +127,6 @@ class OAuthTokenStore:
             logger.error("Failed to get auth code: %s", e)
             raise OAuthStorageError(f"Failed to get auth code: {e}") from e
 
-    async def delete_auth_code(self, code: str) -> bool:
-        try:
-            cache = get_cache_manager()
-            await cache.delete(self._key("auth_code", code))
-            return True
-        except Exception as e:
-            logger.error("Failed to delete auth code: %s", e)
-            return False
-
     # ------------------------------------------------------------------
     # Access & Refresh Tokens
     # ------------------------------------------------------------------
@@ -414,16 +405,6 @@ class OAuthTokenStore:
         except Exception as e:
             logger.error("Failed to get OAuth client: %s", e)
             return None
-
-    async def delete_client(self, client_id: str) -> bool:
-        try:
-            cache = get_cache_manager()
-            await cache.delete(self._key("client", client_id))
-            logger.info("Deleted OAuth client: %s", client_id)
-            return True
-        except Exception as e:
-            logger.error("Failed to delete OAuth client: %s", e)
-            return False
 
 
 # Global token store instance

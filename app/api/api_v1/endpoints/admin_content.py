@@ -43,8 +43,6 @@ from app.services.content.served import invalidate_served_keys
 
 router = APIRouter()
 
-REVIEW_STATUSES = ("auto", "needs_review", "approved", "rejected", "failed")
-
 
 @router.post(
     "/run",

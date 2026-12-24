@@ -20,7 +20,6 @@ Usage:
 from enum import Enum
 
 from app.config import settings
-from app.core.constants import DEFAULT_VISION_PROVIDER
 from app.core.logging import get_logger
 from app.services.ai.base import (
     AIMessage,
@@ -104,15 +103,9 @@ async def close_all_providers() -> None:
     await close_provider()
 
 
-def get_default_provider() -> AIProvider:
-    """Return the Agnes AI provider (the only supported provider)."""
-    return get_ai_provider(AIProviderType(DEFAULT_VISION_PROVIDER))
-
-
 # Re-export commonly used types
 __all__ = [
     "get_ai_provider",
-    "get_default_provider",
     "AIProviderType",
     "AIProvider",
     "AIProviderConfig",

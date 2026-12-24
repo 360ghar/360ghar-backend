@@ -121,9 +121,6 @@ logger = logging.getLogger(__name__)
 _PORTAL_BASE = "https://erera.co.in"
 _REGISTER_URL = f"{_PORTAL_BASE}/reradelhiindex/PublicView/RegisteredProjectDetail"
 _DETAIL_URL = f"{_PORTAL_BASE}/reradelhiindex/PublicView/ProjectViewDetails"
-_SEARCH_URL = f"{_PORTAL_BASE}/reradelhiindex/PublicView/ProjectInfo"
-# The search's data endpoint, recorded only so the blocker below names it.
-_SEARCH_DATA_URL = f"{_PORTAL_BASE}/reradelhiindex/PublicView/ProjectPVregdprojectInfo"
 
 _AUTHORITY = "Real Estate Regulatory Authority, NCT of Delhi"
 _JURISDICTION = "NCT of Delhi, India"

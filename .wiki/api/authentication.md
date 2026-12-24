@@ -51,7 +51,7 @@ All auth flows are exposed as FastAPI dependencies in `app/api/api_v1/dependenci
 
 - No `/api/v1/auth/login`, `/auth/refresh`, `/auth/logout`, or `/auth/register` endpoints. Clients use the Supabase SDK directly.
 - No session store on the backend. The backend is stateless with respect to auth - every request re-verifies the JWT.
-- No `/users/me/delete` route. Account deletion is exposed at `DELETE /api/v1/users/me` (canonical, returns `MessageResponse`) and `POST /api/v1/auth/delete-account` (alternate for mobile clients, returns 204). The `delete_user_account` service hard-deletes the Supabase Auth user, anonymizes all PII, and soft-deletes the local row.
+- No `/users/me/delete` route. Account deletion is exposed at `DELETE /api/v1/users/me` (canonical, returns a message) and `POST /api/v1/auth/delete-account` (alternate for mobile clients, returns 204). The `delete_user_account` service hard-deletes the Supabase Auth user, anonymizes all PII, and soft-deletes the local row.
 
 ## MCP auth
 

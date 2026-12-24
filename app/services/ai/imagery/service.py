@@ -36,7 +36,6 @@ logger = get_logger(__name__)
 
 CONCURRENCY = 4
 PAGE = 500  # subjects read per query when looking for work
-KINDS = ("city", "locality", "property", "blog")
 # A pending row older than this is a worker that died. Another run may take it.
 PENDING_TTL = timedelta(minutes=15)
 QUOTA_RETRY = timedelta(minutes=30)

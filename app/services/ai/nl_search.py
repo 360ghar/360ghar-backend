@@ -26,7 +26,6 @@ from app.services.ai.base import AIMessage, AIProvider, AIProviderConfig, AIProv
 logger = get_logger(__name__)
 
 CACHE_TTL = 24 * 3600
-MAX_QUERY = 300
 DEFAULT_EXPLANATION = "Showing results for your search."
 MODEL_TIMEOUT = 45  # seconds. The provider retries on its own, so cap the whole call.
 # The filters a sentence can set. Everything else on GET /properties (position, ids, paging

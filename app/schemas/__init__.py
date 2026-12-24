@@ -12,7 +12,6 @@ from app.schemas.booking import (
     BookingUpdate,
 )
 from app.schemas.common import (
-    MessageResponse,
     NotificationSettings,
     NotificationSettingsWrite,
     PrivacySettings,
@@ -25,7 +24,6 @@ from app.schemas.data_hub import (
     CircleRateResponse,
     ColonyApprovalResponse,
     CourtAuctionResponse,
-    DataHubMeta,
     DataHubProvenanceSource,
     DataHubProvenanceSummary,
     GazetteNotificationResponse,
@@ -72,7 +70,6 @@ from app.schemas.visit import (
     Visit as VisitSchema,
 )
 from app.schemas.visit import (
-    VisitBase,
     VisitCancel,
     VisitCreate,
     VisitReschedule,
@@ -102,7 +99,6 @@ __all__ = [
     "SortBy",
     "UnifiedPropertyFilter",
     # Visit schemas
-    "VisitBase",
     "VisitCreate",
     "VisitUpdate",
     "VisitReschedule",
@@ -119,12 +115,10 @@ __all__ = [
     "BookingAvailability",
     "BookingPricing",
     # Common schemas
-    "MessageResponse",
     "NotificationSettings",
     "NotificationSettingsWrite",
     "PrivacySettings",
     # Data Hub schemas
-    "DataHubMeta",
     "DataHubProvenanceSource",
     "DataHubProvenanceSummary",
     "CircleRateResponse",

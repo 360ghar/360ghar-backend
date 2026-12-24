@@ -10,7 +10,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 import anyio
-from pydantic import BaseModel, HttpUrl
 
 from app.core.logging import get_logger
 from app.services.oauth_token_store import oauth_token_store
@@ -40,27 +39,6 @@ _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 # =============================================================================
 # Pydantic Schemas for OAuth
 # =============================================================================
-
-
-class OAuthAuthorizeRequest(BaseModel):
-    response_type: str
-    client_id: str
-    redirect_uri: HttpUrl | None = None
-    scope: str | None = None
-    state: str | None = None
-    code_challenge: str | None = None  # PKCE
-    code_challenge_method: str | None = None  # PKCE
-    resource: str | None = None
-
-
-class OAuthTokenRequest(BaseModel):
-    grant_type: str
-    code: str | None = None
-    redirect_uri: HttpUrl | None = None
-    client_id: str | None = None
-    refresh_token: str | None = None
-    code_verifier: str | None = None  # PKCE
-    resource: str | None = None
 
 
 # =============================================================================

@@ -193,11 +193,6 @@ class _AgentRunError(Exception):
         self.message = message
 
 
-def sse_event(event: str, data: dict[str, Any]) -> str:
-    """Format a single SSE event from a raw payload dict."""
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
-
-
 def sse_frame(frame: AgentStreamFrame) -> str:
     """Serialize one typed agent frame to an SSE event."""
     return f"event: {frame.event}\ndata: {frame.data.model_dump_json(exclude_unset=True)}\n\n"
@@ -440,33 +435,6 @@ class PydanticAIAgentService:
             raise _AgentRunError(str(e)) from e
 
         yield DoneFrame(data=DoneData(response_text=full_text))
-
-    async def stream_response(
-        self,
-        user_message: str,
-        conversation_id: int | None,
-        conversation_history: list[dict[str, Any]],
-        user: Any,
-        db: AsyncSession | None = None,
-        user_role: str | None = None,
-        session_factory: Any | None = None,
-    ) -> AsyncIterator[str]:
-        """Serialize :meth:`stream_events` into SSE frames.
-
-        Callers that need the typed payloads (e.g. to persist them) should
-        iterate :meth:`stream_events` and serialize with :func:`sse_frame`
-        instead of re-parsing these strings.
-        """
-        async for frame in self.stream_events(
-            user_message,
-            conversation_id,
-            conversation_history,
-            user,
-            db=db,
-            user_role=user_role,
-            session_factory=session_factory,
-        ):
-            yield sse_frame(frame)
 
     async def stream_events(
         self,

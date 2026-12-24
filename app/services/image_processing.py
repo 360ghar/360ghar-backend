@@ -30,14 +30,6 @@ def _normalize_image_mode(img: PILImage) -> tuple[PILImage, bool]:
         return img.convert("RGB"), True
     return img, False
 
-
-# Standard thumbnail sizes
-THUMBNAIL_SIZES = {
-    "small": (256, 128),
-    "medium": (512, 256),
-    "large": (1024, 512),
-}
-
 # Default quality settings
 WEBP_QUALITY = 85
 JPEG_QUALITY = 85
@@ -94,63 +86,6 @@ def generate_thumbnail(
 
     except Exception as e:
         logger.error("Thumbnail generation failed: %s", e, exc_info=True)
-        raise
-
-
-def convert_to_webp(
-    image_bytes: bytes,
-    quality: int = WEBP_QUALITY,
-    max_dimension: int | None = None,
-) -> bytes:
-    """
-    Convert image to WebP format for optimal web delivery.
-
-    Args:
-        image_bytes: Raw image bytes
-        quality: WebP quality (0-100)
-        max_dimension: Optional maximum dimension to resize
-
-    Returns:
-        WebP image as bytes
-    """
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(image_bytes)) as img:
-            rgb_img, _ = _normalize_image_mode(img)
-
-            output_img = rgb_img
-            try:
-                # Resize if max_dimension is specified
-                if max_dimension:
-                    width, height = output_img.size
-                    if width > max_dimension or height > max_dimension:
-                        aspect_ratio = width / height
-                        if width > height:
-                            new_width = max_dimension
-                            new_height = int(max_dimension / aspect_ratio)
-                        else:
-                            new_height = max_dimension
-                            new_width = int(max_dimension * aspect_ratio)
-                        output_img = output_img.resize(
-                            (new_width, new_height),
-                            Image.Resampling.LANCZOS,
-                        )
-
-                # Save as WebP
-                output = io.BytesIO()
-                output_img.save(output, format="WEBP", quality=quality, optimize=True)
-                output.seek(0)
-
-                return output.getvalue()
-            finally:
-                if output_img is not rgb_img:
-                    output_img.close()
-                if rgb_img is not img:
-                    rgb_img.close()
-
-    except Exception as e:
-        logger.error("WebP conversion failed: %s", e, exc_info=True)
         raise
 
 
@@ -406,41 +341,6 @@ def validate_image_decodes(image_bytes: bytes) -> None:
         img.load()
 
 
-def validate_360_panorama(image_bytes: bytes, tolerance: float = 0.1) -> bool:
-    """
-    Validate if image is a 360 equirectangular panorama.
-
-    A valid 360 panorama should have a 2:1 aspect ratio.
-
-    Args:
-        image_bytes: Raw image bytes
-        tolerance: Allowed deviation from 2:1 ratio (default 10%)
-
-    Returns:
-        True if image appears to be a valid 360 panorama
-    """
-    try:
-        width, height = get_image_dimensions(image_bytes)
-
-        # Check for 2:1 aspect ratio (equirectangular projection)
-        expected_ratio = 2.0
-        actual_ratio = width / height
-
-        is_valid = abs(actual_ratio - expected_ratio) <= tolerance
-
-        if not is_valid:
-            logger.warning(
-                "Image aspect ratio %f deviates from expected 2:1 ratio. May not be a valid 360 panorama.",
-                actual_ratio,
-            )
-
-        return is_valid
-
-    except Exception as e:
-        logger.error("360 panorama validation failed: %s", e, exc_info=True)
-        return False
-
-
 def get_image_info(
     image_bytes: bytes | None = None,
     *,
@@ -524,86 +424,4 @@ def get_image_info(
 
     except Exception as e:
         logger.error("Failed to get image info: %s", e, exc_info=True)
-        raise
-
-
-async def process_scene_image(image_bytes: bytes) -> dict[str, Any]:
-    """
-    Process a 360 scene image to generate all required derivatives.
-
-    Opens the source image **once** and reuses it for thumbnail, web-optimized
-    conversion, and metadata extraction to avoid the 3x Pillow open overhead.
-
-    Args:
-        image_bytes: Raw image bytes
-
-    Returns:
-        Dictionary with 'thumbnail', 'web' (WebP optimized), and metadata
-    """
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(image_bytes)) as img:
-            # Convert mode once if needed
-            rgb_img, _ = _normalize_image_mode(img)
-
-            try:
-                # --- Thumbnail (512px max) ---
-                thumb_img = rgb_img.copy()
-                try:
-                    width, height = thumb_img.size
-                    aspect_ratio = width / height
-                    if width > height:
-                        new_w = min(512, width)
-                        new_h = int(new_w / aspect_ratio)
-                    else:
-                        new_h = min(512, height)
-                        new_w = int(new_h * aspect_ratio)
-                    thumb_img.thumbnail((new_w, new_h), Image.Resampling.LANCZOS)
-                    thumb_buf = io.BytesIO()
-                    thumb_img.save(
-                        thumb_buf,
-                        format="WEBP",
-                        quality=WEBP_QUALITY,
-                        optimize=True,
-                    )
-                    thumbnail = thumb_buf.getvalue()
-                finally:
-                    thumb_img.close()
-
-                # --- Web-optimized (4096px max) ---
-                web_img = rgb_img.copy()
-                max_dim = 4096
-                w, h = web_img.size
-                if w > max_dim or h > max_dim:
-                    ar = w / h
-                    if w > h:
-                        new_w = max_dim
-                        new_h = int(max_dim / ar)
-                    else:
-                        new_h = max_dim
-                        new_w = int(new_h * ar)
-                    web_img = web_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                try:
-                    web_buf = io.BytesIO()
-                    web_img.save(web_buf, format="WEBP", quality=WEBP_QUALITY, optimize=True)
-                    web_optimized = web_buf.getvalue()
-                finally:
-                    if web_img is not rgb_img:
-                        web_img.close()
-
-                # --- Metadata (reuse already-open image) ---
-                info = get_image_info(img=img, file_size=len(image_bytes))
-            finally:
-                if rgb_img is not img:
-                    rgb_img.close()
-
-        return {
-            "thumbnail": thumbnail,
-            "web": web_optimized,
-            "info": info,
-        }
-
-    except Exception as e:
-        logger.error("Scene image processing failed: %s", e, exc_info=True)
         raise

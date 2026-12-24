@@ -22,7 +22,6 @@ from .background import (
     _run_tour_optimization,
     analyze_floor_plan_ai,
     apply_hotspot_suggestions,
-    apply_scene_analysis,
     generate_tour,
     optimize_tour,
     spatial_connect_existing_tour,
@@ -116,7 +115,6 @@ __all__ = [
     "_run_hotspot_suggestions",
     "_run_tour_hotspot_suggestions",
     # background
-    "apply_scene_analysis",
     "apply_hotspot_suggestions",
     "generate_tour",
     "optimize_tour",

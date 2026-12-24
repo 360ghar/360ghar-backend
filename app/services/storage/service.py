@@ -640,9 +640,6 @@ class StorageService:
             }
         return {"resource_type": parsed[0], "delivery_type": parsed[1]}
 
-    def get_file_url(self, file_path: str, bucket_name: str | None = None) -> str:
-        return self.cloudinary.get_url(file_path)
-
     def extract_path_from_url(self, public_url: str, bucket_name: str | None = None) -> str | None:
         return self.cloudinary.extract_public_id_from_url(public_url)
 

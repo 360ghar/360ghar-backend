@@ -45,16 +45,6 @@ def _require_utc_offset(value: object) -> object:
 VisitTime = Annotated[UtcDateTime, BeforeValidator(_require_utc_offset)]
 
 
-class VisitBase(BaseModel):
-    property_id: int
-    scheduled_date: UtcDateTime
-    special_requirements: str | None = None
-    visit_context: VisitContext = VisitContext.property_tour
-    counterparty_user_id: int | None = None
-    conversation_id: int | None = None
-    match_id: int | None = None
-
-
 class VisitCreate(WriteModel):
     tour_id: str | None = Field(default=None, min_length=1, max_length=36)
     property_id: int = Field(

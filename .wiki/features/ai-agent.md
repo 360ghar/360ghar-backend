@@ -11,7 +11,7 @@ app/api/api_v1/endpoints/
 └── agent_chat.py          # /agent/chat, /agent/chat-public, conversations CRUD
 app/services/ai_agent/
 ├── __init__.py
-├── agent_service.py       # Agent instance, stream_response, message history builder
+├── agent_service.py       # Agent instance, stream_events, sse_frame, message history builder
 ├── conversation_store.py  # get_or_create_conversation, add_message, get_history, list
 ├── system_prompt.py       # role-aware prompts (guest, user, admin)
 ├── tool_bridge.py         # deprecated shim re-exporting from tools/
@@ -32,7 +32,7 @@ app/models/
 | Abstraction | File | Role |
 |---|---|---|
 | `Agent` | `app/services/ai_agent/agent_service.py` | Pydantic AI Agent built on `OpenAIChatModel` via `OpenAIProvider` |
-| `stream_response` | `app/services/ai_agent/agent_service.py` | Async generator yielding SSE events for model deltas + tool calls |
+| `stream_events` | `app/services/ai_agent/agent_service.py` | Async generator yielding typed frames for model deltas + tool calls; `sse_frame` serializes them |
 | `_build_message_history` | `app/services/ai_agent/agent_service.py` | Reconstructs `ModelMessage` list including `ToolCallPart` / `ToolReturnPart` pairs |
 | `get_tools_for_role` | `app/services/ai_agent/tools/__init__.py` | Returns `GUEST_TOOLS`, `USER_TOOLS`, or `USER_TOOLS + ADMIN_TOOLS` |
 | `get_system_prompt` | `app/services/ai_agent/system_prompt.py` | Assembles BASE_PROMPT + role-specific section |
@@ -50,7 +50,7 @@ graph TD
     EP -->|release main pool| DBClose[db.close]
     DBClose --> Stream[StreamingResponse event_stream]
     Stream --> BG[AsyncSessionLocalBG background pool]
-    BG --> SVC[agent_service.stream_response]
+    BG --> SVC[agent_service.stream_events]
     SVC --> Role[resolve role: guest/user/agent/admin]
     Role --> Tools[get_tools_for_role]
     Role --> Prompt[get_system_prompt]

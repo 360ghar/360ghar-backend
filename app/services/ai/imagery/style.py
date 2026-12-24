@@ -18,8 +18,6 @@ HOUSE_STYLE = (
     "no signs, no watermarks, no people, no faces."
 )
 
-SUBJECT_TYPES = ("city", "locality", "property", "blog")
-
 # Each ratio and size pair is a separate image. OG art is 16:9 at 1K, hero art 16:9 at 2K.
 OG_RATIO, OG_SIZE = "16:9", "1K"
 HERO_RATIO, HERO_SIZE = "16:9", "2K"

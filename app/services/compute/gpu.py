@@ -75,7 +75,6 @@ from app.services.tour_ai.jobs import TERMINAL_JOB_STATUSES, complete_job, fail_
 
 logger = get_logger(__name__)
 
-GPU_AI_JOB_TYPES = frozenset(AIJobType(job_type) for job_type in GPU_JOB_TYPES)
 WEBHOOK_PATH = "/webhooks/gpu/events"
 # The row waits this much longer than the GPU timeout before the sweep ends it.
 GPU_DEADLINE_GRACE_S = 300

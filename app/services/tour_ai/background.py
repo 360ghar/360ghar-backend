@@ -60,46 +60,6 @@ logger = get_logger(__name__)
 # ====================
 
 
-async def apply_scene_analysis(
-    db: AsyncSession, tour_id: str, user_id: int, suggestions: list[dict[str, Any]]
-) -> int:
-    """Apply AI scene analysis suggestions (update titles/descriptions)."""
-    from app.services.tour import get_scene, get_tour
-
-    tour = await get_tour(db, tour_id, user_id, include_scenes=False)
-
-    if tour.user_id != user_id:
-        raise ForbiddenException(detail="Access denied")
-
-    updated_count = 0
-
-    for suggestion in suggestions:
-        scene_id = suggestion.get("scene_id")
-        apply_title = suggestion.get("apply_title", False)
-        apply_description = suggestion.get("apply_description", False)
-
-        if not scene_id or (not apply_title and not apply_description):
-            continue
-
-        try:
-            scene = await get_scene(db, scene_id, user_id)
-
-            if apply_title and suggestion.get("suggested_title"):
-                scene.title = suggestion["suggested_title"]
-
-            if apply_description and suggestion.get("suggested_description"):
-                scene.description = suggestion["suggested_description"]
-
-            updated_count += 1
-
-        except Exception as e:
-            logger.error("Error applying suggestion for scene %s: %s", scene_id, e, exc_info=True)
-
-    await db.commit()
-    logger.info("Applied %s scene analysis suggestions for tour %s", updated_count, tour_id)
-    return updated_count
-
-
 async def apply_hotspot_suggestions(
     db: AsyncSession,
     scene_id: str,

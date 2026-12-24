@@ -876,15 +876,6 @@ async def build_spatial_tour(
     return scenes_to_tour_plan(title, scenes)
 
 
-def tour_plan_summary(plan: dict[str, Any]) -> str:
-    """Human-readable summary of a tour plan (for CLI/logs)."""
-    lines = [f"{plan['title']}  (start: {plan['initial_scene_id']})"]
-    for s in plan["scenes"]:
-        links = ", ".join(f"{h['target_scene_id']}@{h['position']['yaw']:.0f}deg" for h in s["hotspots"])
-        lines.append(f"  {s['id']:<16} -> {links or '(no links)'}")
-    return "\n".join(lines)
-
-
 __all__ = [
     "analyze_panorama",
     "analyze_and_build_scenes",
@@ -894,6 +885,5 @@ __all__ = [
     "graph_summary",
     "scenes_to_tour_plan",
     "start_scene_id",
-    "tour_plan_summary",
     "SPATIAL_SYSTEM_PROMPT",
 ]

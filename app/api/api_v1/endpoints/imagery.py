@@ -19,7 +19,6 @@ logger = get_logger(__name__)
 router = APIRouter()
 admin_router = APIRouter()
 
-OG_KINDS = ("property", "locality", "blog", "city")
 KIND_ALIASES = {"post": "blog"}  # the website names a blog post "post"
 CACHE_ART = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
 CACHE_FALLBACK = "public, max-age=60, s-maxage=300"  # short, so the card appears soon after the art is made

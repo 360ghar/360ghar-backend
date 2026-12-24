@@ -33,7 +33,6 @@ MAX_ATTEMPTS = 3  # first try plus two retries with the errors fed back
 MAX_CONSECUTIVE_PROVIDER_ERRORS = 3
 # A sheet with fewer facts cannot support a 40-word summary without padding. No model call.
 MIN_FACTS_TO_GENERATE = 3
-ENTITY_TYPES = ("locality", "property")
 
 # Optional per-type step that adds to the body after validation (property image alt text).
 # It awaits ``before_call`` ahead of each model call and returns the extra body keys.

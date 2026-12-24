@@ -48,9 +48,6 @@ def get_actor_role(actor: Actor) -> UserRole:
         return UserRole.user
 
 
-_get_actor_role = get_actor_role
-
-
 async def assert_can_manage_owner_portfolio(
     db: AsyncSession, *, actor: Actor, owner_id: int
 ) -> None:

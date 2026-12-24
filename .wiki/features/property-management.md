@@ -49,7 +49,7 @@ app/models/
 | `assert_can_access_property` | `app/services/pm_authz.py` | Property-scope check with optional tenant lease lookup |
 | `assert_can_access_lease` | `app/services/pm_authz.py` | Lease-scope check resolving tenant, owner, and RM |
 | `can_access_booking` | `app/services/pm_authz.py` | Booking-scope check for stays overlap |
-| `_get_actor_role` | `app/services/pm_authz.py` | Normalises `UserRole` from model or schema |
+| `get_actor_role` | `app/services/pm_authz.py` | Normalises `UserRole` from model or schema |
 | `create_lease` | `app/services/pm_leases.py` | Validates dates, prevents duplicate active leases, persists. REST, MCP tool_ops, the admin agent tool and the AI owner tool all call it |
 | `generate_rent_charges` | `app/services/pm_rent.py` | Idempotent monthly charge generation for active leases |
 | `record_rent_payment` | `app/services/pm_rent.py` | Records `RentPayment`, updates `RentCharge.status` |
@@ -57,7 +57,7 @@ app/models/
 
 ## How it works
 
-Every PM call starts in `pm_authz.py`. The actor is resolved through `_get_actor_role` (handling both `UserRole` enum columns and string schemas) and routed to one of four scope assertions. Admins pass everywhere. Agents must have `agent_id` linked to the owner's `users.agent_id` column (the RM assignment). Owners act on their own portfolio. Tenants are allowed only when `allow_tenant=True` and they hold an active lease on the property. On a lease, `terminate`, `renew`, `upload-signed` and rent charge generation are owner-side: a tenant on the lease gets 403. Tenants read their own data with `as_tenant=true` on `GET /pm/leases`, `GET /pm/inspections`, `GET /pm/documents`, `GET /pm/rent/charges` and `GET /pm/rent/payments`. The flag is refused for agents and admins (403). Without it, the list shows the caller's own portfolio.
+Every PM call starts in `pm_authz.py`. The actor is resolved through `get_actor_role` (handling both `UserRole` enum columns and string schemas) and routed to one of four scope assertions. Admins pass everywhere. Agents must have `agent_id` linked to the owner's `users.agent_id` column (the RM assignment). Owners act on their own portfolio. Tenants are allowed only when `allow_tenant=True` and they hold an active lease on the property. On a lease, `terminate`, `renew`, `upload-signed` and rent charge generation are owner-side: a tenant on the lease gets 403. Tenants read their own data with `as_tenant=true` on `GET /pm/leases`, `GET /pm/inspections`, `GET /pm/documents`, `GET /pm/rent/charges` and `GET /pm/rent/payments`. The flag is refused for agents and admins (403). Without it, the list shows the caller's own portfolio.
 
 ```mermaid
 graph TD

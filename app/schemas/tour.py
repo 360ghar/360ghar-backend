@@ -1441,17 +1441,6 @@ class TourGenerationResponse(BaseModel):
     scene_ids: list[str]
 
 
-class TourOptimizationRequest(WriteModel):
-    """Request payload for AI tour optimization."""
-
-    goals: list[str] | None = None
-    focus_areas: list[str] | None = None
-    update_titles: bool | None = False
-    update_descriptions: bool | None = False
-    suggest_hotspots: bool | None = False
-    language: str | None = Field(default=None, max_length=20)
-
-
 # ====================
 # AI job results (ai_jobs.result, one model per job type)
 # ====================

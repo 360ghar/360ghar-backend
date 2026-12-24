@@ -6,8 +6,6 @@ import hashlib
 import json
 from typing import Any
 
-from fastapi import Request
-
 
 def generate_hash(data: Any) -> str:
     """Generate short MD5 hash from data.
@@ -68,39 +66,6 @@ def build_cache_key(
     return ":".join(parts)
 
 
-def build_request_cache_key(
-    prefix: str,
-    request: Request,
-    include_user: bool = False,
-    user_id: int | None = None,
-    param_names: list[str] | None = None,
-) -> str:
-    """Build cache key from FastAPI Request object.
-
-    Args:
-        prefix: Key prefix
-        request: FastAPI Request object
-        include_user: Include user in key
-        user_id: User ID if authenticated
-        param_names: Specific query params to include (None = all)
-
-    Returns:
-        Cache key string
-    """
-    params = dict(request.query_params)
-
-    if param_names:
-        params = {k: v for k, v in params.items() if k in param_names}
-
-    return build_cache_key(
-        prefix,
-        request.url.path,
-        include_user=include_user,
-        user_id=user_id,
-        **params,
-    )
-
-
 class CacheKeyPatterns:
     """Standard cache key patterns for invalidation.
 
@@ -116,18 +81,3 @@ class CacheKeyPatterns:
     BLOG_TAGS = "blog:tags:*"
     FAQS = "faqs:*"
     VERSIONS = "versions:*"
-
-    @classmethod
-    def for_property(cls, property_id: int) -> str:
-        """Get pattern for a specific property's cache entries."""
-        return f"property:{property_id}:*"
-
-    @classmethod
-    def for_user(cls, user_id: int) -> str:
-        """Get pattern for a specific user's cache entries."""
-        return f"user:{user_id}:*"
-
-    @classmethod
-    def for_prefix(cls, prefix: str) -> str:
-        """Get pattern for any prefix."""
-        return f"{prefix}:*"

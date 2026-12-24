@@ -326,15 +326,6 @@ async def assign_agent_to_user(db: AsyncSession, user_id: int, agent_id: int | N
         assignment_reason="manual_assigned" if is_manual else "auto_assigned"
     )
 
-async def get_agents_by_type(db: AsyncSession, agent_type: str) -> list[AgentSchema]:
-    """Get agents by type (general, specialist, senior)"""
-    stmt = select(Agent).where(
-        and_(Agent.is_active, Agent.agent_type == agent_type)
-    )
-    result = await db.execute(stmt)
-    agents = result.scalars().all()
-    return [AgentSchema.model_validate(agent) for agent in agents]
-
 async def update_agent_availability(db: AsyncSession, agent_id: int, is_available: bool) -> bool:
     """Update agent availability status"""
     stmt = select(Agent).where(Agent.id == agent_id)

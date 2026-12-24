@@ -16,12 +16,6 @@ from app.services.data_hub.utils import generate_slug
 
 logger = logging.getLogger(__name__)
 
-_IGRS_URL = "https://jamabandi.nic.in/land records/NakalRecord"  # best effort
-_CIRCLE_RATE_URL = "https://registration.rajasthan.gov.in"  # fallback reference
-
-# Known Gurugram sectors for seed data (in case scraping fails)
-_KNOWN_SECTORS = [f"Sector {i}" for i in range(1, 116)]
-
 
 class CircleRateScraper(BaseScraper):
     name = "circle_rates"
