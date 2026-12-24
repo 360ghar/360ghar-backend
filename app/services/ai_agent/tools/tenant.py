@@ -21,7 +21,7 @@ from app.mcp.tool_ops import (
 )
 from app.models.enums import MaintenanceCategory
 from app.schemas.pagination import decode_cursor
-from app.services.ai_agent.tools.helpers import AgentDeps
+from app.services.ai_agent.deps import AgentDeps
 
 logger = get_logger(__name__)
 

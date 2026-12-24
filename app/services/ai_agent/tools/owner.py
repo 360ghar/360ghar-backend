@@ -30,6 +30,7 @@ from app.mcp.tool_ops import (
     update_maintenance_status,
     update_property_fields,
 )
+from app.mcp.tool_ops.scope import _user_schema, owner_scope
 from app.mcp.utils import (
     serialize_rent_payment,
 )
@@ -40,7 +41,7 @@ from app.models.enums import (
     PropertyType,
 )
 from app.schemas.pagination import decode_cursor, encode_cursor
-from app.services.ai_agent.tools.helpers import AgentDeps, _user_schema, owner_scope
+from app.services.ai_agent.deps import AgentDeps
 from app.utils.validators import ValidationUtils
 
 logger = get_logger(__name__)

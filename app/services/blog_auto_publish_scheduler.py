@@ -66,8 +66,3 @@ def start_auto_blog_publish_scheduler(app: FastAPI) -> None:
         "Auto blog publish job registered",
         extra={"cron": settings.AUTO_BLOG_CRON, "timezone": settings.AUTO_BLOG_TIMEZONE},
     )
-
-
-def start_auto_blog_scheduler(app: FastAPI) -> None:
-    """Backward-compatible alias for the auto blog scheduler starter."""
-    start_auto_blog_publish_scheduler(app)

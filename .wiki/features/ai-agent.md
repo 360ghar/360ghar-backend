@@ -21,7 +21,6 @@ app/services/ai_agent/
     ├── owner.py           # owner_* and agent_* tools (676 lines)
     ├── tenant.py          # tenant_* tools
     ├── booking.py         # bookings_* and agent_bookings_* tools
-    ├── helpers.py         # AgentDeps, _user_schema
     └── visits.py          # visits re-exports
 app/models/
 └── ai_conversations.py    # AIConversation, AIConversationMessage
@@ -38,7 +37,7 @@ app/models/
 | `get_system_prompt` | `app/services/ai_agent/system_prompt.py` | Assembles BASE_PROMPT + role-specific section |
 | `get_or_create_conversation` | `app/services/ai_agent/conversation_store.py` | Loads or creates an `AIConversation` row |
 | `add_message` | `app/services/ai_agent/conversation_store.py` | Persists messages with role, content, tool_name, tool_args, tool_result |
-| `AgentDeps` | `app/services/ai_agent/tools/helpers.py` | Dependency container passed to Pydantic AI tools |
+| `AgentDeps` | `app/services/ai_agent/deps.py` | Dependency container passed to Pydantic AI tools |
 
 ## How it works
 
@@ -101,7 +100,7 @@ Add a new agent tool by implementing it in `app/services/ai_agent/tools/`, regis
 | `app/services/ai_agent/tools/tenant.py` | Tenant tools |
 | `app/services/ai_agent/tools/booking.py` | Booking tools |
 | `app/services/ai_agent/tools/discovery.py` | Guest discovery tools |
-| `app/services/ai_agent/tools/helpers.py` | `AgentDeps` dependency container |
+| `app/services/ai_agent/deps.py` | `AgentDeps` dependency container |
 | `app/services/ai_agent/tool_bridge.py` | Deprecated re-export shim |
 | `app/models/ai_conversations.py` | `AIConversation`, `AIConversationMessage` |
 | `app/mcp/tool_ops/` | Shared business logic with MCP servers |

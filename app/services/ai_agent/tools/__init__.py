@@ -29,10 +29,6 @@ from app.services.ai_agent.tools.discovery import (  # noqa: F401 — re-exports
     guest_property_recommendations,
     guest_property_search,
 )
-from app.services.ai_agent.tools.helpers import (  # noqa: F401 — re-exports
-    AgentDeps,
-    _user_schema,
-)
 from app.services.ai_agent.tools.owner import (  # noqa: F401 — re-exports
     admin_system_status,
     agent_dashboard_overview,
@@ -131,9 +127,6 @@ def get_tools_for_role(role: str) -> list[tuple[str, Any, str]]:
 
 
 __all__ = [
-    # Helpers
-    "AgentDeps",
-    "_user_schema",
     # Discovery
     "guest_property_search",
     "guest_property_details",

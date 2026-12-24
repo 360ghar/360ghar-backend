@@ -17,7 +17,7 @@ from app.mcp.tool_ops import search_properties
 from app.mcp.utils import serialize_property_basic, serialize_property_full
 from app.models.enums import PropertyPurpose, PropertyType
 from app.schemas.pagination import decode_cursor, encode_cursor
-from app.services.ai_agent.tools.helpers import AgentDeps
+from app.services.ai_agent.deps import AgentDeps
 from app.services.property import load_viewer
 from app.services.visibility import Viewer, mask_owner_contact
 

@@ -15,8 +15,7 @@ app/
 │   ├── errors.py                  # Exception handlers
 │   ├── mcp.py                     # MCP HTTP app construction (lazy)
 │   ├── routing.py                 # Route and mount registration
-│   ├── scheduler.py               # Shared AsyncIOScheduler singleton
-│   └── request_context.py         # Re-export of request ID helpers from core/logging
+│   └── scheduler.py               # Shared AsyncIOScheduler singleton
 └── middleware/
     ├── security.py                # SecurityHeaders, RequestID, RequestLogging
     ├── rate_limit.py              # RateLimitMiddleware + EndpointRateLimiter

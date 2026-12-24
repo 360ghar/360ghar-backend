@@ -224,7 +224,7 @@ app/
 │   ├── storage_paths.py    # Upload path generation + sanitization
 │   ├── image_processing.py # Thumbnail generation, EXIF extraction (Pillow)
 │   ├── custom_domain.py    # Custom domain DNS verification for tours
-│   └── infrastructure/     # Composition root wiring (lifespan, middleware, errors, MCP app construction, routing, request_context, scheduler)
+│   └── infrastructure/     # Composition root wiring (lifespan, middleware, errors, MCP app construction, routing, scheduler)
 ├── repositories/           # Complex database queries (BaseRepository, PropertyRepository, PropertyQueryBuilder)
 ├── models/                 # SQLAlchemy ORM models
 │   └── social.py           # UserMatch, UserConversation, UserMessage, UserBlock, UserReport, AppCatalog
@@ -296,7 +296,7 @@ async def get_properties(
 | Purpose | Location |
 |---------|----------|
 | App factory (thin composition root) | `app/factory.py` |
-| Infrastructure wiring | `app/infrastructure/` (lifespan, middleware, errors, mcp, routing, request_context) |
+| Infrastructure wiring | `app/infrastructure/` (lifespan, middleware, errors, mcp, routing) |
 | Shared scheduler | `app/infrastructure/scheduler.py` |
 | Shared HTTP clients | `app/core/http.py` |
 | Main entry | `app/main.py` |
@@ -306,7 +306,7 @@ async def get_properties(
 | Auth dependencies | `app/api/api_v1/dependencies/auth.py` |
 | Custom exceptions | `app/core/exceptions.py` |
 | Settings | `app/core/config.py` |
-| Config re-exports | `app/config/settings.py`, `app/config/constants.py` |
+| Config re-exports | `app/config/settings.py` |
 | App constants | `app/core/constants/` |
 | Core utilities | `app/core/utils.py` |
 | Logging + request ID | `app/core/logging.py` |
@@ -902,7 +902,7 @@ The MCP servers are compatible with the OpenAI Apps SDK and the MCP Apps standar
 | Apps SDK helpers | `app/mcp/apps_sdk.py` |
 | Shared tool business logic | `app/mcp/tool_ops/` |
 | Multi-client tools | `app/mcp/chatgpt/` |
-| PM tool modules (ChatGPT) | `app/mcp/chatgpt/pm_shared.py`, `pm_dashboard_tools.py`, `pm_lease_tools.py`, `pm_maintenance_tools.py`, `pm_owner_tools.py`, `pm_rent_tools.py`, `pm_tenant_tools.py` |
+| PM tool modules (ChatGPT) | `app/mcp/chatgpt/pm_shared.py`, `pm_dashboard_tools.py`, `pm_lease_tools.py`, `pm_maintenance_tools.py`, `pm_rent_tools.py`, `pm_tenant_tools.py` |
 | Response formatters | `app/mcp/chatgpt/response_formatter.py` |
 | Widget registry | `app/mcp/chatgpt/__init__.py` |
 | Widget bridge (multi-host) | `chatgpt-widgets/src/utils/bridge.ts` |
@@ -916,7 +916,7 @@ The MCP servers are compatible with the OpenAI Apps SDK and the MCP Apps standar
 
 > **Note on `tool_ops/`**: These modules contain the shared business logic (service calls, DB queries, authorization, serialization) used by both MCP servers and the AI agent tool bridge. When adding new MCP tools, implement the logic in `app/mcp/tool_ops/` first, then wire it through both `user/server.py`/`admin/` and `services/ai_agent/tools/`.
 
-> **Note on PM tools split**: The former `app/mcp/chatgpt/pm_tools.py` has been decomposed into domain-specific modules (`pm_shared.py`, `pm_dashboard_tools.py`, `pm_lease_tools.py`, `pm_maintenance_tools.py`, `pm_owner_tools.py`, `pm_rent_tools.py`, `pm_tenant_tools.py`). Shared serialization helpers are in `pm_shared.py`.
+> **Note on PM tools split**: The former `app/mcp/chatgpt/pm_tools.py` has been decomposed into domain-specific modules (`pm_shared.py`, `pm_dashboard_tools.py`, `pm_lease_tools.py`, `pm_maintenance_tools.py`, `pm_rent_tools.py`, `pm_tenant_tools.py`). Shared serialization helpers are in `pm_shared.py`.
 
 ## When To Update Docs
 - Any new public endpoint or router family

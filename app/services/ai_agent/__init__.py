@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app.services.ai_agent.agent_service import PydanticAIAgentService
-    from app.services.ai_agent.tools import AgentDeps
+    from app.services.ai_agent.deps import AgentDeps
 
 __all__ = ["PydanticAIAgentService", "AgentDeps", "get_agent_service"]
 
@@ -18,7 +18,7 @@ def __getattr__(name: str) -> Any:
 
         return PydanticAIAgentService
     if name == "AgentDeps":
-        from app.services.ai_agent.tools import AgentDeps
+        from app.services.ai_agent.deps import AgentDeps
 
         return AgentDeps
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

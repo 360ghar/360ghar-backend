@@ -26,9 +26,10 @@ from app.mcp.tool_ops import (
     list_user_bookings,
     update_booking_status,
 )
+from app.mcp.tool_ops.scope import owner_scope
 from app.models.enums import BookingStatus
 from app.schemas.pagination import decode_cursor
-from app.services.ai_agent.tools.helpers import AgentDeps, owner_scope
+from app.services.ai_agent.deps import AgentDeps
 
 logger = get_logger(__name__)
 

@@ -32,7 +32,6 @@ app/mcp/
 │   ├── pm_dashboard_tools.py
 │   ├── pm_lease_tools.py
 │   ├── pm_maintenance_tools.py
-│   ├── pm_owner_tools.py
 │   ├── pm_rent_tools.py
 │   ├── pm_tenant_tools.py
 │   ├── pm_shared.py       # shared PM serialization helpers

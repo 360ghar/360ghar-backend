@@ -19,13 +19,6 @@ from .helpers import (  # noqa: F401 – public re-exports
     is_valid_upload,
     validate_magic_bytes,
 )
-from .paths import (  # noqa: F401 – public re-exports
-    StorageFolder,
-    generate_storage_path,
-    get_folder_for_content_type,
-    parse_user_id_from_path,
-    sanitize_filename,
-)
 from .processing import (  # noqa: F401 – public re-exports
     process_existing_scene_image,
     upload_scene_image,
@@ -48,12 +41,6 @@ __all__ = [
     "is_valid_content_type",
     "is_valid_upload",
     "validate_magic_bytes",
-    # Paths
-    "StorageFolder",
-    "generate_storage_path",
-    "get_folder_for_content_type",
-    "parse_user_id_from_path",
-    "sanitize_filename",
     # Processing
     "process_existing_scene_image",
     "upload_scene_image",

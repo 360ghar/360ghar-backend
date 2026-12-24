@@ -47,13 +47,6 @@ def test_base_api_exception_envelope_is_preserved():
     }
 
 
-def test_legacy_request_id_filter_import_remains_compatible():
-    from app.core.logging import RequestIDFilter
-    from app.infrastructure.request_context import RequestIDFilter as LegacyRequestIDFilter
-
-    assert LegacyRequestIDFilter is RequestIDFilter
-
-
 def test_canonical_domain_modules_expose_existing_property_service():
     from app.services.property import get_unified_properties_optimized
 

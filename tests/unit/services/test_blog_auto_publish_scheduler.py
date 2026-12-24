@@ -27,7 +27,7 @@ async def test_start_auto_blog_scheduler_is_disabled(monkeypatch):
     dummy = DummyScheduler()
     monkeypatch.setattr(scheduler_mod, "_scheduler", dummy)
 
-    mod.start_auto_blog_scheduler(app=None)
+    mod.start_auto_blog_publish_scheduler(app=None)
 
     assert len(dummy.jobs) == 0
 
@@ -40,7 +40,7 @@ async def test_start_auto_blog_scheduler_registers_daily_job(monkeypatch):
     dummy = DummyScheduler()
     monkeypatch.setattr(scheduler_mod, "_scheduler", dummy)
 
-    mod.start_auto_blog_scheduler(app=None)
+    mod.start_auto_blog_publish_scheduler(app=None)
 
     assert len(dummy.jobs) == 1
     job = dummy.jobs[0]
