@@ -10,7 +10,6 @@ the functions that apply AI suggestions to scenes and hotspots.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -706,34 +705,9 @@ async def _apply_spatial_tour_plan(
 
     from .daytona_service import generate_tour_in_sandbox
 
-    # Optional skill file injected into the sandbox agent (plain text prompt
-    # context, e.g. the spatial-360-tour SKILL.md). Defaults to the built-in prompt.
-    skill_path = os.path.join(
-        os.path.dirname(__file__),
-        "../../../../360-tours/.agents/skills/spatial-360-tour/SKILL.md",
-    )
-    skill_content = ""
-    try:
-        if os.path.exists(skill_path):
-            with open(skill_path, encoding="utf-8") as f:
-                skill_content = f.read()
-        else:
-            logger.warning(
-                "spatial: tour skill file not found at %s; using built-in prompt",
-                skill_path,
-            )
-    except OSError as exc:
-        logger.warning(
-            "spatial: could not read tour skill file %s: %s; using built-in prompt",
-            skill_path,
-            exc,
-        )
-        skill_content = ""
-
     try:
         plan = await generate_tour_in_sandbox(
             images_base64=panoramas,
-            skill_content=skill_content,
             title=fallback_title,
         )
     except AIProviderError:

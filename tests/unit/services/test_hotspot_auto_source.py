@@ -171,11 +171,13 @@ async def test_spatial_tour_plan_sets_llm(db_session, test_user) -> None:
         patch(
             "app.services.tour_ai.daytona_service.generate_tour_in_sandbox",
             AsyncMock(return_value=plan),
-        ),
+        ) as sandbox,
     ):
         created_ids, _, _ = await _apply_spatial_tour_plan(
             db_session, tour, MagicMock(), apply_to_scenes=False
         )
+    # The prompt comes from this repository only, not from files beside the checkout.
+    assert set(sandbox.await_args.kwargs) == {"images_base64", "title"}
     await db_session.flush()
     assert len(created_ids) == 1
     rows = (await db_session.execute(select(Hotspot).where(Hotspot.id.in_(created_ids)))).scalars()

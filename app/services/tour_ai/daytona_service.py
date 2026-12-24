@@ -2,9 +2,9 @@
 Daytona Sandbox integration for virtual tour generation.
 
 ``generate_tour_in_sandbox()`` spins up an isolated Daytona sandbox, uploads the
-panoramas + a self-contained Gemini agent script (plus an optional SKILL.md-style
-prompt file), runs the agent inside the sandbox, and returns the validated
-tour.json plan. The sandbox is always destroyed afterwards, even on failure.
+panoramas + a self-contained Gemini agent script and its prompt, runs the agent
+inside the sandbox, and returns the validated tour.json plan. The sandbox is
+always destroyed afterwards, even on failure.
 
 The agent script is pure Python stdlib (``urllib``) so no ``pip install`` is
 needed inside the sandbox; it calls the Gemini REST API with the panoramas as
@@ -160,7 +160,6 @@ def _build_agent_prompt(
     title: str,
     description: str | None,
     images: list[dict[str, Any]],
-    skill_content: str,
 ) -> str:
     """Assemble the full prompt text uploaded to the sandbox."""
     lines = [
@@ -175,13 +174,7 @@ def _build_agent_prompt(
         hint = str(image.get("filename_hint") or image.get("image_url") or "")
         lines.append(f"{index}. image_key={key}; weak_hint={hint}")
     lines.append("Return one complete JSON object matching the schema. Do not include prose.")
-    prompt = "\n".join(lines)
-    if skill_content.strip():
-        prompt = (
-            "Additional tour-building instructions (follow these when they do not "
-            f"conflict with the schema above):\n{skill_content.strip()}\n\n{prompt}"
-        )
-    return prompt
+    return "\n".join(lines)
 
 
 async def _upload_file(
@@ -212,7 +205,6 @@ async def _read_output(sandbox: Any, remote_path: str) -> str:
 
 async def generate_tour_in_sandbox(
     images_base64: list[dict[str, Any]],
-    skill_content: str = "",
     title: str = "Virtual Tour",
     description: str | None = None,
 ) -> dict[str, Any]:
@@ -223,8 +215,6 @@ async def generate_tour_in_sandbox(
     Args:
         images_base64: list of {"key", "image_base64", "mime_type", "image_url",
             "filename_hint"} — the panoramas to plan the tour from.
-        skill_content: optional extra instructions (e.g. a SKILL.md) injected
-            into the agent prompt.
         title: requested tour title (fallback used when the model omits one).
         description: optional property/context description.
 
@@ -256,7 +246,7 @@ async def generate_tour_in_sandbox(
         }
         for index, image in enumerate(images_base64)
     ]
-    prompt = _build_agent_prompt(title, description, images, skill_content)
+    prompt = _build_agent_prompt(title, description, images)
 
     timeout = settings.DAYTONA_SANDBOX_TIMEOUT_SECONDS
     sandbox_id: str | None = None
