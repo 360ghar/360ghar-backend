@@ -537,15 +537,6 @@ async def test_public_tour_detail_returns_floor_plans_and_no_settings_copy(
     assert "floor_plans" not in (body.get("settings") or {})
 
 
-@pytest.mark.asyncio
-async def test_public_scenes_list_is_a_cursor_page(guest_client, db_session, test_user):
-    tour = await _tour(db_session, test_user)
-    await _scene(db_session, tour, order_index=0)
-    response = await guest_client.get(f"/api/v1/public/tours/{tour.id}/scenes")
-    assert response.status_code == 200, response.text
-    assert set(response.json()) >= {"items", "next_cursor", "has_more", "limit", "total"}
-
-
 # -----------------------------------------------------------------------------
 # Capture (tours-web-5, tours-web-6, tours-web-7)
 # -----------------------------------------------------------------------------

@@ -12,7 +12,7 @@ import uuid
 import pytest
 
 from app.models.enums import TourStatus, TourVisibility
-from app.models.tours import FloorPlan, Hotspot, Scene, Tour
+from app.models.tours import Hotspot, Scene, Tour
 
 _IMG = "https://res.cloudinary.com/demo/image/upload/room.jpg"
 
@@ -103,17 +103,6 @@ async def test_public_tour_hides_inactive_hotspots(guest_client, db_session, tes
     assert titles == ["Visible"]
 
 
-@pytest.mark.asyncio
-async def test_public_scenes_list_hides_inactive_hotspots(guest_client, db_session, test_user):
-    tour = await _tour(db_session, test_user)
-    scene = await _scene(db_session, tour)
-    db_session.add(_hotspot(scene, title="Hidden", is_active=False))
-    await db_session.flush()
-    response = await guest_client.get(f"/api/v1/public/tours/{tour.id}/scenes")
-    assert response.status_code == 200, response.text
-    assert response.json()["items"][0]["hotspots"] == []
-
-
 # tours-web-31: PATCH null on custom_data is a 422, not a silent clear.
 @pytest.mark.asyncio
 async def test_hotspot_patch_null_custom_data_is_422(user_client, db_session, test_user):
@@ -137,31 +126,5 @@ async def test_tour_patch_rejects_unknown_button_style(user_client, db_session, 
     response = await user_client.patch(
         f"/api/v1/tours/{tour.id}",
         json={"settings": {"branding": {"button_style": "round"}}},
-    )
-    assert response.status_code == 422, response.text
-
-
-# Floor-plan markers: unknown keys are rejected on the markers route.
-@pytest.mark.asyncio
-async def test_floor_plan_markers_put_rejects_unknown_marker_keys(
-    user_client, db_session, test_user
-):
-    tour = await _tour(
-        db_session, test_user, status=TourStatus.draft, visibility=TourVisibility.private
-    )
-    scene = await _scene(db_session, tour)
-    plan = FloorPlan(
-        id=str(uuid.uuid4()),
-        tour_id=tour.id,
-        name="Ground",
-        image_url=_IMG,
-        floor_number=1,
-        markers=[],
-    )
-    db_session.add(plan)
-    await db_session.flush()
-    response = await user_client.put(
-        f"/api/v1/tours/{tour.id}/floor-plans/{plan.id}/markers",
-        json=[{"scene_id": scene.id, "x": 10, "y": 20, "bogus": True}],
     )
     assert response.status_code == 422, response.text

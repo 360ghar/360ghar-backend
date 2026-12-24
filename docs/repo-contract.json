@@ -102,7 +102,6 @@
       "/capture-sessions/{id}/complete",
       "/capture-sessions/{id}/cancel",
       "/scenes/{scene_id}/stitch",
-      "/tours/{tour_id}/scenes/from-upload",
       "/tours/{tour_id}/scenes/from-uploads",
       "/scenes/{scene_id}/preprocess",
       "/tours/{tour_id}/location",

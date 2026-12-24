@@ -20878,114 +20878,6 @@
         ]
       }
     },
-    "/api/v1/tours/{tour_id}/scenes/from-upload": {
-      "post": {
-        "tags": [
-          "tours"
-        ],
-        "summary": "Create a scene from an uploaded panorama",
-        "description": "Add a scene from a panorama original that the owner uploaded to R2.\n\nUpload the original first (POST /tours/{tour_id}/uploads, kind pano_original,\nthen /uploads/complete). The scene goes last. It has image_url \"\" and\nis_processed false until processing makes the 4096 px web image, the\nthumbnail, the VR texture and any tiles. Privacy blur is on by default.\nFollow the job on /ws/jobs/{job_id}.\nPublic views do not show the scene before then. Send the provenance that you\nknow; without it the scene stores null.",
-        "operationId": "create_scene_from_upload_api_v1_tours__tour_id__scenes_from_upload_post",
-        "parameters": [
-          {
-            "name": "tour_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Tour Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SceneFromUpload"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SceneDeriveResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not a tour of the caller, or the key is not a panorama original of this tour (code UPLOAD_NOT_FOUND).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The original is not in storage (code UPLOAD_NOT_IN_STORAGE).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many calls from this client (code RATE_LIMIT_EXCEEDED).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "R2 storage is not configured (code R2_NOT_CONFIGURED).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error. Every non-2xx response has this body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/v1/tours/{tour_id}/scenes/reorder": {
       "post": {
         "tags": [
@@ -25561,87 +25453,6 @@
         ]
       }
     },
-    "/api/v1/tours/{tour_id}/floor-plans/{floor_plan_id}/markers": {
-      "put": {
-        "tags": [
-          "floor-plans"
-        ],
-        "summary": "Update floor plan markers",
-        "description": "Update only the markers on a floor plan.\n\nThis is a convenience endpoint for marker placement in the editor.",
-        "operationId": "update_floor_plan_markers_api_v1_tours__tour_id__floor_plans__floor_plan_id__markers_put",
-        "parameters": [
-          {
-            "name": "tour_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Tour Id"
-            }
-          },
-          {
-            "name": "floor_plan_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Floor Plan Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/FloorPlanMarkerIn"
-                },
-                "title": "Markers"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FloorPlanResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error. Every non-2xx response has this body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/v1/dashboard/stats": {
       "get": {
         "tags": [
@@ -26286,103 +26097,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PublicTourWithScenes"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorEnvelope"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error. Every non-2xx response has this body.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/public/tours/{tour_id}/scenes": {
-      "get": {
-        "tags": [
-          "public-tours"
-        ],
-        "summary": "Get public tour scenes",
-        "description": "Get the scenes of a publicly accessible tour, in order_index order, with their hotspots.",
-        "operationId": "get_public_tour_scenes_api_v1_public_tours__tour_id__scenes_get",
-        "parameters": [
-          {
-            "name": "tour_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Tour Id"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Opaque pagination cursor from a prior response's next_cursor.",
-              "title": "Cursor"
-            },
-            "description": "Opaque pagination cursor from a prior response's next_cursor."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100,
-              "minimum": 1,
-              "description": "Max items to return (1-100).",
-              "default": 20,
-              "title": "Limit"
-            },
-            "description": "Max items to return (1-100)."
-          },
-          {
-            "name": "include_total",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "description": "If true, include a total count (extra COUNT query).",
-              "default": false,
-              "title": "Include Total"
-            },
-            "description": "If true, include a total count (extra COUNT query)."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CursorPage_PublicScene_"
                 }
               }
             }
@@ -48026,58 +47740,6 @@
           "total"
         ],
         "title": "CursorPage[Property]"
-      },
-      "CursorPage_PublicScene_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PublicScene"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          },
-          "has_more": {
-            "type": "boolean",
-            "title": "Has More",
-            "default": false
-          },
-          "limit": {
-            "type": "integer",
-            "title": "Limit"
-          },
-          "total": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total",
-            "description": "Set only when the request sets include_total=true; otherwise null."
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "next_cursor",
-          "has_more",
-          "limit",
-          "total"
-        ],
-        "title": "CursorPage[PublicScene]"
       },
       "CursorPage_RentChargeWithTotals_": {
         "properties": {
@@ -75247,23 +74909,6 @@
         "title": "SceneCreate",
         "description": "Schema for creating a scene. order_index is server-owned: the new scene goes last."
       },
-      "SceneDeriveResponse": {
-        "properties": {
-          "scene": {
-            "$ref": "#/components/schemas/Scene"
-          },
-          "job": {
-            "$ref": "#/components/schemas/AIJobBase"
-          }
-        },
-        "type": "object",
-        "required": [
-          "scene",
-          "job"
-        ],
-        "title": "SceneDeriveResponse",
-        "description": "202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its processing job.\n\nThe scene has image_url \"\" and is_processed false until the job ends."
-      },
       "SceneDimensions": {
         "properties": {
           "width": {
@@ -75608,7 +75253,7 @@
           "original_key"
         ],
         "title": "SceneFromUpload",
-        "description": "Body of POST /tours/{tour_id}/scenes/from-upload: a scene from an R2 panorama original.\n\noriginal_key is the key of a confirmed pano_original upload of this tour. The\nserver never guesses provenance: without it the scene stores null (unknown)."
+        "description": "One item of POST /tours/{tour_id}/scenes/from-uploads: a scene from an R2 panorama original.\n\noriginal_key is the key of a confirmed pano_original upload of this tour. The\nserver never guesses provenance: without it the scene stores null (unknown)."
       },
       "SceneGps": {
         "properties": {

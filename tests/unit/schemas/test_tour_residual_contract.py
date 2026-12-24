@@ -1,4 +1,4 @@
-"""BE-tours residual pass: the viewer event enum (be-tours-34) and the public scene page (be-tours-14).
+"""BE-tours residual pass: the viewer event enum (be-tours-34).
 
 Each test fails on the code as it stood before the residual pass.
 """
@@ -8,7 +8,6 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from app.factory import create_app
 from app.models.enums import TourEventType
 from app.schemas.tour import TourEventPayload, ViewerEventType
 
@@ -38,19 +37,3 @@ def test_viewer_event_values_are_stored_event_types():
 def test_viewer_cannot_post_view_like_or_unknown_events(event_type: str):
     with pytest.raises(ValidationError):
         TourEventPayload.model_validate({"event_type": event_type})
-
-
-# be-tours-14: the public scene list declares its response (no ORM passthrough).
-def test_public_scenes_route_declares_the_public_scene_page():
-    spec = create_app(testing=True).openapi()
-    operation = spec["paths"]["/api/v1/public/tours/{tour_id}/scenes"]["get"]
-    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
-
-    assert "$ref" in schema, schema
-    page = spec["components"]["schemas"][schema["$ref"].rsplit("/", 1)[-1]]
-    item_ref = page["properties"]["items"]["items"]["$ref"]
-    assert item_ref.endswith("/PublicScene")
-
-    scene = spec["components"]["schemas"]["PublicScene"]["properties"]
-    assert "scene_metadata" in scene
-    assert "processing_error" not in scene

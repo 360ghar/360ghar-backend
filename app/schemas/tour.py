@@ -769,7 +769,7 @@ class SceneUpdate(PatchModel):
 
 
 class SceneFromUpload(WriteModel):
-    """Body of POST /tours/{tour_id}/scenes/from-upload: a scene from an R2 panorama original.
+    """One item of POST /tours/{tour_id}/scenes/from-uploads: a scene from an R2 panorama original.
 
     original_key is the key of a confirmed pano_original upload of this tour. The
     server never guesses provenance: without it the scene stores null (unknown).
@@ -1316,16 +1316,6 @@ class AIJobBase(BaseModel):
 class AIJobResponse(BaseModel):
     """Response containing an AI job."""
 
-    job: AIJobBase
-
-
-class SceneDeriveResponse(BaseModel):
-    """202 body of POST /tours/{tour_id}/scenes/from-upload: the new scene and its processing job.
-
-    The scene has image_url "" and is_processed false until the job ends.
-    """
-
-    scene: Scene
     job: AIJobBase
 
 

@@ -195,7 +195,7 @@ class ScenePreprocessOptions(BaseModel):
 
     @property
     def any_step(self) -> bool:
-        """False when every step is off (from-upload then queues pano_derive)."""
+        """False when every step is off (from-uploads then queues pano_derive)."""
         return self.level or self.blur or self.depth or self.nadir != "none"
 
 

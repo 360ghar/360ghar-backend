@@ -14,7 +14,6 @@ from app.core.logging import get_logger
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
 from app.schemas.tour import (
     FloorPlanCreate,
-    FloorPlanMarkerIn,
     FloorPlanResponse,
     FloorPlanUpdate,
 )
@@ -166,40 +165,6 @@ async def update_floor_plan(
         floor_plan_id=floor_plan_id,
         user_id=current_user.id,
         data=data,
-        tour_id=tour_id,
-    )
-    return (
-        await owner_page(
-            db, tour_id, current_user.id, [FloorPlanResponse.model_validate(floor_plan)]
-        )
-    )[0]
-
-
-@router.put(
-    "/tours/{tour_id}/floor-plans/{floor_plan_id}/markers",
-    response_model=FloorPlanResponse,
-    summary="Update floor plan markers",
-)
-async def update_floor_plan_markers(
-    tour_id: str,
-    floor_plan_id: str,
-    markers: list[FloorPlanMarkerIn],
-    db: AsyncSession = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_active_user),
-):
-    """
-    Update only the markers on a floor plan.
-
-    This is a convenience endpoint for marker placement in the editor.
-    """
-    # Convert markers to list of dicts
-    markers_data = [m.model_dump() for m in markers]
-
-    floor_plan = await tour_service.update_floor_plan_markers(
-        db=db,
-        floor_plan_id=floor_plan_id,
-        user_id=current_user.id,
-        markers=markers_data,
         tour_id=tour_id,
     )
     return (

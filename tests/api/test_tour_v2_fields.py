@@ -297,12 +297,6 @@ async def test_public_scene_hides_original_and_capture_meta(
     assert scene["provenance"] == "phone_stitch"
     assert scene["position_m"]["estimated"] is True
 
-    page = await guest_client.get(f"/api/v1/public/tours/{tour.id}/scenes")
-    assert page.status_code == 200, page.text
-    item = page.json()["items"][0]
-    assert "original" not in item["assets"]
-    assert "capture_meta" not in item
-
 
 @pytest.mark.asyncio
 async def test_non_owner_scene_list_hides_original_and_capture_meta(

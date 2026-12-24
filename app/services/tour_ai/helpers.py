@@ -44,7 +44,7 @@ logger = get_logger(__name__)
 def scene_is_ready(scene: Scene) -> bool:
     """True when the scene has an image.
 
-    A scene from an uploaded original (POST /tours/{id}/scenes/from-upload) has
+    A scene from an uploaded original (POST /tours/{id}/scenes/from-uploads) has
     image_url "" until its pano_derive job ends. AI jobs do not use it before then.
     """
     return bool(scene.image_url)

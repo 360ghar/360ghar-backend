@@ -1,6 +1,6 @@
 """Tour AI jobs skip scenes that are not ready (image_url "").
 
-A scene from POST /tours/{id}/scenes/from-upload has no image until its
+A scene from POST /tours/{id}/scenes/from-uploads has no image until its
 pano_derive job ends. Tour-wide runners send only ready scenes to the provider,
 and a single-scene job on a scene that is not ready gives 409 SCENE_NOT_READY
 before the enqueue, so no job row and no credit reserve exist. The provider and

@@ -46,7 +46,7 @@ All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter
 | `/design-studio` | design-studio | `design_studio.py` | AI image generation (public, 10/min per IP). `POST /design-studio/stage` virtually stages a room photo: fixed room and style choices, a visible "Virtually staged" band, `staged: true`, 5/min per IP, body cap 7.2 MB. |
 | `/vastu` | vastu | `vastu.py` | Vastu checker (public). |
 | (root) | deeplinks | `app/api/deeplinks.py` | Public deep-link fallback pages and well-known files (no auth), mounted at the root. Apps: 360 Ghar, Estate, FlatMates, Stays and 360 Tours (`/tours/create/{propertyId}`, `new` when there is no property). See `docs/deep-linking.md`. The JSON link-generation API was removed. |
-| `/tours` | tours | `tours.py` | Virtual tour CRUD. Includes `POST /tours/{tour_id}/generate-3d` (textured skybox mesh AIJob) and `POST /tours/{tour_id}/scenes/from-upload` (scene from an R2 original; queues `pano_derive`, 202). |
+| `/tours` | tours | `tours.py` | Virtual tour CRUD. Includes `POST /tours/{tour_id}/generate-3d` (textured skybox mesh AIJob) and `POST /tours/{tour_id}/scenes/from-uploads` (scenes from R2 originals; queues `pano_derive`, 202). |
 | `/tours` | tours | `tour_uploads.py` | Presigned R2 uploads of tour originals, video, capture logs, plans and capture frames: `POST /tours/{tour_id}/uploads`, `/uploads/complete`, `/uploads/abort` (owner). See `docs/tours-v2.md`. |
 | `/tours` | tours | `tour_worlds.py` | 3D worlds (`/tours/{tour_id}/worlds`) and the metric plan model (`/tours/{tour_id}/plan-model`, `/plan-model/confirm`), owner only. Confirmation accepts `expected_updated_at` to reject stale reviews. |
 | `/admin/tours` | tours-admin | `tours_admin.py` | Admin: tour jobs with timing and GPU cost, entitlements, credit adjustments, and the moderation queue. |
@@ -106,7 +106,6 @@ The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry 
 | POST | `/capture-sessions/{id}/complete` | Stitch job IDs in `processing.items` and reasons in `processing.skipped` |
 | POST | `/capture-sessions/{id}/cancel` | Cancel pending work and remove unused draft scenes |
 | POST | `/scenes/{scene_id}/stitch` | 202. Calibrated v3 or legacy stitch job |
-| POST | `/tours/{tour_id}/scenes/from-upload` | 202. Scene and image job |
 | POST | `/tours/{tour_id}/scenes/from-uploads` | 202. Results for 1 to 50 uploads, including individual errors |
 | POST | `/scenes/{scene_id}/preprocess` | 202. Process the saved original or return its active job. A change to the options during processing gives 409 `SCENES_PROCESSING`. |
 | GET, PATCH | `/tours/{tour_id}/location` | Read or correct the map anchor and north |

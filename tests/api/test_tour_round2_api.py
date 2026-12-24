@@ -159,29 +159,6 @@ async def test_anonymous_public_tour_has_no_user_id_and_no_exif(
     assert "processing_error" not in body["scenes"][0]
 
 
-@pytest.mark.asyncio
-async def test_public_scenes_list_uses_the_public_scene_shape(guest_client, db_session, test_user):
-    tour = await _tour(
-        db_session, test_user, status=TourStatus.published, visibility=TourVisibility.public
-    )
-    scene = await _scene(
-        db_session, tour, metadata={"exif": {"camera": {"make": "Apple"}}}, error="raw"
-    )
-    db_session.add_all(
-        [
-            _hotspot(scene, title="Shown", is_active=True),
-            _hotspot(scene, title="Hidden", is_active=False),
-        ]
-    )
-    await db_session.flush()
-    response = await guest_client.get(f"/api/v1/public/tours/{tour.id}/scenes")
-    assert response.status_code == 200, response.text
-    item = response.json()["items"][0]
-    assert "processing_error" not in item
-    assert "exif" not in (item["scene_metadata"] or {})
-    assert [h["title"] for h in item["hotspots"]] == ["Shown"]
-
-
 # Review item 8 and 9: the visibility rules hold across publish, unpublish and duplicate.
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("reviewed_tour")

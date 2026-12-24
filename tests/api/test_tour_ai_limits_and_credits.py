@@ -27,7 +27,6 @@ from app.models.tours import AIJob, Tour
 from app.schemas.tour import (
     AIJobBase,
     AIJobResponse,
-    SceneDeriveResponse,
     TourGenerationResponse,
 )
 from app.schemas.tour_intake import SceneBatchDeriveResponse
@@ -68,12 +67,10 @@ EXPECTED_LIMITS = {
     ("ai", "/scenes/{scene_id}/hotspots"): ("tours-ai:scene-hotspots", {60: 10}),
     ("ai", "/tours/{tour_id}/descriptions"): ("tours-ai:descriptions", {60: 10}),
     ("scenes", "/{scene_id}/stitch"): ("tours-ai:stitch", {60: 6}),
-    ("tours", "/{tour_id}/scenes/from-upload"): ("tours-media:derive", {60: 30}),
 }
 JOB_RESPONSE_MODELS = (
     AIJobResponse,
     TourGenerationResponse,
-    SceneDeriveResponse,
     SceneBatchDeriveResponse,
 )
 # POST routes of ai.router that do not create a job.

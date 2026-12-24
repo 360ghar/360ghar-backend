@@ -17,11 +17,11 @@ async def test_from_upload_options(user_client, db_session, test_user, store, op
     tour = await _tour(db_session, test_user)
     key = await _original(store)
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload",
-        json={"original_key": key, "preprocess": options},
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads",
+        json={"items": [{"original_key": key, "preprocess": options}]},
     )
     assert response.status_code == 202, response.text
-    job = response.json()["job"]
+    job = response.json()["items"][0]["job"]
     assert job["job_type"] == name and job["cost_credits"] == 0
     row = await db_session.get(AIJob, job["id"])
     assert row.payload["options"]["blur"] == (options is None)
@@ -77,11 +77,11 @@ async def test_gallery_retry_reuses_active_job_and_rejects_changed_options(
     tour = await _tour(db_session, test_user)
     key = await _original(store)
     created = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload",
-        json={"original_key": key, "preprocess": options or None},
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads",
+        json={"items": [{"original_key": key, "preprocess": options or None}]},
     )
     assert created.status_code == 202, created.text
-    job = await db_session.get(AIJob, created.json()["job"]["id"])
+    job = await db_session.get(AIJob, created.json()["items"][0]["job"]["id"])
     job.status = status
     await db_session.commit()
     path = f"/api/v1/scenes/{job.scene_id}/preprocess"

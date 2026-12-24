@@ -94,7 +94,6 @@ async def _published_tour(
 async def _public_statuses(client, tour_id: str, short_code: str) -> dict[str, int]:
     calls = {
         "public tour": client.get(f"/api/v1/public/tours/{tour_id}", params={"track": "false"}),
-        "public scenes": client.get(f"/api/v1/public/tours/{tour_id}/scenes"),
         "event": client.post(
             f"/api/v1/public/tours/{tour_id}/events", json={"event_type": "share"}
         ),

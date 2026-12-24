@@ -26,7 +26,6 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 | POST | `/tours/{tour_id}/uploads/complete` | Owner | `TourUploadResult` |
 | POST | `/tours/{tour_id}/uploads/abort` | Owner | 204 |
 | POST | `/tours/{tour_id}/scenes/from-uploads` | Owner | 202 `SceneBatchDeriveResponse` (1–50 items) |
-| POST | `/tours/{tour_id}/scenes/from-upload` | Owner | 202 `SceneDeriveResponse` (new scene and its media job) |
 | POST | `/scenes/{scene_id}/preprocess` | Owner | Repeat processing of the stored original |
 | PUT | `/tours/{tour_id}/property` | Owner or admin | `TourPropertyLinkResponse` |
 | POST | `/ai/tours/{tour_id}/assemble` | Owner | 202 `AIJobResponse`, `generate_tour` v2 |
@@ -63,7 +62,6 @@ table gives another role.
 | POST | `/capture-sessions/{id}/complete` | Stitch job IDs in `processing.items` and reasons in `processing.skipped` |
 | POST | `/capture-sessions/{id}/cancel` | Cancel pending work and remove unused draft scenes |
 | POST | `/scenes/{scene_id}/stitch` | 202. Calibrated v3 or legacy stitch job |
-| POST | `/tours/{tour_id}/scenes/from-upload` | 202. Scene and image job |
 | POST | `/tours/{tour_id}/scenes/from-uploads` | 202. Results for 1 to 50 uploads, including individual errors |
 | POST | `/scenes/{scene_id}/preprocess` | 202. Process the saved original again |
 | GET, PATCH | `/tours/{tour_id}/location` | Read or correct the map anchor and north |
@@ -630,7 +628,7 @@ Every job-creating tour AI route has a per-IP burst limit (`ai_limit`,
 429 when passed): `tours-ai:analyze` 10/min, `tours-ai:connect-spatial`
 5/min, `tours-ai:generate` 3/min and 20/hour, `tours-ai:scene-hotspots`
 10/min, `tours-ai:descriptions` 10/min, `tours-ai:stitch` 6/min and
-`tours-media:derive` 30/min. `POST /ai/tours/generate` checks the balance
+`tours-media:derive-batch` 10/min. `POST /ai/tours/generate` checks the balance
 before it uploads the images.
 
 ## R2 storage
@@ -766,17 +764,18 @@ checks the full image again. A raw `.insp` or `.insv` file or a pair of
 fisheye images gives `INSTA360_EXPORT_REQUIRED`. Export as a 360 photo from
 the Insta360 app first.
 
-For a folder, send `{items: [ … ]}` to `POST /tours/{tour_id}/scenes/from-uploads`.
-Each item has the same fields as the single request. Each response item has
+Send `{items: [ … ]}` with 1 to 50 items. The fields below are those of one item, and a file
+error comes back in the `error` of its item.
+Each response item has
 an index, the original key, and either a scene and job or an error with a code
 and message. A file error does not roll back other files. Reuse the original
 key on retry. A lock on the tour protects scene order and returns the existing
 scene and job for a key that is still attached.
 
 1. Upload the original as `pano_original` (above).
-2. `POST /tours/{tour_id}/scenes/from-upload` with `{original_key, preprocess?, filename?, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
-   - The key must be a `pano_original` of this tour that exists (404
-     `UPLOAD_NOT_FOUND`, 409 `UPLOAD_NOT_IN_STORAGE`).
+2. `POST /tours/{tour_id}/scenes/from-uploads` with items `{original_key, preprocess?, filename?, title?, description?, provenance?, capture_meta?, position_m?, heading_deg?, floor_index?, room_key?}`.
+   - The key must be a `pano_original` of this tour that exists
+     (`UPLOAD_NOT_FOUND`, `UPLOAD_NOT_IN_STORAGE`).
    - The route creates the scene with `image_url = ""`, `is_processed=false`
      and `assets.original`, and queues `pano_preprocess` (0 credits). Set all steps
      to off for `pano_derive`. The route returns 202 with the scene and the job.
@@ -1246,7 +1245,7 @@ scene (`image_url != ""`) or at least one `ready` world. Otherwise it gives
 A tour has `moderation_status` `none`, `flagged`, `approved` or `rejected`.
 
 - A `flagged` or `rejected` tour gives 404 on every public path:
-  `GET /public/tours/{id}`, `GET /public/tours/{id}/scenes`, likes, events and
+  `GET /public/tours/{id}`, likes, events and
   embeds, `GET /tours/{id}` for a signed-in user who is not the owner, and
   `/share/tours/{id}`. A property does not link to it (`tour_id` and
   `tour_cover_pano_url` are `null`).

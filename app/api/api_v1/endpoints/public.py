@@ -24,8 +24,7 @@ from app.core.utils import utc_now
 from app.middleware.rate_limit import get_client_ip
 from app.models.enums import TourEventType
 from app.models.tours import Tour, TourLike
-from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
-from app.schemas.tour import PublicScene, PublicTourWithScenes, TourEventPayload, TourLikeCount
+from app.schemas.tour import PublicTourWithScenes, TourEventPayload, TourLikeCount
 from app.services import tour as tour_service
 
 router = APIRouter()
@@ -152,38 +151,6 @@ async def get_public_tour(
             await db.rollback()
 
     return await tour_service.tour_detail_view(db, tour, None)
-
-
-@router.get(
-    "/tours/{tour_id}/scenes",
-    response_model=CursorPage[PublicScene],
-    summary="Get public tour scenes",
-)
-async def get_public_tour_scenes(
-    tour_id: str,
-    page: CursorParams = Depends(),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Get the scenes of a publicly accessible tour, in order_index order, with their hotspots.
-    """
-    items, next_payload, total = await tour_service.get_scenes_page(
-        db,
-        tour_id,
-        None,
-        page.decoded(),
-        page.limit,
-        include_total=page.include_total,
-    )
-    public_items = [
-        tour_service.active_hotspots_only(PublicScene.model_validate(item)) for item in items
-    ]
-    if public_items:
-        from app.services.tour.delivery import for_public
-
-        tour = await _get_public_tour(db, tour_id)
-        public_items = [for_public(tour, s) for s in public_items]
-    return build_cursor_page(public_items, limit=page.limit, next_payload=next_payload, total=total)
 
 
 @router.post(

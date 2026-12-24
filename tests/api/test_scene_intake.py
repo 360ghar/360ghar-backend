@@ -24,14 +24,13 @@ pytestmark = pytest.mark.asyncio
         (b"not a photo", "NOT_A_PANORAMA"),
     ],
 )
-async def test_from_upload_probe_422(user_client, db_session, test_user, store, data, code):
+async def test_from_upload_probe_error(user_client, db_session, test_user, store, data, code):
     tour = await _tour(db_session, test_user)
     key = await _original(store, data=data)
     result = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload", json={"original_key": key}
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
     )
-    assert result.status_code == 422, result.text
-    assert result.json()["error"]["code"] == code
+    assert result.json()["items"][0]["error"]["code"] == code
     assert not (await db_session.scalars(select(Scene).where(Scene.tour_id == tour.id))).all()
 
 
@@ -42,9 +41,9 @@ async def test_from_upload_records_exif_location_without_overwriting_owner(
     path = f"/api/v1/tours/{tour.id}"
     for direction in ["NE", "SW"]:
         key = await _original(store, data=panorama(gps=direction))
-        result = await user_client.post(path + "/scenes/from-upload", json={"original_key": key})
+        result = await user_client.post(path + "/scenes/from-uploads", json={"items": [{"original_key": key}]})
         assert result.status_code == 202, result.text
-        scene = result.json()["scene"]
+        scene = result.json()["items"][0]["scene"]
         assert scene["scene_metadata"]["gps"]["latitude"] == pytest.approx(
             28.6 if direction == "NE" else -28.6
         )
@@ -66,15 +65,15 @@ async def test_from_upload_partial_meta(user_client, db_session, test_user, stor
     tour = await _tour(db_session, test_user)
     key = await _original(store, data=panorama((400, 100), metadata=xmp(**CROP)))
     result = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload", json={"original_key": key}
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
     )
     assert result.status_code == 202, result.text
-    scene = result.json()["scene"]
+    scene = result.json()["items"][0]["scene"]
     meta = scene["capture_meta"]
     assert meta["intake"]["source"] == "gpano" and meta["intake"]["kind"] == "partial"
     assert meta["covered_yaw_deg"] == [-90, 90] and meta["covered_pitch_deg"] == [0, 45]
     assert meta["compass_heading_deg"] == 32.5 and scene["heading_deg"] is None
-    job = await db_session.get(AIJob, result.json()["job"]["id"])
+    job = await db_session.get(AIJob, result.json()["items"][0]["job"]["id"])
     assert job.payload["intake"]["coverage"]["estimated"] is False
 
 
@@ -128,7 +127,7 @@ async def test_abort_cannot_delete_attached_original(user_client, db_session, te
     key = await _original(store, data=panorama())
     path = f"/api/v1/tours/{tour.id}"
     assert (
-        await user_client.post(path + "/scenes/from-upload", json={"original_key": key})
+        await user_client.post(path + "/scenes/from-uploads", json={"items": [{"original_key": key}]})
     ).status_code == 202
     abort = await user_client.post(path + "/uploads/abort", json={"key": key})
     assert abort.status_code == 409 and abort.json()["error"]["code"] == "UPLOAD_IN_USE"
@@ -149,9 +148,9 @@ async def test_abort_between_probe_and_attach_does_not_leave_broken_scene(
 
     monkeypatch.setattr(store, "get_range", read_then_abort)
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload", json={"original_key": key}
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
     )
-    assert response.status_code == 409, response.text
+    assert response.json()["items"][0]["error"]["code"] == "UPLOAD_NOT_IN_STORAGE"
     assert not await db_session.scalar(select(Scene.id).where(Scene.tour_id == tour.id))
 
 
@@ -188,9 +187,9 @@ async def test_completed_upload_replays_serve_owner_media_once_per_batch(
     monkeypatch.setattr(delivery, "snapshot", snapshot)
     tour = await _tour(db_session, test_user)
     tid, prefix = tour.id, tour.storage_prefix
-    path = f"/api/v1/tours/{tid}/scenes/from-upload"
+    path = f"/api/v1/tours/{tid}/scenes/from-uploads"
     items = [{"original_key": await _original(store)} for _ in range(3)]
-    response = await user_client.post(path + "s", json={"items": items})
+    response = await user_client.post(path, json={"items": items})
     assert response.status_code == 202, response.text
     initial = response.json()["items"]
     snapshot.assert_not_awaited()
@@ -219,17 +218,13 @@ async def test_completed_upload_replays_serve_owner_media_once_per_batch(
         job.status = "completed"
     await db_session.commit()
     bad = {"original_key": await _original(store, data=b"bad")}
-    replay = await user_client.post(path + "s", json={"items": [items[1], bad, items[2], items[0]]})
+    replay = await user_client.post(path, json={"items": [items[1], bad, items[2], items[0]]})
     assert replay.status_code == 202, replay.text
     rows = replay.json()["items"]
     assert rows[1]["error"]["code"] == "NOT_A_PANORAMA"
     assert rows[2]["scene"]["image_url"] == ""
     snapshot.assert_awaited_once()
 
-    single = await user_client.post(path, json=items[0])
-    assert single.status_code == 202, single.text
-    assert single.json()["scene"] == rows[3]["scene"]
-    assert single.json()["job"]["id"] == initial[0]["job"]["id"]
     for result, original in [(rows[3], initial[0]), (rows[0], initial[1])]:
         view = result["scene"]
         assert view["id"] == original["scene"]["id"]

@@ -1,4 +1,4 @@
-"""POST /api/v1/tours/{tour_id}/scenes/from-upload and scene readiness on public paths.
+"""POST /api/v1/tours/{tour_id}/scenes/from-uploads and scene readiness on public paths.
 
 A scene from an R2 original has image_url "" until its pano_preprocess job ends.
 Public views, the non-owner scene list and the property cover skip such a scene.
@@ -147,21 +147,25 @@ async def test_from_upload_creates_pending_scene_and_job(user_client, db_session
     key = await _original(store)
 
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload",
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads",
         json={
-            "original_key": key,
-            "title": "Hall",
-            "provenance": "phone_stitch",
-            "capture_meta": {"method": "capture", "capture_mode": "A"},
-            "position_m": {"x": 1.5, "y": 0, "z": -2},
-            "heading_deg": 90,
-            "floor_index": 1,
-            "room_key": "hall",
+            "items": [
+                {
+                    "original_key": key,
+                    "title": "Hall",
+                    "provenance": "phone_stitch",
+                    "capture_meta": {"method": "capture", "capture_mode": "A"},
+                    "position_m": {"x": 1.5, "y": 0, "z": -2},
+                    "heading_deg": 90,
+                    "floor_index": 1,
+                    "room_key": "hall",
+                }
+            ]
         },
     )
 
     assert response.status_code == 202, response.text
-    body = response.json()
+    body = response.json()["items"][0]
     scene = body["scene"]
     assert scene["tour_id"] == tour.id
     assert scene["image_url"] == ""
@@ -219,12 +223,12 @@ async def test_from_upload_without_provenance_stores_null(
     key = await _original(store)
 
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload", json={"original_key": key}
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
     )
 
     assert response.status_code == 202, response.text
-    scene_id = response.json()["scene"]["id"]
-    assert response.json()["scene"]["provenance"] is None
+    scene_id = response.json()["items"][0]["scene"]["id"]
+    assert response.json()["items"][0]["scene"]["provenance"] is None
     stored = (await db_session.execute(select(Scene).where(Scene.id == scene_id))).scalar_one()
     assert stored.provenance is None
     assert stored.order_index == 0
@@ -237,50 +241,35 @@ async def test_from_upload_rejects_keys_that_are_not_originals_of_the_tour(
     foreign = await _original(store, prefix=OTHER_PREFIX)
     video = await _original(store, folder="video")
     missing = f"t/{PREFIX}/originals/{uuid.uuid4().hex}.jpg"
-    path = f"/api/v1/tours/{tour.id}/scenes/from-upload"
+    path = f"/api/v1/tours/{tour.id}/scenes/from-uploads"
 
     for key in (foreign, video, "t/x", f"t/{PREFIX}/originals/../a.jpg"):
-        response = await user_client.post(path, json={"original_key": key})
-        assert response.status_code == 404, (key, response.text)
-        assert response.json()["error"]["code"] == "UPLOAD_NOT_FOUND"
+        response = await user_client.post(path, json={"items": [{"original_key": key}]})
+        assert response.json()["items"][0]["error"]["code"] == "UPLOAD_NOT_FOUND", key
 
-    response = await user_client.post(path, json={"original_key": missing})
-    assert response.status_code == 409, response.text
-    assert response.json()["error"]["code"] == "UPLOAD_NOT_IN_STORAGE"
+    response = await user_client.post(path, json={"items": [{"original_key": missing}]})
+    assert response.json()["items"][0]["error"]["code"] == "UPLOAD_NOT_IN_STORAGE"
 
     pdf = await _original(store, content_type="application/pdf")
-    response = await user_client.post(path, json={"original_key": pdf})
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["code"] == "UPLOAD_TYPE_NOT_ALLOWED"
+    response = await user_client.post(path, json={"items": [{"original_key": pdf}]})
+    assert response.json()["items"][0]["error"]["code"] == "UPLOAD_TYPE_NOT_ALLOWED"
 
     assert (await db_session.execute(select(Scene).where(Scene.tour_id == tour.id))).all() == []
     jobs = await db_session.execute(select(AIJob).where(AIJob.tour_id == tour.id))
     assert jobs.all() == []
 
 
-async def test_from_upload_on_a_tour_without_prefix_is_404(
+async def test_from_upload_on_a_tour_without_prefix_is_not_found(
     user_client, db_session, test_user, store
 ):
     tour = await _tour(db_session, test_user, prefix=None)
     key = await _original(store)
 
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload", json={"original_key": key}
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
     )
 
-    assert response.status_code == 404, response.text
-    assert response.json()["error"]["code"] == "UPLOAD_NOT_FOUND"
-
-
-async def test_from_upload_foreign_tour_404(user_client, db_session, test_user_2, store):
-    tour = await _tour(db_session, test_user_2, published=True)
-    key = await _original(store)
-
-    response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload", json={"original_key": key}
-    )
-
-    assert response.status_code == 404, response.text
+    assert response.json()["items"][0]["error"]["code"] == "UPLOAD_NOT_FOUND"
 
 
 async def test_from_upload_r2_not_configured_503(user_client, db_session, test_user, monkeypatch):
@@ -289,8 +278,8 @@ async def test_from_upload_r2_not_configured_503(user_client, db_session, test_u
     tour = await _tour(db_session, test_user)
 
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload",
-        json={"original_key": f"t/{PREFIX}/originals/{uuid.uuid4().hex}.jpg"},
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads",
+        json={"items": [{"original_key": f"t/{PREFIX}/originals/{uuid.uuid4().hex}.jpg"}]},
     )
 
     assert response.status_code == 503, response.text
@@ -302,8 +291,8 @@ async def test_from_upload_rejects_unknown_fields(user_client, db_session, test_
     key = await _original(store)
 
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload",
-        json={"original_key": key, "image_url": "https://example.com/x.jpg"},
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads",
+        json={"items": [{"original_key": key, "image_url": "https://example.com/x.jpg"}]},
     )
 
     assert response.status_code == 422, response.text
@@ -346,21 +335,9 @@ async def test_non_owner_views_hide_unprocessed_scene(agent_client, db_session, 
     assert listed.json()["total"] == 2
 
 
-async def test_public_scenes_page_hides_unprocessed_scene(user_client, db_session, test_user):
+async def test_owner_scenes_page_keeps_unprocessed_scene(user_client, db_session, test_user):
     tour = await _tour(db_session, test_user, published=True)
     unready, ready, later = await _scenes(db_session, test_user, tour)
-
-    public = await user_client.get(
-        f"/api/v1/public/tours/{tour.id}/scenes", params={"include_total": "true", "limit": 1}
-    )
-    assert public.status_code == 200, public.text
-    assert [s["id"] for s in public.json()["items"]] == [ready.id]
-    assert public.json()["total"] == 2
-    cursor = public.json()["next_cursor"]
-    second = await user_client.get(
-        f"/api/v1/public/tours/{tour.id}/scenes", params={"cursor": cursor, "limit": 1}
-    )
-    assert [s["id"] for s in second.json()["items"]] == [later.id]
 
     owner = await user_client.get(
         f"/api/v1/tours/{tour.id}/scenes", params={"include_total": "true"}
@@ -400,9 +377,9 @@ async def test_unprocessed_scene_keeps_the_provenance_label(
     key = await _original(store)
 
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-upload",
-        json={"original_key": key, "provenance": SceneProvenance.ai_generated.value},
+        f"/api/v1/tours/{tour.id}/scenes/from-uploads",
+        json={"items": [{"original_key": key, "provenance": SceneProvenance.ai_generated.value}]},
     )
 
     assert response.status_code == 202, response.text
-    assert response.json()["scene"]["provenance"] == "ai_generated"
+    assert response.json()["items"][0]["scene"]["provenance"] == "ai_generated"
