@@ -48,14 +48,17 @@ mypy runs against `app/` with `--ignore-missing-imports`. Full type hints are ex
 
 ## CI
 
-GitHub Actions ([`.github/workflows/tests.yml`](../../.github/workflows/tests.yml)) runs on push and PR to `main` and `develop`. Three jobs:
+GitHub Actions ([`.github/workflows/tests.yml`](../../.github/workflows/tests.yml)) runs on push and PR to `main` and `develop`:
 
 | Job | What it does |
 |---|---|
-| `test` | Boots PostGIS (built from `.github/Dockerfile.test-db`) and Redis 7, creates `vector` and `postgis` extensions, runs `uv run pytest tests/ -v --cov=app --cov-report=xml --cov-fail-under=90`, uploads coverage to Codecov. |
-| `lint` | Runs `uv run ruff check app/ --output-format=github` and `uv run mypy app/ --ignore-missing-imports --no-error-summary`. |
+| `test` | Four shards. Each boots PostGIS (built from `.github/Dockerfile.test-db`) and Redis 7, creates the `vector` and `postgis` extensions, runs `uv run pytest` on the paths its matrix entry lists, and uploads coverage to Codecov. A new test directory must be added to a shard. |
+| `coverage-check` | Combines the coverage of the shards and fails under 60% (a temporary floor, the target is 90%). |
+| `lint` | Runs `uv run ruff check app/ --output-format=github`, `uv run mypy app/ --ignore-missing-imports --no-error-summary` and `uv run python scripts/generate_openapi.py --check`. |
+| `widgets` | Runs `npm run typecheck` and `npm test` in `chatgpt-widgets`. |
+| `schema-drift` | Applies every migration to an empty database, compares it with the models and runs `tests/contract`. |
 
-All three must pass before merge. The `test` job uses `uv sync --extra dev` to install dev dependencies.
+All of them must pass before merge. The Python jobs use `uv sync --locked --extra dev` to install dev dependencies.
 
 ## Docker
 
