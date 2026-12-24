@@ -133,7 +133,7 @@ async def test_bulk_dispatch_rolls_back_before_continuing_after_error(monkeypatc
         events.append(f"dispatch:{user_db_id}")
         if user_db_id == 1:
             raise RuntimeError("db down")
-        return {"error": None}
+        return {"error": None, "channels": {"in_app": {"ok": True}}}
 
     async def rollback():
         events.append("rollback")
@@ -181,4 +181,4 @@ async def test_bulk_dispatch_does_not_count_a_user_nothing_reached(monkeypatch):
     )
 
     assert result["requested"] == 3
-    assert result["succeeded"] == 2
+    assert result["succeeded"] == 1

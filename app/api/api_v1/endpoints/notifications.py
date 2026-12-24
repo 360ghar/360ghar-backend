@@ -373,7 +373,7 @@ class MarketingSendResult(BaseModel):
     requested: int = Field(description="Active users in the audience.")
     processed: int = Field(description="Users the send was dispatched to.")
     succeeded: int = Field(
-        description="Dispatches that reported no error. Consent may still block a channel."
+        description="Users that at least one channel reached. Opted-out users are not counted."
     )
 
 

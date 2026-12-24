@@ -261,7 +261,8 @@ async def dispatch_notification_to_users(
                 deep_link=deep_link,
             )
             results.append({"user_id": uid, "result": res})
-            if dispatch_failure(res) is None:
+            # A user who opted out has no channels: not a failure, but not reached either.
+            if any(entry.get("ok") for entry in res.get("channels", {}).values()):
                 success += 1
         except Exception as e:  # pragma: no cover - defensive
             logger.error(

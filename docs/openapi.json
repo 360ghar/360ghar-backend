@@ -63572,7 +63572,7 @@
           "succeeded": {
             "type": "integer",
             "title": "Succeeded",
-            "description": "Dispatches that reported no error. Consent may still block a channel."
+            "description": "Users that at least one channel reached. Opted-out users are not counted."
           }
         },
         "type": "object",
