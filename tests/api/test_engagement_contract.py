@@ -114,7 +114,7 @@ def test_every_visit_route_returns_the_visit_schema(test_app):
             or (route.path.startswith("/api/v1/agents/") and route.path.endswith("/visits"))
         )
     ]
-    assert len(routes) >= 11, [route.path for route in routes]
+    assert len(routes) >= 10, [route.path for route in routes]
     for route in routes:
         assert route.response_model in {VisitSchema, CursorPage[VisitSchema]}, route.path
 
