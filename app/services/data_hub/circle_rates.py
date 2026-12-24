@@ -135,11 +135,11 @@ class CircleRateScraper(BaseScraper):
                         "source_url": stmt.excluded.source_url,
                     },
                 )
-                await db.execute(stmt)
+                async with db.begin_nested():
+                    await db.execute(stmt)
                 upserted += 1
             except Exception as e:
                 logger.warning("Failed to upsert circle rate: %s", e)
-                await db.rollback()
                 failed += 1
         await db.commit()
         return {"found": found, "upserted": upserted, "failed": failed}

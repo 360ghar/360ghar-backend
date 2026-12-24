@@ -126,49 +126,49 @@ class GazetteScraper(BaseScraper):
                 notification_number = rec.get("notification_number")
                 notification_date = rec.get("notification_date")
 
-                existing = None
+                async with db.begin_nested():
+                    existing = None
 
-                # Attempt to locate an existing row
-                if notification_number and notification_date:
-                    result = await db.execute(
-                        select(GazetteNotification).where(
-                            GazetteNotification.notification_number == notification_number,
-                            GazetteNotification.notification_date == notification_date,
+                    # Attempt to locate an existing row
+                    if notification_number and notification_date:
+                        result = await db.execute(
+                            select(GazetteNotification).where(
+                                GazetteNotification.notification_number == notification_number,
+                                GazetteNotification.notification_date == notification_date,
+                            )
                         )
-                    )
-                    existing = result.scalar_one_or_none()
-                elif notification_number:
-                    result = await db.execute(
-                        select(GazetteNotification).where(
-                            GazetteNotification.notification_number == notification_number,
+                        existing = result.scalar_one_or_none()
+                    elif notification_number:
+                        result = await db.execute(
+                            select(GazetteNotification).where(
+                                GazetteNotification.notification_number == notification_number,
+                            )
                         )
-                    )
-                    existing = result.scalar_one_or_none()
+                        existing = result.scalar_one_or_none()
 
-                if existing is not None:
-                    # Update mutable fields
-                    existing.summary = rec.get("summary", existing.summary)
-                    existing.pdf_text = rec.get("pdf_text", existing.pdf_text)
-                    existing.relevance_tags = rec.get("relevance_tags", existing.relevance_tags)
-                    existing.relevance_score = rec.get("relevance_score", existing.relevance_score)
-                    existing.notification_type = rec.get(
-                        "notification_type", existing.notification_type
-                    )
-                    existing.raw_data = rec.get("raw_data", existing.raw_data)
-                else:
-                    # Build a clean values dict from model columns only
-                    allowed = {
-                        k: v
-                        for k, v in rec.items()
-                        if hasattr(GazetteNotification, k)
-                        and k not in ("id", "created_at", "updated_at")
-                    }
-                    db.add(GazetteNotification(**allowed))
+                    if existing is not None:
+                        # Update mutable fields
+                        existing.summary = rec.get("summary", existing.summary)
+                        existing.pdf_text = rec.get("pdf_text", existing.pdf_text)
+                        existing.relevance_tags = rec.get("relevance_tags", existing.relevance_tags)
+                        existing.relevance_score = rec.get("relevance_score", existing.relevance_score)
+                        existing.notification_type = rec.get(
+                            "notification_type", existing.notification_type
+                        )
+                        existing.raw_data = rec.get("raw_data", existing.raw_data)
+                    else:
+                        # Build a clean values dict from model columns only
+                        allowed = {
+                            k: v
+                            for k, v in rec.items()
+                            if hasattr(GazetteNotification, k)
+                            and k not in ("id", "created_at", "updated_at")
+                        }
+                        db.add(GazetteNotification(**allowed))
 
                 upserted += 1
             except Exception as e:
                 logger.warning("Failed to upsert gazette item: %s", e)
-                await db.rollback()
                 failed += 1
 
         await db.commit()
