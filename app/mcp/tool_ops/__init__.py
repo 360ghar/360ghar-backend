@@ -17,10 +17,6 @@ AppsSDKToolResult, etc.).
 from __future__ import annotations
 
 from app.mcp.tool_ops.bookings import (
-    TOOL_OPS_FORBIDDEN,
-    TOOL_OPS_INVALID_INPUT,
-    TOOL_OPS_NOT_FOUND,
-    TOOL_OPS_OPERATION_FAILED,
     booking_list_filters,
     booking_status_filter,
     cancel_booking,
@@ -54,6 +50,12 @@ from app.mcp.tool_ops.rent import (
     compute_rent_due_items,
     get_rent_history,
     record_lease_rent_payment,
+)
+from app.mcp.tool_ops.scope import (
+    TOOL_OPS_FORBIDDEN,
+    TOOL_OPS_INVALID_INPUT,
+    TOOL_OPS_NOT_FOUND,
+    TOOL_OPS_OPERATION_FAILED,
 )
 from app.mcp.tool_ops.search_ops import (
     build_empty_result_message,

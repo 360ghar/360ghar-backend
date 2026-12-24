@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BadRequestException, ConflictException, InsufficientPermissionsError
 from app.core.logging import get_logger
+from app.mcp.tool_ops.scope import _user_schema
 from app.mcp.utils import serialize_lease
 from app.models.enums import LeaseStatus
 from app.models.pm_leases import Lease
@@ -24,10 +25,6 @@ from app.services.pm_leases import create_lease as create_pm_lease
 from app.services.user import get_user_by_id
 
 logger = get_logger(__name__)
-
-
-def _user_schema(user: UserModel | UserSchema) -> UserSchema:
-    return UserSchema.model_validate(user)
 
 
 async def get_tenant_current_lease(

@@ -17,6 +17,12 @@ from app.core.exceptions import (
 )
 from app.core.logging import get_logger
 from app.mcp.tool_ops.dashboard import compute_portfolio_stats
+from app.mcp.tool_ops.scope import (
+    TOOL_OPS_FORBIDDEN,
+    TOOL_OPS_INVALID_INPUT,
+    TOOL_OPS_NOT_FOUND,
+    _user_schema,
+)
 from app.mcp.utils import (
     serialize_lease,
     serialize_property_basic,
@@ -28,7 +34,6 @@ from app.models.properties import PropertyAmenity
 from app.models.users import User as UserModel
 from app.schemas.pagination import encode_cursor
 from app.schemas.property import PropertyCreate, PropertyUpdate
-from app.schemas.user import User as UserSchema
 from app.services.pm.occupancy import OCCUPIED_LEASE_STATUSES
 from app.services.pm_authz import assert_can_access_property
 from app.services.pm_properties import (
@@ -43,14 +48,6 @@ from app.utils.validators import ValidationUtils
 
 logger = get_logger(__name__)
 
-TOOL_OPS_NOT_FOUND = "NOT_FOUND"
-TOOL_OPS_FORBIDDEN = "FORBIDDEN"
-TOOL_OPS_OPERATION_FAILED = "OPERATION_FAILED"
-TOOL_OPS_INVALID_INPUT = "INVALID_INPUT"
-
-
-def _user_schema(user) -> UserSchema:
-    return UserSchema.model_validate(user)
 
 
 async def enrich_properties_with_lease_info(

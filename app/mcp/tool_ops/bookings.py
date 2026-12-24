@@ -13,6 +13,12 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BadRequestException
 from app.core.logging import get_logger
+from app.mcp.tool_ops.scope import (
+    TOOL_OPS_FORBIDDEN,
+    TOOL_OPS_NOT_FOUND,
+    TOOL_OPS_OPERATION_FAILED,
+    _user_schema,
+)
 from app.mcp.utils import serialize_booking, serialize_property_basic
 from app.models.bookings import Booking
 from app.models.enums import BookingStatus
@@ -27,10 +33,6 @@ _UTC_DATETIME = TypeAdapter(UtcDateTime)
 
 logger = get_logger(__name__)
 
-TOOL_OPS_NOT_FOUND = "NOT_FOUND"
-TOOL_OPS_FORBIDDEN = "FORBIDDEN"
-TOOL_OPS_OPERATION_FAILED = "OPERATION_FAILED"
-TOOL_OPS_INVALID_INPUT = "INVALID_INPUT"
 
 
 async def check_availability(
@@ -391,9 +393,3 @@ async def update_booking_status(
     await db.flush()
     await db.commit()
     return {"message": f"Booking updated to {status.value}", "booking_id": booking_id}
-
-
-def _user_schema(user):
-    from app.schemas.user import User as UserSchema
-
-    return UserSchema.model_validate(user)

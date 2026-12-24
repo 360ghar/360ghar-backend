@@ -7,14 +7,11 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-
-if TYPE_CHECKING:
-    from app.models.users import User
 
 logger = get_logger(__name__)
 
@@ -73,10 +70,3 @@ async def run_with_short_db_session(
             return await operation()
         finally:
             deps.db = previous
-
-
-def _user_schema(user: User):
-    """Convert a SQLAlchemy User to the Pydantic UserSchema expected by services."""
-    from app.schemas.user import User as UserSchema
-
-    return UserSchema.model_validate(user)

@@ -1,10 +1,22 @@
-"""Owner scope for list and stats tools. Shared by the MCP tools and the agent tools."""
+"""Caller scope and error codes shared by the MCP tools and the agent tools."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from app.models.users import User
+from app.schemas.user import User as UserSchema
 from app.services.pm_authz import get_accessible_owner_ids
+
+TOOL_OPS_NOT_FOUND = "NOT_FOUND"
+TOOL_OPS_FORBIDDEN = "FORBIDDEN"
+TOOL_OPS_OPERATION_FAILED = "OPERATION_FAILED"
+TOOL_OPS_INVALID_INPUT = "INVALID_INPUT"
+
+
+def _user_schema(user: User | UserSchema) -> UserSchema:
+    """The caller as the schema object the services expect."""
+    return UserSchema.model_validate(user)
 
 
 async def owner_scope(db: Any, user: Any, owner_id: int | None) -> list[int] | None:

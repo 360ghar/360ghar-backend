@@ -12,6 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import BadRequestException, InsufficientPermissionsError, NotFoundException
 from app.core.logging import get_logger
 from app.core.utils import utc_now
+from app.mcp.tool_ops.scope import (
+    TOOL_OPS_FORBIDDEN,
+    TOOL_OPS_INVALID_INPUT,
+)
 from app.mcp.utils import serialize_maintenance_request
 from app.models.enums import (
     PRIORITY_TO_URGENCY,
@@ -28,10 +32,6 @@ from app.services.pm_maintenance import update_maintenance_request as update_pm_
 
 logger = get_logger(__name__)
 
-TOOL_OPS_NOT_FOUND = "NOT_FOUND"
-TOOL_OPS_FORBIDDEN = "FORBIDDEN"
-TOOL_OPS_OPERATION_FAILED = "OPERATION_FAILED"
-TOOL_OPS_INVALID_INPUT = "INVALID_INPUT"
 
 
 # Status keyword → SQLAlchemy filter expression (used by list operations)

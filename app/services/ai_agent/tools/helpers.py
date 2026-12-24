@@ -6,10 +6,9 @@ Re-exports :mod:`app.services.ai_agent.deps` for backward-compatible imports.
 
 from __future__ import annotations
 
-from app.mcp.tool_ops.scope import owner_scope
+from app.mcp.tool_ops.scope import _user_schema, owner_scope
 from app.services.ai_agent.deps import (  # noqa: F401
     AgentDeps,
-    _user_schema,
     run_with_short_db_session,
 )
 
