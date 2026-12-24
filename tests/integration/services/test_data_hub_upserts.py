@@ -36,6 +36,7 @@ from app.services.data_hub.hsvp_auctions import HsvpAuctionScraper
 from app.services.data_hub.hsvp_procure247_auctions import HSVPProcure247AuctionScraper
 from app.services.data_hub.ibbi_auctions import IBBIAuctionScraper
 from app.services.data_hub.mda_auctions import MdaAuctionScraper
+from app.services.data_hub.utils import address_hash
 from app.services.data_hub.yeida_auctions import YeidaAuctionScraper
 
 pytestmark = pytest.mark.integration
@@ -443,3 +444,47 @@ async def test_auction_writer_type_errors_are_not_skipped(auction_session, monke
     monkeypatch.setattr(scraper, "_write_auction", broken_writer)
     with pytest.raises(TypeError, match="unexpected writer bug"):
         await scraper._upsert(auction_session, [{"raw_data": {"ok": True}}])
+
+
+@pytest.mark.parametrize("address_first", [False, True])
+async def test_mda_refresh_preserves_id_and_corrects_description(auction_session, address_first):
+    # The old parser used the first cell as the description and the last address-like
+    # cell for deduplication. The saved notice also supplies its original headers.
+    fields = [("Address", "Road 2, Meerut"), ("Property Description", "Flat 1")]
+    if not address_first:
+        fields.reverse()
+    stored = BankAuction(
+        bank_name="MDA",
+        source=AuctionSource.mda,
+        auction_date=date(2026, 1, 15),
+        property_description="100000",
+        full_address=fields[-1][1],
+        normalized_address_hash=address_hash(fields[-1][1]),
+        raw_data={
+            "headers": ["emd", *(title.lower() for title, _ in fields), "auction date"],
+            "cells": ["100000", *(value for _, value in fields), "15/01/2026"],
+        },
+    )
+    auction_session.add(stored)
+    await auction_session.flush()
+    original_id = stored.id
+    html = """<table>
+        <tr><th>EMD</th><th>Property Description</th><th>Address</th><th>Auction Date</th></tr>
+        <tr><td>110000</td><td>Flat 1</td><td>Road 2, Meerut</td><td>15/01/2026</td></tr>
+        <tr><td>120000</td><td>Flat 1</td><td>Road 3, Meerut</td><td>15/01/2026</td></tr>
+    </table>"""
+    scraper = MdaAuctionScraper()
+    for _ in range(2):
+        notices = scraper._parse_auction_html(
+            html, {"source": AuctionSource.mda, "url": "https://example.test"}
+        )
+        stats = await scraper._upsert(auction_session, notices)
+        assert stats == {"found": 2, "upserted": 2, "failed": 0}
+        rows = (await auction_session.scalars(select(BankAuction).order_by(BankAuction.id))).all()
+        assert len(rows) == 2
+        assert rows[0].id == original_id
+        assert rows[0].property_description == "Flat 1"
+        assert rows[0].full_address == "Road 2, Meerut"
+        assert rows[0].normalized_address_hash == address_hash("Road 2, Meerut")
+        assert rows[0].emd_amount == 110000
+        assert rows[1].full_address == "Road 3, Meerut"

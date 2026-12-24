@@ -8,10 +8,13 @@ import re
 from datetime import UTC, date, datetime
 
 from bs4 import BeautifulSoup
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.data_hub import BankAuction
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
-from app.services.data_hub.utils import _parse_currency
+from app.services.data_hub.utils import BANK_AUCTION_DEFAULT_SET, _parse_currency, address_hash
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +62,75 @@ def _parse_date(val: str) -> date | None:
     return None
 
 
+def _notice_text(headers: list[str], cells: list[str]) -> tuple[str, str]:
+    """Prefer explicit fields, irrespective of how the notice orders its columns."""
+    address = description = name = fallback = ""
+    for header, value in zip(headers, cells, strict=False):
+        if not value:
+            continue
+        if "address" in header or "location" in header:
+            address = value
+        elif "description" in header:
+            description = value
+        elif header in {"property", "property details", "property name"}:
+            name = value
+        elif header in {"property no", "property no.", "property number", "property id"}:
+            fallback = value
+    text = description or name or fallback or address or cells[0]
+    return text, address or text
+
+
 class MdaAuctionScraper(BankAuctionSource):
     name = "mda_auctions"
+    update_fields = {
+        **BANK_AUCTION_DEFAULT_SET,
+        "property_description": "excluded",
+        "full_address": "excluded",
+    }
+
+    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
+        # The old parser keyed on the last property-like column. Replay saved
+        # notices before upserting so corrected keys retain IDs and alert history.
+        incoming = {
+            (rec.get("auction_date", date(1970, 1, 1)), address_hash(rec["full_address"]))
+            for rec in records
+            if rec.get("source") == AuctionSource.mda
+            and rec.get("bank_name") == "MDA"
+            and isinstance(rec.get("full_address"), str)
+            and ("auction_date" not in rec or isinstance(rec["auction_date"], date))
+        }
+        if incoming:
+            rows = (
+                await db.scalars(
+                    select(BankAuction)
+                    .where(
+                        BankAuction.source == AuctionSource.mda,
+                        BankAuction.bank_name == "MDA",
+                        BankAuction.auction_date.in_({day for day, _ in incoming}),
+                    )
+                    .order_by(BankAuction.id)
+                    .with_for_update()
+                )
+            ).all()
+            existing = {(row.auction_date, row.normalized_address_hash) for row in rows}
+            for row in rows:
+                if (row.auction_date, row.normalized_address_hash) in incoming:
+                    continue
+                raw = row.raw_data
+                if not isinstance(raw, dict):
+                    continue
+                headers, cells = raw.get("headers"), raw.get("cells")
+                if not (isinstance(headers, list) and isinstance(cells, list) and cells):
+                    continue
+                if not all(isinstance(v, str) for v in headers + cells):
+                    continue
+                _, address = _notice_text(headers, cells)
+                key = row.auction_date, address_hash(address)
+                if key in incoming and key not in existing:
+                    row.full_address = address
+                    row.normalized_address_hash = key[1]
+                    existing.add(key)
+        return await super()._upsert(db, records)
 
     async def _scrape(self) -> list[dict]:
         results = []
@@ -86,10 +156,12 @@ class MdaAuctionScraper(BankAuctionSource):
                 if len(cells) < 2:
                     continue
 
+                description, address = _notice_text(headers, cells)
                 record = {
                     "source": source_cfg["source"],
                     "bank_name": "MDA",
-                    "property_description": cells[0],  # fallback for unlabeled tables
+                    "property_description": description,
+                    "full_address": address,
                     "source_url": source_cfg["url"],
                     "city": "Meerut",
                     "raw_data": {"headers": headers, "cells": cells},
@@ -113,12 +185,6 @@ class MdaAuctionScraper(BankAuctionSource):
                         parsed = _parse_date(val)
                         if parsed:
                             record["auction_date"] = parsed
-                    elif "description" in h or h in {"property", "property details"}:
-                        record["property_description"] = val
-                        # Use the property text only when no separate address was supplied.
-                        record.setdefault("full_address", val)
-                    elif "address" in h or "location" in h:
-                        record["full_address"] = val
                     elif "sector" in h or "locality" in h or ("area" in h and "sq" not in h):
                         record["locality"] = val
                     elif (
@@ -137,8 +203,6 @@ class MdaAuctionScraper(BankAuctionSource):
                         ptype = _infer_property_type(val)
                         if ptype:
                             record["property_type"] = ptype
-                    elif "property" in h:
-                        record.setdefault("full_address", val)
 
                 # Fallback: infer property_type from description if not set
                 if not record.get("property_type") and record.get("property_description"):

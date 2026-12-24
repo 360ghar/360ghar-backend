@@ -51,7 +51,9 @@ def test_aggregator_card_keeps_lakh_and_crore_units() -> None:
     assert [r["reserve_price"] for r in records if "reserve_price" in r] == [15_000_000.0]
 
 
-@pytest.mark.parametrize("description_header", ["Property", "Property Description"])
+@pytest.mark.parametrize(
+    "description_header", ["Property", "Property Description", "Property Name", "Description"]
+)
 def test_mda_auction_column_order(description_header: str) -> None:
     scraper = mda_auctions.MdaAuctionScraper()
     source = {"source": "mda", "url": "https://example.test"}
@@ -61,7 +63,14 @@ def test_mda_auction_column_order(description_header: str) -> None:
         ("Reserve Price", "10 Lakh"),
     ]
     address = ("Address", "Road 2, Meerut")
-    for extra in [[], [address], [address, ("Property Type", "Apartment")]]:
+    number = ("Property No", "7")
+    for extra in [
+        [],
+        [number],
+        [address],
+        [address, number],
+        [address, ("Property Type", "Apartment")],
+    ]:
         for order in permutations(columns + extra):
             headers = "".join(f"<th>{title}</th>" for title, _ in order)
             cells = "".join(f"<td>{value}</td>" for _, value in order)
@@ -70,5 +79,5 @@ def test_mda_auction_column_order(description_header: str) -> None:
             assert row["emd_amount"] == 100_000.0
             assert row["reserve_price"] == 1_000_000.0
             assert row["property_description"] == "Flat 1"
-            assert row["full_address"] == (address[1] if extra else "Flat 1")
+            assert row["full_address"] == (address[1] if address in extra else "Flat 1")
             assert row["property_type"] == "apartment"
