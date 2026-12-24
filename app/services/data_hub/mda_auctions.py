@@ -89,7 +89,7 @@ class MdaAuctionScraper(BankAuctionSource):
                 record = {
                     "source": source_cfg["source"],
                     "bank_name": "MDA",
-                    "property_description": cells[0] if cells else "",
+                    "property_description": cells[0],  # fallback for unlabeled tables
                     "source_url": source_cfg["url"],
                     "city": "Meerut",
                     "raw_data": {"headers": headers, "cells": cells},
@@ -113,12 +113,16 @@ class MdaAuctionScraper(BankAuctionSource):
                         parsed = _parse_date(val)
                         if parsed:
                             record["auction_date"] = parsed
-                    elif "address" in h or "location" in h or "property" in h or "description" in h:
+                    elif "description" in h or h in {"property", "property details"}:
+                        record["property_description"] = val
+                        # Use the property text only when no separate address was supplied.
+                        record.setdefault("full_address", val)
+                    elif "address" in h or "location" in h:
                         record["full_address"] = val
-                    elif "sector" in h or "locality" in h or "area" in h and "sq" not in h:
+                    elif "sector" in h or "locality" in h or ("area" in h and "sq" not in h):
                         record["locality"] = val
                     elif (
-                        ("area" in h and ("sq" in h or "size" in h or "size" in h))
+                        ("area" in h and "sq" in h)
                         or "sqft" in h
                         or "sqm" in h
                         or "sqyd" in h
@@ -133,6 +137,8 @@ class MdaAuctionScraper(BankAuctionSource):
                         ptype = _infer_property_type(val)
                         if ptype:
                             record["property_type"] = ptype
+                    elif "property" in h:
+                        record.setdefault("full_address", val)
 
                 # Fallback: infer property_type from description if not set
                 if not record.get("property_type") and record.get("property_description"):

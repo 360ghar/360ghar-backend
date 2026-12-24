@@ -254,6 +254,8 @@ New scrapers extend `BaseScraper`, implement `_scrape()` (returning a list or st
 
 Each bank or court auction has its own database savepoint. A malformed row increments the failure count without discarding prior rows. The batch commits once. If the transaction or connection fails, the run fails.
 
+MDA auctions map the property description, deposit and reserve price from their headers. A separate address takes precedence over the property text for the address hash.
+
 ## Auction-alert matching bounds
 
 AlertMatcherService checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.
