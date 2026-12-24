@@ -1,5 +1,7 @@
 """Exercise both seed generators with only the checked-in synthetic catalog."""
 
+from __future__ import annotations
+
 import runpy
 import shutil
 import subprocess

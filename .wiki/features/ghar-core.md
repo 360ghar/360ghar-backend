@@ -6,7 +6,7 @@ Ghar Core is the property marketplace at the heart of 360 Ghar: listing, discove
 
 ## Seed contract tests
 
-`tests/unit/test_seed_data_shape.py` runs the two seed generators in a temporary workspace with synthetic catalog inputs. It also checks every local copy of the five source files that is present. The loader continues to require its local catalog. See [the seed guide](../../seed_data/README.md).
+`tests/unit/test_seed_data_shape.py` runs the two seed generators in a temporary workspace with synthetic catalog inputs. It also checks every local copy of the five source files that is present. The loader continues to require its local catalog. See [the seed guide](https://github.com/360ghar/360ghar-backend/blob/main/seed_data/README.md).
 
 ## Directory layout
 

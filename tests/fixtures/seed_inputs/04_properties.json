@@ -2,6 +2,7 @@
   {
     "title": "Sample rental apartment",
     "description": "Two-bedroom rental with parking",
+    "bedrooms": 2,
     "owner_ref": "owner@example.test",
     "property_type": "apartment",
     "purpose": "rent",

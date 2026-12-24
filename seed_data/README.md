@@ -23,7 +23,13 @@ Simulated user activity: swipes, matches, conversations, messages, visits, analy
 
 ## Check seed contracts in a clean checkout
 
+Run this from the repository root. The ORM loads settings during test collection. These dummy values let the checks run without a database or a Supabase account.
+
 ```bash
+DATABASE_URL='postgresql+psycopg://test:test@127.0.0.1:1/test' \
+SUPABASE_URL='https://supabase.example.test' \
+SUPABASE_PUBLISHABLE_KEY='mock_key_for_testing' \
+SUPABASE_SECRET_KEY='mock_secret_key_for_testing' \
 uv run --frozen --extra dev pytest --noconftest -q tests/unit/test_seed_data_shape.py
 ```
 
@@ -52,8 +58,10 @@ uv run python seed_data/01_load_all.py --regenerate
 ### Team Accounts (hardcoded/01_users.json)
 Edit the file to add your team members. Fill `supabase_user_id` after creating Supabase Auth users. The loader auto-generates placeholder IDs if needed.
 
-### Real Properties (hardcoded/04_properties.json)
-Add your actual property listings with real descriptions, addresses, and pricing. Reference the owner by email using `owner_ref`.
+### Real properties
+Add each listing under `hardcoded/properties/<slug>/property.json`. Use a slug starting with `00`, such as `00123`, so the loader and generators find it. Include a `property` object with a unique `title`, description, address and pricing, plus an `images` array referencing files in the listing's `listing_images/` directory. The bulk loader assigns its default owner. Generated activity uses the titles from these directories.
+
+`hardcoded/04_properties.json` holds separate examples that identify their owner by email using `owner_ref`.
 
 ### Media Files
 Place images in `seed/media/` following the folder structure:
