@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
 from app.models.enums import TourUploadKind
+from app.schemas.base import UtcDateTime
 
 # S3 allows at most 10,000 parts in one multipart upload.
 MAX_PARTS = 10000
@@ -49,7 +49,7 @@ class TourUploadTicket(BaseModel):
     multipart_upload_id: str | None = None
     part_size: int | None = None
     parts: list[TourUploadPartUrl] = Field(default_factory=list)
-    expires_at: datetime
+    expires_at: UtcDateTime
 
 
 class TourUploadRefresh(BaseModel):

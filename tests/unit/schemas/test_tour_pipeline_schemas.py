@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import ast
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from app.models.enums import AIJobType
+from app.models.enums import AIJobType, TourUploadKind
 from app.schemas import tour as tour_schemas
 from app.schemas import tour_assets, tour_pipeline
 from app.schemas.tour import (
@@ -29,6 +29,7 @@ from app.schemas.tour_pipeline import (
     StitchV3Quality,
     TourAssemblyReport,
 )
+from app.schemas.tour_uploads import TourUploadTicket
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
 _LOGO = "https://res.cloudinary.com/demo/image/upload/logo.png"
@@ -478,3 +479,18 @@ def test_tour_pipeline_imports_only_tour_assets_of_app_schemas() -> None:
 def test_logo_requires_plain_https_authority(authority):
     with pytest.raises(ValidationError):
         ScenePreprocessOptions(nadir="logo", nadir_logo_url=f"https://{authority}/logo.png")
+
+
+@pytest.mark.parametrize(
+    "expires_at",
+    [
+        datetime(2026, 12, 24, 10, 0),  # naive: read as UTC
+        datetime(2026, 12, 24, 10, 0, tzinfo=UTC),
+        datetime(2026, 12, 24, 15, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))),
+    ],
+)
+def test_upload_ticket_expiry_is_utc_with_z(expires_at: datetime) -> None:
+    ticket = TourUploadTicket(
+        key="tours/t/a.jpg", kind=TourUploadKind.pano_original, multipart=False, expires_at=expires_at
+    )
+    assert ticket.model_dump(mode="json")["expires_at"] == "2026-12-24T10:00:00Z"
