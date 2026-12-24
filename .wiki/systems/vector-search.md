@@ -50,7 +50,7 @@ The sync pipeline is split into three phases so the DB session is released durin
 
 Phase 2 calls the Gemini embedding API with only the texts whose hash changed. This happens with no DB session held, so the Supabase pooler connection is not held during the network I/O. The embedding client uses `google-genai` with retries (`VECTOR_SYNC_MAX_RETRIES`, exponential backoff) and runs the sync call in a thread executor to avoid blocking the event loop.
 
-Phase 3 opens a fresh background-pool session, upserts embeddings (using a pgvector literal `CAST(:emb AS vector)` and `ON CONFLICT (property_id) DO UPDATE`), advances the watermark to the max `updated_at` (or `created_at` fallback) of the batch, and commits.
+Phase 3 opens a fresh background-pool session, upserts embeddings (using a pgvector literal `CAST(:emb AS vector)` and `ON CONFLICT (property_id) DO UPDATE`), advances the watermark to the last `updated_at` of the batch, and commits. A batch holds `VECTOR_SYNC_BATCH_SIZE` rows, or more when further rows share the last `updated_at` (`FETCH FIRST ... WITH TIES`), so the watermark never skips a row.
 
 At query time, semantic search embeds the user query with `embed_query` (task type `retrieval_query`), computes cosine similarity against `property_embeddings.embedding`, and combines it with the `ts_rank` from `PropertyQueryBuilder`'s full-text search into a `combined_relevance_expr`. The builder's `apply_sort(sort_by=SortBy.relevance, combined_relevance_expr=...)` then orders by that hybrid score. See [repositories](repositories.md).
 
