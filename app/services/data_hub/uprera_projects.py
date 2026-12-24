@@ -41,7 +41,6 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from bs4 import BeautifulSoup
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from sqlalchemy import or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -177,6 +176,8 @@ class UpreraProjectScraper(BaseScraper):
     async def _scrape(self) -> ScrapeResult:
         if not settings.HRERA_DATA_ENABLED:
             return ScrapeResult()
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
         result = ScrapeResult()
         coverage: dict[str, Any] = {
             "source_url": _UPRERA_URL,

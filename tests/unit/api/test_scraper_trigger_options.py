@@ -8,6 +8,8 @@ turn a valid admin request into a 500.
 """
 from __future__ import annotations
 
+import subprocess
+import sys
 from importlib import import_module
 
 import pytest
@@ -49,6 +51,25 @@ def test_every_triggerable_scraper_accepts_the_operator_body(name: str) -> None:
     )
 
     assert scraper_cls(**options) is not None
+
+
+def test_scrapers_import_without_playwright() -> None:
+    """The production image has no Playwright, and the weekly job imports all of them.
+
+    One module-level import used to stop the whole batch, not just the scraper that
+    drives a browser. A subprocess keeps the blocked import out of this session.
+    """
+    modules = sorted({path.rsplit(".", 1)[0] for path in _SCRAPER_MAP.values()})
+    code = f"""
+import sys
+sys.modules["playwright"] = None
+for module in {modules!r}:
+    __import__(module)
+"""
+
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    assert done.returncode == 0, done.stderr[-2000:]
 
 
 def test_the_filing_refresh_is_triggerable_by_hand() -> None:
