@@ -9,6 +9,7 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from app.vector import sync
+from app.vector.store import release_advisory_lock
 from tests.fixtures.factories import PropertyFactory
 
 
@@ -109,3 +110,30 @@ async def test_rows_that_share_a_timestamp_across_a_batch_edge_are_all_embedded(
     await sync.run_property_vector_sync()
 
     assert sorted(await _stored(db)) == sorted(ids)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_lock_is_released_once_when_a_run_stops_early(vector_db, monkeypatch, fails):
+    releases = []
+
+    async def release(db):
+        releases.append(db)
+        await release_advisory_lock(db)
+
+    async def failing_fetch(*_args):
+        raise RuntimeError("read failed")
+
+    async def empty_fetch(*_args):
+        return []
+
+    monkeypatch.setattr(sync, "release_advisory_lock", release)
+    monkeypatch.setattr(sync, "_fetch_changed_properties", failing_fetch if fails else empty_fetch)
+
+    if fails:
+        with pytest.raises(RuntimeError, match="read failed"):
+            await sync.run_property_vector_sync()
+    else:
+        assert (await sync.run_property_vector_sync())["scanned"] == 0
+
+    assert len(releases) == 1

@@ -171,20 +171,14 @@ async def run_property_vector_sync() -> dict[str, int | bool]:
 
             changed = await _fetch_changed_properties(db, watermark, batch_size)
             if not changed:
-                if not force:
-                    await release_advisory_lock(db)
                 return {"scanned": 0, "embedded": 0, "updated": 0}
 
             stats["scanned"] = len(changed)
             texts, metas, hashes, need_embed_flags = await _prepare_batch(db, changed)
         except Exception:
             logger.error("Vector sync phase 1 failed", exc_info=True)
-            if not force:
-                await db.rollback()
-                try:
-                    await release_advisory_lock(db)
-                except Exception:
-                    logger.debug("Failed to release advisory lock", exc_info=True)
+            # A failed transaction refuses the unlock below until it is rolled back.
+            await db.rollback()
             raise
         finally:
             # Release session — embedding call happens without a DB connection
