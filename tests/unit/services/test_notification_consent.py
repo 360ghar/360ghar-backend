@@ -155,3 +155,30 @@ async def test_bulk_dispatch_rolls_back_before_continuing_after_error(monkeypatc
     assert result["succeeded"] == 1
     assert result["details"][0] == {"user_id": 1, "error": "db down"}
     assert events == ["dispatch:1", "rollback", "dispatch:2"]
+
+
+@pytest.mark.asyncio
+async def test_bulk_dispatch_does_not_count_a_user_nothing_reached(monkeypatch):
+    results = {
+        1: {"error": None, "channels": {"push": {"ok": False}, "email": {"ok": False}}},
+        2: {"error": None, "channels": {"push": {"ok": False}, "email": {"ok": True}}},
+        3: {"error": None, "channels": {}},
+    }
+
+    async def dispatch(_db, *, user_db_id, **_kwargs):
+        return results[user_db_id]
+
+    monkeypatch.setattr(
+        "app.services.notification_dispatcher.dispatch_notification_to_user", dispatch
+    )
+
+    result = await dispatch_notification_to_users(
+        MagicMock(),
+        user_db_ids=[1, 2, 3],
+        type_key="promotion_generic",
+        title="T",
+        body="B",
+    )
+
+    assert result["requested"] == 3
+    assert result["succeeded"] == 2

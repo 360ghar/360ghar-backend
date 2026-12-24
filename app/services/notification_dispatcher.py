@@ -261,7 +261,7 @@ async def dispatch_notification_to_users(
                 deep_link=deep_link,
             )
             results.append({"user_id": uid, "result": res})
-            if not res.get("error"):
+            if dispatch_failure(res) is None:
                 success += 1
         except Exception as e:  # pragma: no cover - defensive
             logger.error(
