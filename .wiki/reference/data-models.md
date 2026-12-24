@@ -203,3 +203,7 @@ includes `pano_preprocess`. See `docs/tours-v2.md` for all values.
 ## Phase 2 publication and revocation
 
 Migration `20261218000000_tour_publication.sql` adds private release state and a purge recheck index to tours. Recipient requests are unique per tour and request UUID. Share opens have a composite primary key on link and session digest. Both new tables use RLS.
+
+## Tour media release readiness
+
+Owner tour payloads expose the derived `media_release_ready` flag without returning the private media manifest. It reports release prerequisites only. Playback still depends on publication, access and media validation.

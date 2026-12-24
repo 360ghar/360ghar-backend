@@ -135,6 +135,24 @@ class Tour(Base):
     generated_media: Mapped[dict | None] = mapped_column(JSONB)
     release_generation: Mapped[str | None] = mapped_column(String(36))
     release_manifest: Mapped[dict | None] = mapped_column(JSONB)
+
+    @property
+    def media_release_ready(self) -> bool:
+        """Check delivery prerequisites without exposing private media metadata."""
+        from app.config import settings
+
+        if settings.TOUR_MEDIA_ORIGIN_LOCKED:
+            return (
+                bool(self.release_generation)
+                and isinstance(self.release_manifest, dict)
+                and bool(self.release_manifest)
+            )
+        return (
+            settings.ENVIRONMENT != "production"
+            and self.release_manifest is None
+            and not self.generated_media
+        )
+
     reviewed_digest: Mapped[str | None] = mapped_column(String(64))
     moderation_status: Mapped[TourModerationStatus] = mapped_column(
         db_enum(TourModerationStatus, "tour_moderation_status"),

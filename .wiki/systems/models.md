@@ -112,3 +112,7 @@ includes `pano_preprocess`. See `docs/tours-v2.md` for all values.
 ## Phase 2 publication and revocation
 
 Tour stores the generation, reviewed digest, server-only object maps and purge retry marker. TourShareLink records an opaque recipient code. TourShareOpen deduplicates by link and session digest.
+
+## Tour media release readiness
+
+`Tour.media_release_ready` is a computed boolean derived from media origin settings, environment and existing release and generated media fields. It requires no migration. Visibility and moderation remain separate checks.

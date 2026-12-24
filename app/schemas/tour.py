@@ -935,6 +935,7 @@ class Tour(TourCore):
     """Tour response schema for the owner. Adds the internal user_id and the moderation state."""
 
     user_id: int
+    media_release_ready: bool = False
     moderation_status: Annotated[
         TourModerationStatus, _default_when_none(TourModerationStatus.none)
     ] = TourModerationStatus.none

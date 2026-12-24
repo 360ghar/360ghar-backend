@@ -173,3 +173,7 @@ The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry 
 ## Phase 2 publication and revocation
 
 Publishing creates a revocable release after review. Only a public release can be featured. Unlisted tours require a direct link. Recipient links count unique session starts. The API rejects stale human approval with 409. See `docs/tours-v2.md` for the required origin lockdown.
+
+## Tour media release readiness
+
+Gallery links require a linked, public, published tour that passes moderation and media release checks. A legacy published label alone cannot make a tour playable. For a missing release in locked production, review the media and publish again. In unlocked non-production environments, only original media without a manifest or generated assets qualifies. In unlocked production, operators must restore the media origin lock before publishing.
