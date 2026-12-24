@@ -68,10 +68,24 @@ def test_gallery_release_requirements(monkeypatch):
     assert not tour.media_release_ready
     tour.release_generation = "release"
     assert not tour.media_release_ready
-    tour.release_manifest = {"assets": {}}
+    tour.release_manifest = {}
+    assert not tour.media_release_ready
+    from app.services.tour.delivery import token_for
+
+    token = token_for("https://media.example.org/scene.jpg")
+    tour.release_manifest = {token: {"key": "scene.jpg", "private": True, "levels": None}}
     assert tour.media_release_ready
     sql = str(gallery_release_clause().compile(dialect=postgresql.dialect()))
     assert "jsonb_typeof" in sql and "release_generation" in sql
     monkeypatch.setattr(settings, "TOUR_MEDIA_ORIGIN_LOCKED", False)
     assert not tour.media_release_ready
     assert str(gallery_release_clause()) == "false"
+    monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+    assert not tour.media_release_ready
+    tour.release_manifest = None
+    tour.generated_media = {"scene": "derived"}
+    assert not tour.media_release_ready
+    tour.generated_media = {}
+    assert tour.media_release_ready
+    sql = str(gallery_release_clause().compile(dialect=postgresql.dialect()))
+    assert "generated_media" in sql and "release_manifest" in sql

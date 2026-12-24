@@ -6,7 +6,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from pydantic import AnyHttpUrl, ValidationError
-from sqlalchemy import false, func, select, true
+from sqlalchemy import false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -90,9 +90,15 @@ def gallery_release_clause() -> ColumnElement[bool]:
         return (
             Tour.release_generation.is_not(None)
             & (Tour.release_generation != "")
+            & (Tour.release_manifest != {})
             & (func.jsonb_typeof(Tour.release_manifest) == "object")
         )
-    return false() if settings.ENVIRONMENT == "production" else true()
+    if settings.ENVIRONMENT == "production":
+        return false()
+    # Unlocked previews can only serve original, non-generated media.
+    no_manifest = func.coalesce(func.jsonb_typeof(Tour.release_manifest), "null") == "null"
+    no_generated = func.coalesce(func.jsonb_typeof(Tour.generated_media), "null") == "null"
+    return no_manifest & (no_generated | (Tour.generated_media == {}))
 
 
 def live(tour: Tour) -> bool:

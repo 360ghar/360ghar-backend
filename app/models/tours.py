@@ -142,7 +142,11 @@ class Tour(Base):
         from app.config import settings
 
         if settings.TOUR_MEDIA_ORIGIN_LOCKED:
-            return bool(self.release_generation) and isinstance(self.release_manifest, dict)
+            return (
+                bool(self.release_generation)
+                and isinstance(self.release_manifest, dict)
+                and bool(self.release_manifest)
+            )
         return (
             settings.ENVIRONMENT != "production"
             and self.release_manifest is None
