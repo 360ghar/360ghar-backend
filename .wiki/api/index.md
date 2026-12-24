@@ -123,4 +123,4 @@ Use PUT `/properties/{id}/featured-tour` to select a public tour. Owners manage 
 
 ## Tour media release readiness
 
-Owner tour list and detail responses include `media_release_ready`. A false value means sharing is unavailable. The server defaults to false if readiness is unknown. Older servers may omit the field. The public response does not expose this flag.
+Owner tour list and detail responses include `media_release_ready`. A false value excludes the tour from gallery promotion. The Tours web client suppresses sharing in this case to avoid broken playback. This field does not authorize or revoke links. The public viewer checks media independently. The server defaults to false if readiness is unknown. Older servers may omit the field. The public response does not expose this flag.

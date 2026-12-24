@@ -177,4 +177,4 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 
 ## Tour media release readiness
 
-`gallery_release_clause()` filters property projections and featured selections before ranking. Gallery synchronization checks `Tour.media_release_ready` before promoting a link. Locked media requires a generation and a nonempty manifest object. Unlocked production excludes all tours. Unlocked development allows original media without a manifest or generated assets.
+`gallery_release_clause()` filters property projections and featured selections before ranking. Gallery synchronization checks `Tour.media_release_ready` before promoting a link. Locked media requires a generation and a nonempty manifest object. Unlocked production excludes all tours. Unlocked non-production allows original media without a manifest or generated assets.

@@ -176,4 +176,4 @@ Publishing creates a revocable release after review. Only a public release can b
 
 ## Tour media release readiness
 
-Gallery links require a linked, public, published tour that passes moderation and media release checks. A legacy published label alone cannot make a tour playable. Owners should review the media and publish again when the release is missing.
+Gallery links require a linked, public, published tour that passes moderation and media release checks. A legacy published label alone cannot make a tour playable. For a missing release in locked production, review the media and publish again. In unlocked non-production environments, only original media without a manifest or generated assets qualifies. In unlocked production, operators must restore the media origin lock before publishing.
