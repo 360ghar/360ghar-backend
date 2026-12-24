@@ -7,16 +7,13 @@ import re
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import AuctionSource
-from app.services.data_hub.base_scraper import BaseScraper
+from app.services.data_hub.base_scraper import BankAuctionSource
 from app.services.data_hub.utils import (
     _parse_auction_with_fallback,
     _parse_currency,
     _parse_date,
-    address_hash,
-    upsert_bank_auction,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,8 +38,9 @@ _SOURCES = [
 ]
 
 
-class BankAuctionScraper(BaseScraper):
+class BankAuctionScraper(BankAuctionSource):
     name = "bank_auctions"
+    default_city = "Delhi NCR"
 
     async def _scrape(self) -> list[dict]:
         results = []
@@ -181,21 +179,3 @@ class BankAuctionScraper(BaseScraper):
             source_cfg,
             [strategy_table, strategy_sbi_notice_links, strategy_generic_links],
         )
-
-    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
-        found = len(records)
-        upserted = 0
-        failed = 0
-        for rec in records:
-            try:
-                addr = rec.get("full_address") or rec.get("property_description", "")
-                rec["normalized_address_hash"] = address_hash(addr)
-                rec.setdefault("city", "Delhi NCR")
-                await upsert_bank_auction(db, rec)
-                upserted += 1
-            except Exception as e:
-                logger.warning("Failed to upsert bank auction: %s", e)
-                await db.rollback()
-                failed += 1
-        await db.commit()
-        return {"found": found, "upserted": upserted, "failed": failed}

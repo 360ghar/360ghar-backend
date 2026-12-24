@@ -1,0 +1,18 @@
+[
+  {
+    "full_name": "Sample Owner",
+    "email": "owner@example.test",
+    "phone": "+12025550110",
+    "role": "user",
+    "is_active": true,
+    "is_verified": true
+  },
+  {
+    "full_name": "Sample Tenant",
+    "email": "tenant@example.test",
+    "phone": "+12025550111",
+    "role": "user",
+    "is_active": true,
+    "is_verified": false
+  }
+]

@@ -6,10 +6,9 @@ import logging
 from datetime import date
 
 from bs4 import BeautifulSoup
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import AuctionSource
-from app.services.data_hub.base_scraper import BaseScraper
+from app.services.data_hub.base_scraper import BankAuctionSource
 from app.services.data_hub.utils import (
     BANK_AUCTION_EXTENDED_SET,
     _extract_city_from_text,
@@ -18,8 +17,6 @@ from app.services.data_hub.utils import (
     _parse_auction_with_fallback,
     _parse_currency,
     _parse_date,
-    address_hash,
-    upsert_bank_auction,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,8 +63,11 @@ _SOURCES = [
 ]
 
 
-class HsvpAuctionScraper(BaseScraper):
+class HsvpAuctionScraper(BankAuctionSource):
     name = "hsvp_auctions"
+    default_city = "Gurugram"
+    iso_dates = True
+    update_fields = BANK_AUCTION_EXTENDED_SET
 
     async def _scrape(self) -> list[dict]:
         results: list[dict] = []
@@ -272,28 +272,3 @@ class HsvpAuctionScraper(BaseScraper):
 
         record["full_address"] = f"{record.get('locality', '')}, {city}".strip(", ").strip()
         return record
-
-    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
-        found = len(records)
-        upserted = 0
-        failed = 0
-        for rec in records:
-            try:
-                addr = rec.get("full_address") or rec.get("property_description", "")
-                rec["normalized_address_hash"] = address_hash(addr)
-                rec.setdefault("city", "Gurugram")
-                # Ensure auction_date is a date object
-                if isinstance(rec.get("auction_date"), str):
-                    from datetime import datetime
-                    try:
-                        rec["auction_date"] = datetime.fromisoformat(rec["auction_date"]).date()
-                    except ValueError:
-                        rec["auction_date"] = date(1970, 1, 1)
-                await upsert_bank_auction(db, rec, set_fields=BANK_AUCTION_EXTENDED_SET)
-                upserted += 1
-            except Exception as e:
-                logger.warning("Failed to upsert HSVP auction: %s", e)
-                await db.rollback()
-                failed += 1
-        await db.commit()
-        return {"found": found, "upserted": upserted, "failed": failed}

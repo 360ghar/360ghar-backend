@@ -2,7 +2,6 @@
 Factory fixtures for generating test data.
 
 Uses Factory Boy pattern for creating consistent test entities.
-These factories can be used directly or through pytest fixtures.
 """
 
 import random
@@ -10,7 +9,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agents import Agent
@@ -422,49 +420,3 @@ class AmenityFactory:
         await db.flush()
         await db.refresh(amenity)
         return amenity
-
-
-# =============================================================================
-# Pytest Fixtures
-# =============================================================================
-
-@pytest.fixture
-def user_factory():
-    """Provide UserFactory for custom user creation."""
-    return UserFactory
-
-
-@pytest.fixture
-def property_factory():
-    """Provide PropertyFactory for custom property creation."""
-    return PropertyFactory
-
-
-@pytest.fixture
-def booking_factory():
-    """Provide BookingFactory for custom booking creation."""
-    return BookingFactory
-
-
-@pytest.fixture
-def visit_factory():
-    """Provide VisitFactory for custom visit creation."""
-    return VisitFactory
-
-
-@pytest.fixture
-def agent_factory():
-    """Provide AgentFactory for custom agent creation."""
-    return AgentFactory
-
-
-@pytest.fixture
-def swipe_factory():
-    """Provide SwipeFactory for custom swipe creation."""
-    return SwipeFactory
-
-
-@pytest.fixture
-def amenity_factory():
-    """Provide AmenityFactory for custom amenity creation."""
-    return AmenityFactory

@@ -317,6 +317,11 @@ async def get_user_past_bookings(
     )
     return rows, next_payload, count_total
 
+async def _lock_booking(db: AsyncSession, booking_id: int) -> Booking | None:
+    """Read current payment and refund state even if the route loaded this row earlier."""
+    return await db.get(Booking, booking_id, with_for_update=True, populate_existing=True)
+
+
 async def update_booking(
     db: AsyncSession,
     booking_id: int,
@@ -324,74 +329,51 @@ async def update_booking(
 ):
     """Update a booking. The route enforces that only staff set internal_notes.
 
-    When dates or guests change, pricing and occupancy are re-validated and the
+    Closed stays keep their dates, guest count, pricing and payment state.
+    For open stays, pricing and occupancy are re-validated and the
     booking reverts to ``pending`` payment/booking status if the total changes
     (prevents price manipulation via update).
     """
-    stmt = select(Booking).where(Booking.id == booking_id)
-    result = await db.execute(stmt)
-    booking = result.scalar_one_or_none()
+    booking = await _lock_booking(db, booking_id)
+    if booking is None:
+        return None
 
-    if booking:
-        update_data = booking_update.model_dump(exclude_unset=True)
+    update_data = booking_update.model_dump(exclude_unset=True)
+    stay_fields = {"check_in_date", "check_out_date", "guests"} & update_data.keys()
+    if stay_fields and booking.booking_status in NOT_PAYABLE_STATUSES:
+        # A full-form resubmission may repeat the original values with a note.
+        # Repricing even unchanged dates at today's rate could revive a refund.
+        if any(update_data[field] != getattr(booking, field) for field in stay_fields):
+            raise BadRequestException(
+                detail="Cannot change dates or guests on a closed booking",
+                error_code="BOOKING_NOT_EDITABLE",
+            )
+    elif stay_fields:
+        check_in = update_data.get("check_in_date", booking.check_in_date)
+        check_out = update_data.get("check_out_date", booking.check_out_date)
+        guests = update_data.get("guests", booking.guests)
+        if check_out <= check_in:
+            raise BadRequestException(detail="Invalid date range: check-out must be after check-in")
 
-        # Recalculate pricing and availability if dates or guests change
-        new_check_in = update_data.get("check_in_date", booking.check_in_date)
-        new_check_out = update_data.get("check_out_date", booking.check_out_date)
-        new_guests = update_data.get("guests", booking.guests)
+        availability = await check_occupancy(db, booking.property_id, guests)
+        if not availability["available"]:
+            raise BookingConflictError(detail=availability["reason"])
 
-        if (
-            "check_in_date" in update_data
-            or "check_out_date" in update_data
-            or "guests" in update_data
-        ):
-            if new_check_in is not None and new_check_out is not None:
-                if new_check_in.tzinfo is None:
-                    new_check_in = new_check_in.replace(tzinfo=timezone.utc)
-                    update_data["check_in_date"] = new_check_in
-                if new_check_out.tzinfo is None:
-                    new_check_out = new_check_out.replace(tzinfo=timezone.utc)
-                    update_data["check_out_date"] = new_check_out
+        pricing = await calculate_pricing(db, booking.property_id, check_in, check_out, guests)
+        if pricing.get("error"):
+            raise BadRequestException(detail=pricing["error"])
 
-                if new_check_out <= new_check_in:
-                    raise BadRequestException(detail="Invalid date range: check-out must be after check-in")
+        if _money(pricing["total_amount"]) != _money(booking.total_amount):
+            booking.payment_status = PaymentStatus.pending
+            booking.booking_status = BookingStatus.pending
+        _apply_pricing_fields(pricing, booking)
 
-                availability = await check_availability(
-                    db,
-                    booking.property_id,
-                    new_check_in.isoformat(),
-                    new_check_out.isoformat(),
-                    new_guests,
-                )
-                if not availability.get("available", False):
-                    reason = availability.get("reason", "Property not available for these dates")
-                    raise BookingConflictError(detail=reason)
-
-                pricing = await calculate_pricing(
-                    db,
-                    booking.property_id,
-                    new_check_in,
-                    new_check_out,
-                    new_guests,
-                )
-                if isinstance(pricing, dict) and pricing.get("error"):
-                    raise BadRequestException(detail=pricing["error"])
-
-                # If the price changes, revoke paid/confirmed status so the
-                # difference must be paid before the booking is confirmed again.
-                if round(float(pricing["total_amount"]), 2) != round(float(booking.total_amount), 2):
-                    booking.payment_status = PaymentStatus.pending
-                    booking.booking_status = BookingStatus.pending
-
-                _apply_pricing_fields(pricing, booking)
-
-        for field, value in update_data.items():
-            setattr(booking, field, value)
-
-        await db.flush()
-        await db.refresh(booking)
-
+    for field, value in update_data.items():
+        setattr(booking, field, value)
+    await db.flush()
+    await db.refresh(booking)
     return booking
+
 
 async def cancel_booking(db: AsyncSession, booking_id: int, reason: str):
     """Cancel a booking.
@@ -401,9 +383,7 @@ async def cancel_booking(db: AsyncSession, booking_id: int, reason: str):
     - Automatically marks payment as refunded and records refund_amount when the
       booking was already paid, so accounting is never left in an inconsistent state.
     """
-    stmt = select(Booking).where(Booking.id == booking_id)
-    result = await db.execute(stmt)
-    booking = result.scalar_one_or_none()
+    booking = await _lock_booking(db, booking_id)
 
     if booking:
         # Guard: prevent double-cancellation
@@ -442,9 +422,7 @@ async def process_payment(db: AsyncSession, payment_data: BookingPayment):
     Validates that the supplied amount covers the booking total to prevent
     underpayment attacks where a user sends a tiny amount to mark a booking as paid.
     """
-    stmt = select(Booking).where(Booking.id == payment_data.booking_id)
-    result = await db.execute(stmt)
-    booking = result.scalar_one_or_none()
+    booking = await _lock_booking(db, payment_data.booking_id)
 
     if booking:
         # A cancelled, completed or checked-out booking is not payable. Recording a
@@ -553,7 +531,7 @@ async def check_occupancy(db: AsyncSession, property_id: int, guests: int) -> di
 
 
 async def check_availability(db: AsyncSession, property_id: int, check_in_date: str, check_out_date: str, guests: int):
-    """Dict contract for MCP tools and booking create/update.
+    """Dict contract for MCP tools and booking creation.
 
     The dates do not change the answer (overlapping bookings are allowed). See check_occupancy.
     """

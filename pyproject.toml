@@ -6,6 +6,9 @@ build-backend = "setuptools.build_meta"
 include = ["app*"]
 exclude = ["supabase*", "populate_data*", "seed_data*", "tests*"]
 
+[tool.setuptools.package-data]
+"app.services.content" = ["data/locality_seed.json"]
+
 [project]
 name = "ghar360-backend"
 version = "1.0.0"

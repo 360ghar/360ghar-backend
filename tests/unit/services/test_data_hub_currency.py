@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import permutations
+
 import pytest
 
 from app.services.data_hub import aggregator_eauctions, mda_auctions
@@ -49,14 +51,57 @@ def test_aggregator_card_keeps_lakh_and_crore_units() -> None:
     assert [r["reserve_price"] for r in records if "reserve_price" in r] == [15_000_000.0]
 
 
-def test_mda_emd_column_does_not_overwrite_reserve_price() -> None:
-    scraper = mda_auctions.MdaAuctionScraper.__new__(mda_auctions.MdaAuctionScraper)
-    html = (
-        "<table><tr><th>Property</th><th>EMD Amount</th><th>Reserve Price</th></tr>"
-        "<tr><td>Flat 1</td><td>1,00,000</td><td>10 Lakh</td></tr></table>"
+@pytest.mark.parametrize(
+    "description_header", ["Property", "Property Description", "Property Name", "Description"]
+)
+def test_mda_auction_column_order(description_header: str) -> None:
+    scraper = mda_auctions.MdaAuctionScraper()
+    source = {"source": "mda", "url": "https://example.test"}
+    columns = [
+        (description_header, "Flat 1"),
+        ("EMD Amount", "1,00,000"),
+        ("Reserve Price", "10 Lakh"),
+    ]
+    address = ("Address", "Road 2, Meerut")
+    number = ("Property No", "7")
+    for extra in [
+        [],
+        [number],
+        [address],
+        [address, number],
+        [address, ("Property Type", "Apartment")],
+    ]:
+        for order in permutations(columns + extra):
+            headers = "".join(f"<th>{title}</th>" for title, _ in order)
+            cells = "".join(f"<td>{value}</td>" for _, value in order)
+            html = f"<table><tr>{headers}</tr><tr>{cells}</tr></table>"
+            (row,) = scraper._parse_auction_html(html, source)
+            assert row["emd_amount"] == 100_000.0
+            assert row["reserve_price"] == 1_000_000.0
+            assert row["property_description"] == "Flat 1"
+            assert row["full_address"] == (address[1] if address in extra else "Flat 1")
+            assert row["property_type"] == "apartment"
+
+
+def test_mda_unit_keys_are_stable_under_reordering_and_numbered_title_edits() -> None:
+    fields = [
+        ("address", "Tower 3"),
+        ("location", "Sector 57"),
+        ("property description", "Residential plot"),
+        ("property name", "Riverside"),
+    ]
+
+    def key(labels: list[tuple[str, str]]) -> str:
+        headers, cells = zip(*labels, strict=True)
+        return mda_auctions._notice(list(headers), list(cells)).key
+
+    for labels in [fields, [*fields, ("property no", "7")]]:
+        expected = key(labels)
+        for order in permutations(labels):
+            assert key(list(order)) == expected
+    assert key([("property no", "7"), ("description", "Plot")]) == key(
+        [("property number", "7"), ("description", "Residential plot")]
     )
-    source_cfg = {"source": "mda", "url": "https://example.test"}
-    records = scraper._parse_auction_html(html, source_cfg)
-    assert len(records) == 1
-    assert records[0]["emd_amount"] == 100_000.0
-    assert records[0]["reserve_price"] == 1_000_000.0
+    assert key([("address", "A"), ("description", "Flat 1")]) != key(
+        [("address", "A"), ("description", "Flat 2")]
+    )

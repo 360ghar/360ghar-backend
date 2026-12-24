@@ -6,10 +6,9 @@ import logging
 from datetime import date
 
 from bs4 import BeautifulSoup
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import AuctionSource
-from app.services.data_hub.base_scraper import BaseScraper
+from app.services.data_hub.base_scraper import BankAuctionSource
 from app.services.data_hub.utils import (
     _extract_city_from_text,
     _infer_property_type,
@@ -18,8 +17,6 @@ from app.services.data_hub.utils import (
     _parse_currency,
     _parse_date,
     _parse_notice_list_items,
-    address_hash,
-    upsert_bank_auction,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,8 +56,9 @@ _YEIDA_CITIES = [
 ]
 
 
-class YeidaAuctionScraper(BaseScraper):
+class YeidaAuctionScraper(BankAuctionSource):
     name = "yeida_auctions"
+    iso_dates = True
 
     async def _scrape(self) -> list[dict]:
         results = []
@@ -184,27 +182,3 @@ class YeidaAuctionScraper(BaseScraper):
             record["full_address"] = f"{locality}, {city}".strip(", ").strip()
 
         return record if record.get("property_description") else None
-
-    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
-        found = len(records)
-        upserted = 0
-        failed = 0
-        for rec in records:
-            try:
-                addr = rec.get("full_address") or rec.get("property_description", "")
-                rec["normalized_address_hash"] = address_hash(addr)
-                # Ensure auction_date is a date object
-                if isinstance(rec.get("auction_date"), str):
-                    from datetime import datetime
-                    try:
-                        rec["auction_date"] = datetime.fromisoformat(rec["auction_date"]).date()
-                    except ValueError:
-                        rec["auction_date"] = date(1970, 1, 1)
-                await upsert_bank_auction(db, rec)
-                upserted += 1
-            except Exception as e:
-                logger.warning("Failed to upsert YEIDA auction: %s", e)
-                await db.rollback()
-                failed += 1
-        await db.commit()
-        return {"found": found, "upserted": upserted, "failed": failed}

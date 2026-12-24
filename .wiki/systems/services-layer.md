@@ -123,7 +123,7 @@ Services own the unit of work: they begin queries on the injected session, commi
 | `app/services/property/keyset.py` | Keyset cursor predicate for property lists (sort keys, then id). `read_cursor_key` rejects a cursor whose shape, value types or ranges do not match the sort |
 | `app/services/flatmates/compatibility.py` | 7-dimension flatmate compatibility engine |
 | `app/services/core.py` | CoreService pattern reference |
-| `app/services/booking.py` | 360 Stays bookings (overlapping bookings allowed) |
+| `app/services/booking.py` | 360 Stays permits overlapping stays. The booking service serializes edits, cancellations and manual payments per booking and prevents repricing closed stays. |
 | `app/services/pm_authz.py` | PM authorization helpers |
 | `app/services/notification_config.py` | `NOTIFICATION_TYPES` registry |
 | `app/services/ai/` | AI provider factory, Gemini, GLM, vastu, image gen |
@@ -151,6 +151,8 @@ Services own the unit of work: they begin queries on the injected session, commi
 
 ## Bounded background work
 
+In `data_hub/base_scraper.py`, `AuctionScraper` isolates invalid rows with savepoints and `BankAuctionSource` applies the source-specific city, date and update rules. Court auctions retain their own conflict key.
+
 The auction-alert matcher checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.
 
 ## P1 modules in `app/services`
@@ -174,6 +176,14 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 ## Phase 2 publication and revocation
 
 `tour.publication` serializes gallery changes and validates conversion attribution. `tour.delivery` handles review and generation-scoped streaming. `tour.sharing` serializes recipient opens and revocation.
+
+## Shared implementation paths
+
+Agent pagination lives in `agent/crud.py`. Upload validation and extension handling live in `storage/helpers.py`. The Data Hub auction scrapers pass source-specific parsing strategies to `_parse_auction_with_fallback` in `data_hub/utils.py`.
+
+## Visit conflicts
+
+For a given visitor and property, `app/services/visit.py` checks whether any active visit starts strictly inside the requested start time plus or minus the visit duration and buffer. Equal endpoints are allowed. Rescheduling excludes the current visit.
 
 ## Tour media release readiness
 

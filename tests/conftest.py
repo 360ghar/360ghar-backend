@@ -269,7 +269,6 @@ async def client(test_app) -> AsyncGenerator[AsyncClient, None]:
 # Register fixture plugins from submodules
 pytest_plugins = [
     "tests.fixtures.auth",
-    "tests.fixtures.factories",
     "tests.fixtures.mocks",
     "tests.fixtures.data",
     "tests.fixtures.common",

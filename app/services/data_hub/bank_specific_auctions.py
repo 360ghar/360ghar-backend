@@ -15,11 +15,9 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from bs4 import BeautifulSoup
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import AuctionSource
-from app.services.data_hub.base_scraper import BaseScraper
-from app.services.data_hub.utils import address_hash, upsert_bank_auction
+from app.services.data_hub.base_scraper import BankAuctionSource
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +52,7 @@ _BANK_SOURCES = [
 ]
 
 
-class BankSpecificAuctionScraper(BaseScraper):
+class BankSpecificAuctionScraper(BankAuctionSource):
     name = "bank_specific_auctions"
 
     async def _scrape(self) -> list[dict]:
@@ -267,20 +265,3 @@ class BankSpecificAuctionScraper(BaseScraper):
             except ValueError:
                 continue
         return date(1970, 1, 1)
-
-    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
-        found = len(records)
-        upserted = 0
-        failed = 0
-        for rec in records:
-            try:
-                addr = rec.get("full_address") or rec.get("property_description", "")
-                rec["normalized_address_hash"] = address_hash(addr)
-                await upsert_bank_auction(db, rec)
-                upserted += 1
-            except Exception as e:
-                logger.warning("Failed to upsert: %s", e)
-                await db.rollback()
-                failed += 1
-        await db.commit()
-        return {"found": found, "upserted": upserted, "failed": failed}

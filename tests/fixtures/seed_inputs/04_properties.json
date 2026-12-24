@@ -1,0 +1,15 @@
+[
+  {
+    "title": "Sample rental apartment",
+    "description": "Two-bedroom rental with parking",
+    "bedrooms": 2,
+    "owner_ref": "owner@example.test",
+    "property_type": "apartment",
+    "purpose": "rent",
+    "city": "Gurgaon",
+    "state": "Haryana",
+    "base_price": 24000,
+    "monthly_rent": 24000,
+    "amenity_titles": ["Gym", "Parking"]
+  }
+]

@@ -13,10 +13,11 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.exceptions import ConflictException
 from app.models.enums import VisitStatus
 from app.schemas.visit import VisitCreate
-from app.services.visit import create_visit
+from app.services.visit import _ensure_no_visit_conflict, create_visit
 from tests.fixtures.factories import PropertyFactory, UserFactory
 
 pytestmark = pytest.mark.asyncio
@@ -95,8 +96,6 @@ async def test_completed_visit_does_not_conflict(db_session: AsyncSession, user_
 
 async def test_conflict_buffer_applies(db_session: AsyncSession, user_and_property, monkeypatch):
     """When a buffer is configured, back-to-back visits conflict."""
-    from app.config import settings
-
     monkeypatch.setattr(settings, "VISIT_CONFLICT_BUFFER_MINUTES", 30)
 
     user, prop = user_and_property
@@ -135,3 +134,21 @@ async def test_different_users_same_property_allowed(db_session: AsyncSession, u
 
     assert first.id != second.id
     assert second.status == VisitStatus.requested
+
+
+@pytest.mark.parametrize("buffer", [0, 15])
+async def test_conflict_window_is_open_at_both_ends(db_session, test_visit, monkeypatch, buffer):
+    monkeypatch.setattr(settings, "VISIT_CONFLICT_BUFFER_MINUTES", buffer)
+    radius = timedelta(minutes=settings.VISIT_DEFAULT_DURATION_MINUTES + buffer)
+    tick = timedelta(microseconds=1)
+    args = db_session, test_visit.user_id, test_visit.property_id
+    start = test_visit.scheduled_date
+    for direction in (-1, 1):
+        for offset in (-480, 0, 330):
+            boundary = start.astimezone(timezone(timedelta(minutes=offset))) + direction * radius
+            await _ensure_no_visit_conflict(*args, boundary)
+            await _ensure_no_visit_conflict(*args, boundary + direction * tick)
+            with pytest.raises(ConflictException) as exc:
+                await _ensure_no_visit_conflict(*args, boundary - direction * tick)
+            assert exc.value.error_code == "VISIT_CONFLICT"
+    await _ensure_no_visit_conflict(*args, start, exclude_visit_id=test_visit.id)

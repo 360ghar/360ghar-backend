@@ -1,0 +1,6 @@
+[
+  {"app": "ghar", "platform": "android", "version": "1.2.0", "build_number": 12, "is_mandatory": false},
+  {"app": "estate", "platform": "ios", "version": "1.1.0", "build_number": 11, "is_mandatory": true},
+  {"app": "flatmates", "platform": "web", "version": "2.0.0", "is_active": true},
+  {"app": "stays", "platform": "android", "version": "1.0.0", "min_supported_version": "1.0.0"}
+]

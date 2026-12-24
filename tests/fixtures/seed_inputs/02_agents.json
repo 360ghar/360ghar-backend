@@ -1,0 +1,8 @@
+[
+  {
+    "name": "Sample Agent",
+    "agent_type": "general",
+    "experience_level": "intermediate",
+    "languages": ["hindi", "english"]
+  }
+]

@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import copy
+import json
 import logging
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from app.core.database import get_bg_session_factory
+from app.services.data_hub.utils import address_hash, upsert_bank_auction
 
 logger = logging.getLogger(__name__)
 
@@ -343,3 +346,65 @@ class BaseScraper(ABC):
         await db.execute(
             stmt.on_conflict_do_update(index_elements=[key_column], set_=update_fields)
         )
+
+
+class AuctionScraper(BaseScraper):
+    """Keep prior successful auction writes when one source row is invalid."""
+
+    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
+        failed = 0
+        for rec in records:
+            try:
+                # psycopg can raise a bare TypeError while binding JSONB.
+                # Validate just the payload so unrelated writer bugs still propagate.
+                if rec.get("raw_data") is not None:
+                    try:
+                        json.dumps(rec["raw_data"], allow_nan=False)
+                    except TypeError as exc:
+                        raise ValueError("Invalid auction JSON") from exc
+                async with db.begin_nested():
+                    await self._write_auction(db, rec)
+            except (IntegrityError, DataError, ValueError) as exc:
+                if isinstance(exc, (IntegrityError, DataError)) and exc.connection_invalidated:
+                    raise
+                # Only malformed rows are recoverable. A connection or transaction
+                # failure must reach run() so it cannot report uncommitted writes.
+                logger.warning("%s skipped auction row (%s)", self.name, type(exc).__name__)
+                failed += 1
+        await db.commit()
+        return {"found": len(records), "upserted": len(records) - failed, "failed": failed}
+
+    @abstractmethod
+    async def _write_auction(self, db: AsyncSession, rec: dict) -> None: ...
+
+
+class BankAuctionSource(AuctionScraper):
+    """The bank auction sources share one conflict key and row normalization."""
+
+    default_city: str | None = None
+    update_fields: dict[str, Any] | None = None
+    iso_dates = False
+
+    async def _write_auction(self, db: AsyncSession, rec: dict) -> None:
+        addr = rec.get("full_address") or rec.get("property_description") or ""
+        if not isinstance(addr, str):
+            raise ValueError("Auction address must be text")
+        rec["normalized_address_hash"] = address_hash(addr)
+        if self.default_city:
+            rec.setdefault("city", self.default_city)
+        if self.iso_dates and isinstance(rec.get("auction_date"), str):
+            try:
+                rec["auction_date"] = datetime.fromisoformat(rec["auction_date"]).date()
+            except ValueError:
+                rec["auction_date"] = date(1970, 1, 1)
+        await upsert_bank_auction(db, rec, set_fields=self.update_fields)
+
+    @staticmethod
+    def _parse_date(val: str) -> date:
+        """Attempt multiple date formats."""
+        for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y"):
+            try:
+                return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date()
+            except ValueError:
+                continue
+        return date(1970, 1, 1)

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.data_hub import CourtAuction
 from app.models.enums import AuctionSource
-from app.services.data_hub.base_scraper import BaseScraper
+from app.services.data_hub.base_scraper import AuctionScraper
 from app.services.data_hub.utils import normalize_auction_property_type
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ _SOURCES = [
 ]
 
 
-class CourtAuctionScraper(BaseScraper):
+class CourtAuctionScraper(AuctionScraper):
     name = "court_auctions"
 
     async def _scrape(self) -> list[dict]:
@@ -91,38 +91,26 @@ class CourtAuctionScraper(BaseScraper):
                 records.append(rec)
         return records
 
-    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
-        found = len(records)
-        upserted = 0
-        failed = 0
-        for rec in records:
-            try:
-                rec.setdefault("auction_date", date(1970, 1, 1))  # sentinel for unknown date
-                if "property_type" in rec:
-                    rec["property_type"] = normalize_auction_property_type(rec["property_type"])
-                values = {
-                    k: v
-                    for k, v in rec.items()
-                    if hasattr(CourtAuction, k) and k not in ("id", "created_at", "updated_at")
-                }
-                stmt = pg_insert(CourtAuction).values(**values)
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=["case_number", "auction_date"],
-                    set_={
-                        "reserve_price": stmt.excluded.reserve_price,
-                        "raw_data": stmt.excluded.raw_data,
-                        # A source with no type column keeps the stored value.
-                        "property_type": func.coalesce(
-                            stmt.excluded.property_type, CourtAuction.property_type
-                        ),
-                        "is_active": True,
-                    },
-                )
-                await db.execute(stmt)
-                upserted += 1
-            except Exception as e:
-                logger.warning("Failed to upsert court auction: %s", e)
-                await db.rollback()
-                failed += 1
-        await db.commit()
-        return {"found": found, "upserted": upserted, "failed": failed}
+    async def _write_auction(self, db: AsyncSession, rec: dict) -> None:
+        rec.setdefault("auction_date", date(1970, 1, 1))  # sentinel for unknown date
+        if "property_type" in rec:
+            rec["property_type"] = normalize_auction_property_type(rec["property_type"])
+        values = {
+            k: v
+            for k, v in rec.items()
+            if hasattr(CourtAuction, k) and k not in ("id", "created_at", "updated_at")
+        }
+        stmt = pg_insert(CourtAuction).values(**values)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["case_number", "auction_date"],
+            set_={
+                "reserve_price": stmt.excluded.reserve_price,
+                "raw_data": stmt.excluded.raw_data,
+                # A source with no type column keeps the stored value.
+                "property_type": func.coalesce(
+                    stmt.excluded.property_type, CourtAuction.property_type
+                ),
+                "is_active": True,
+            },
+        )
+        await db.execute(stmt)
