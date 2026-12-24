@@ -175,6 +175,10 @@ The auction-alert matcher checks every active alert on each daily run. It reads 
 
 `tour.publication` serializes gallery changes and validates conversion attribution. `tour.delivery` handles review and generation-scoped streaming. `tour.sharing` serializes recipient opens and revocation.
 
+## Visit conflicts
+
+For a given visitor and property, `app/services/visit.py` checks whether any active visit starts strictly inside the requested start time plus or minus the visit duration and buffer. Equal endpoints are allowed. Rescheduling excludes the current visit.
+
 ## Tour media release readiness
 
 `gallery_release_clause()` filters property projections and featured selections before ranking. Gallery synchronization checks `Tour.media_release_ready` before promoting a link. Locked media requires a generation and a nonempty manifest object. Unlocked production excludes all tours. Unlocked non-production allows original media without a manifest or generated assets.

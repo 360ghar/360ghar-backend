@@ -143,40 +143,26 @@ async def _ensure_no_visit_conflict(
     visits for *different* properties, and an agent may show the same property
     to multiple users at the same time.
     """
-    duration = timedelta(minutes=settings.VISIT_DEFAULT_DURATION_MINUTES)
-    buffer = timedelta(minutes=settings.VISIT_CONFLICT_BUFFER_MINUTES)
-
-    new_start = scheduled_date
-    new_end = new_start + duration
-    # Coarse window to limit the candidate set; the precise check runs in Python.
-    window_start = new_start - duration - buffer
-    window_end = new_end + buffer
-
-    stmt = select(Visit).where(
+    # With fixed duration D and buffer B, two visits overlap precisely when
+    # their start times differ by less than D + B. Equality is allowed.
+    radius = timedelta(
+        minutes=settings.VISIT_DEFAULT_DURATION_MINUTES + settings.VISIT_CONFLICT_BUFFER_MINUTES
+    )
+    start = scheduled_date.astimezone(timezone.utc)
+    conflict = select(Visit.id).where(
         Visit.user_id == user_id,
         Visit.property_id == property_id,
         Visit.status.notin_([VisitStatus.cancelled, VisitStatus.completed]),
-        Visit.scheduled_date >= window_start,
-        Visit.scheduled_date <= window_end,
+        Visit.scheduled_date > start - radius,
+        Visit.scheduled_date < start + radius,
     )
     if exclude_visit_id is not None:
-        stmt = stmt.where(Visit.id != exclude_visit_id)
-    result = await db.execute(stmt)
-    existing_visits = result.scalars().all()
-
-    for existing in existing_visits:
-        existing_start = existing.scheduled_date
-        # Normalize naive datetimes from DB (e.g. SQLite) to UTC for safe comparison
-        if existing_start.tzinfo is None:
-            existing_start = existing_start.replace(tzinfo=timezone.utc)
-        existing_end = existing_start + duration
-        # Two intervals [a, b) and [c, d) overlap iff a < d and c < b.
-        # Apply the buffer to both sides so back-to-back visits still conflict.
-        if (existing_start - buffer) < new_end and (existing_end + buffer) > new_start:
-            raise ConflictException(
-                detail="You already have a visit scheduled that overlaps this time",
-                error_code="VISIT_CONFLICT",
-            )
+        conflict = conflict.where(Visit.id != exclude_visit_id)
+    if await db.scalar(select(conflict.exists())):
+        raise ConflictException(
+            detail="You already have a visit scheduled that overlaps this time",
+            error_code="VISIT_CONFLICT",
+        )
 
 
 def _require_utc_offset(value: datetime, field: str) -> datetime:
