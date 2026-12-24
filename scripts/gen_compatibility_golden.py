@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Write the flatmates compatibility golden file that the backend, web and mobile engines share.
+"""Write the flatmates compatibility golden file, meant for the backend, web and mobile engines.
 
 Usage: uv run python scripts/gen_compatibility_golden.py
 
 Every case holds two lifestyle profiles and the exact ``calculate_compatibility`` result.
-Client repositories copy the file and run their local engine against it.
+Only the backend is tested against it so far. A client repository can copy the file and run
+its local engine against it.
 """
 
 from __future__ import annotations

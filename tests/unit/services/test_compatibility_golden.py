@@ -1,4 +1,4 @@
-"""The compatibility golden file the web and mobile engines are tested against is current."""
+"""The committed compatibility golden file matches the engine."""
 
 from __future__ import annotations
 

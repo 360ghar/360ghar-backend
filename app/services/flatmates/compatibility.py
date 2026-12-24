@@ -1,8 +1,9 @@
 """Flatmate compatibility engine.
 
-This engine is the reference. The web and mobile engines must give the same
-scores; ``scripts/gen_compatibility_golden.py`` writes the cases that all three
-are tested against. It compares seven lifestyle dimensions with
+This engine is the reference. ``scripts/gen_compatibility_golden.py`` writes golden
+cases for it. The web and mobile engines should give the same scores, but neither is
+tested against those cases yet, and the web engine is known to give other results.
+It compares seven lifestyle dimensions with
 weighted per-dimension scoring and produces an overall percentage, a per-dimension
 breakdown, and top-match chips.
 """
