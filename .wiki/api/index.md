@@ -120,3 +120,7 @@ The session or tour owner signs in. See `docs/tours-v2.md` for errors and retry 
 ## Phase 2 publication and revocation
 
 Use PUT `/properties/{id}/featured-tour` to select a public tour. Owners manage `/tours/{id}/share-links`. Admins read `/admin/tours/{id}/preview` and `/admin/tours/credits/{user_id}/ledger`. All paths use the v1 prefix.
+
+## Tour media release readiness
+
+Owner tour list and detail responses include `media_release_ready`. A false value means sharing is unavailable. Older responses may omit the field or return null. The public response does not expose this flag.
