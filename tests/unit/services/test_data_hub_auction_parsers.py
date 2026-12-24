@@ -106,10 +106,46 @@ def test_the_eauction_aggregator_reads_the_unit() -> None:
         ("DDA flat, Rohini", "Delhi"),
         ("Indirapuram", "Ghaziabad"),
         ("Plot at Thanesar", ""),
+        ("Plot 5, Mehrauli-Gurgaon Road, New Delhi", "Delhi"),
+        ("Kapashera, Old Delhi Gurgaon Road, New Delhi", "Delhi"),
+        ("Noida Mor, Patparganj, Delhi", "Delhi"),
+        ("Flat 3, Lucknow Road, Timarpur, Delhi", "Delhi"),
+        ("Jaipur House, India Gate, New Delhi", "Delhi"),
+        ("Bank of India, Nariman Point, Mumbai. Property: Shop 4, Saket, New Delhi", "Delhi"),
+        ("Shop 2, Delhi Road, Saket, Meerut", "Meerut"),
+        ("Flat in Indirapuram, Delhi NCR", "Ghaziabad"),
+        ("Sector 150, Noida-Greater Noida Expressway", "Greater Noida"),
+        ("Farm house, Mehrauli-Gurgaon Road", "Gurugram"),
+        ("Residential plot, Delhi NCR", "Delhi"),
     ],
 )
 def test_city_text(text: str, city: str) -> None:
     assert _detect_city(text) == city
+
+
+CITIES = {
+    "Greater Noida": "Greater Noida",
+    "Noida": "Noida",
+    "Gurgaon": "Gurugram",
+    "Faridabad": "Faridabad",
+    "Meerut": "Meerut",
+    "Mumbai": "Mumbai",
+    "Jaipur": "Jaipur",
+    "New Delhi": "Delhi",
+}
+
+
+@given(
+    named=st.sampled_from(sorted(CITIES)),
+    home=st.sampled_from(sorted(CITIES)),
+    road=st.sampled_from(["Road", "road", "Marg", "Mor", "House", "Expressway", "Link Road"]),
+)
+def test_a_road_named_after_a_city_does_not_move_the_listing(
+    named: str, home: str, road: str
+) -> None:
+    assert _detect_city(f"Plot 5, {named} {road}, {home}") == CITIES[home]
+    assert _detect_city(f"Plot 5, {home}, near {named} {road}") == CITIES[home]
+    assert _detect_city(f"Plot 5, Mehrauli-{named} {road}, {home}") == CITIES[home]
 
 
 def test_a_size_without_a_unit_is_not_guessed_when_asked() -> None:

@@ -317,40 +317,68 @@ def _infer_property_type(text: str, category_map: dict[str, str]) -> str | None:
     return None
 
 
-# The first match wins. City names come before localities, and Delhi after the other
-# cities, because "Noida, Delhi NCR" and "Dwarka Expressway, Gurugram" name both.
-_CITY_PATTERNS = [
-    (re.compile(rf"\b(?:{names})\b", re.IGNORECASE), city)
-    for names, city in (
-        ("greater noida", "Greater Noida"),
-        ("noida", "Noida"),
-        ("gurugram|gurgaon", "Gurugram"),
-        ("faridabad", "Faridabad"),
-        ("ghaziabad", "Ghaziabad"),
-        ("meerut", "Meerut"),
-        ("chandigarh|mohali", "Chandigarh"),
-        ("mumbai|bombay|thane", "Mumbai"),
-        ("bangalore|bengaluru", "Bangalore"),
-        ("pune", "Pune"),
-        ("hyderabad", "Hyderabad"),
-        ("chennai", "Chennai"),
-        ("kolkata|calcutta", "Kolkata"),
-        ("ahmedabad", "Ahmedabad"),
-        ("jaipur", "Jaipur"),
-        ("lucknow", "Lucknow"),
-        ("delhi", "Delhi"),
-        ("indirapuram|vaishali", "Ghaziabad"),
-        (
-            "narela|jhilmil|nangloi|dwarka|rohini|saket|karol bagh|lajpat nagar",
-            "Delhi",
-        ),
-    )
-]
+_CITY_NAMES = {
+    "greater noida": "Greater Noida",
+    "noida": "Noida",
+    "gurugram": "Gurugram",
+    "gurgaon": "Gurugram",
+    "faridabad": "Faridabad",
+    "ghaziabad": "Ghaziabad",
+    "meerut": "Meerut",
+    "chandigarh": "Chandigarh",
+    "mohali": "Chandigarh",
+    "mumbai": "Mumbai",
+    "bombay": "Mumbai",
+    "thane": "Mumbai",
+    "bangalore": "Bangalore",
+    "bengaluru": "Bangalore",
+    "pune": "Pune",
+    "hyderabad": "Hyderabad",
+    "chennai": "Chennai",
+    "kolkata": "Kolkata",
+    "calcutta": "Kolkata",
+    "ahmedabad": "Ahmedabad",
+    "jaipur": "Jaipur",
+    "lucknow": "Lucknow",
+    "delhi": "Delhi",
+}
+_LOCALITY_CITIES = {
+    "indirapuram": "Ghaziabad",
+    "vaishali": "Ghaziabad",
+    "narela": "Delhi",
+    "jhilmil": "Delhi",
+    "nangloi": "Delhi",
+    "dwarka": "Delhi",
+    "rohini": "Delhi",
+    "saket": "Delhi",
+    "karol bagh": "Delhi",
+    "lajpat nagar": "Delhi",
+}
+_CITY = "|".join(_CITY_NAMES)
+_CITY_RE = re.compile(rf"\b(?:{_CITY})\b", re.IGNORECASE)
+_LOCALITY_RE = re.compile(rf"\b(?:{'|'.join(_LOCALITY_CITIES)})\b", re.IGNORECASE)
+# "Mehrauli-Gurgaon Road", "Jaipur House" and "Delhi NCR" do not say where the property is.
+_NOT_A_CITY_RE = re.compile(
+    rf"\b(?:(?:{_CITY})[\s/-]+)*(?:{_CITY})\s+(?:link\s+)?"
+    r"(?:road|rd|marg|mor|house|expressway|highway|bypass)\b(?!\s*(?:no\b|number\b|\d))"
+    r"|\bdelhi[\s/(-]*ncr\b",
+    re.IGNORECASE,
+)
 
 
 def _detect_city(text: str) -> str:
-    """The city a listing names, or an empty string."""
-    return next((city for pattern, city in _CITY_PATTERNS if pattern.search(text)), "")
+    """The city a listing names, or an empty string.
+
+    The last city wins, because an address ends with its city and a bank branch comes
+    before the property. A locality counts only without a city name, and a road,
+    landmark or region name only when the text has nothing better.
+    """
+    address = _NOT_A_CITY_RE.sub(" ", text)
+    for source in (address, text):
+        for pattern, cities in ((_CITY_RE, _CITY_NAMES), (_LOCALITY_RE, _LOCALITY_CITIES)):
+            if names := pattern.findall(source):
+                return cities[names[-1].lower()]
+    return ""
 
 
 def _extract_city_from_text(text: str, known_cities: list[str]) -> str | None:
