@@ -371,9 +371,10 @@ async def update_booking_status(
 
     ``cancelled`` goes through the booking service, so the refund and the cancellation
     fields match a customer cancellation. Other statuses set the field directly, except
-    that a cancelled booking stays cancelled: its payment may already be refunded.
+    that a cancelled booking stays cancelled: its payment may already be refunded. The row
+    stays locked until the commit, so a cancellation cannot land between check and write.
     """
-    booking = await db.get(Booking, booking_id)
+    booking = await booking_svc._lock_booking(db, booking_id)
     if booking is None:
         return {
             "error": True,
