@@ -151,6 +151,8 @@ Services own the unit of work: they begin queries on the injected session, commi
 
 ## Bounded background work
 
+In `data_hub/base_scraper.py`, `AuctionScraper` isolates invalid rows with savepoints and `BankAuctionSource` applies the source-specific city, date and update rules. Court auctions retain their own conflict key.
+
 The auction-alert matcher checks every active alert on each daily run. It reads the active alert IDs (one integer each), then loads full alert rows in batches of 250, least recently notified first, and reads at most 10 unsent auctions per auction table per alert. A run stops after 1,000 matches; per-device and in-app notification writes can exceed that count. Matches stay eligible for 7 days, and AuctionAlertDelivery rows dedupe sends, so a match skipped by the cap is sent on a later run.
 
 ## P1 modules in `app/services`

@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,20 @@ from app.models.data_hub import (
     ZoningData,
 )
 from app.models.enums import AuctionSource
+from app.services.data_hub.aggregator_eauctions import AggregatorEauctionsScraper
+from app.services.data_hub.aggregator_misc import AggregatorMiscAuctionScraper
+from app.services.data_hub.baanknet_auctions import BaankNetAuctionScraper
+from app.services.data_hub.bank_auctions import BankAuctionScraper
+from app.services.data_hub.bank_specific_auctions import BankSpecificAuctionScraper
+from app.services.data_hub.court_auctions import CourtAuctionScraper
+from app.services.data_hub.dda_auctions import DdaAuctionScraper
+from app.services.data_hub.dfc_delhi_auctions import DFCDelhiAuctionScraper
+from app.services.data_hub.drt_auctions import DRTAuctionScraper
+from app.services.data_hub.hsvp_auctions import HsvpAuctionScraper
+from app.services.data_hub.hsvp_procure247_auctions import HSVPProcure247AuctionScraper
+from app.services.data_hub.ibbi_auctions import IBBIAuctionScraper
+from app.services.data_hub.mda_auctions import MdaAuctionScraper
+from app.services.data_hub.yeida_auctions import YeidaAuctionScraper
 
 pytestmark = pytest.mark.integration
 
@@ -310,3 +325,97 @@ class TestZoningDataUpsert:
         )
         zone = row.scalar_one()
         assert zone.far_limit == 3.5
+
+
+@pytest_asyncio.fixture
+async def auction_session(db_session):
+    """The scraper commits each batch. Keep those commits inside the test rollback."""
+    connection = await db_session.connection()
+    async with AsyncSession(bind=connection, join_transaction_mode="create_savepoint") as session:
+        yield session
+
+
+@pytest.mark.parametrize(
+    "scraper_type",
+    [
+        AggregatorEauctionsScraper,
+        AggregatorMiscAuctionScraper,
+        BaankNetAuctionScraper,
+        BankAuctionScraper,
+        BankSpecificAuctionScraper,
+        CourtAuctionScraper,
+        DdaAuctionScraper,
+        DFCDelhiAuctionScraper,
+        DRTAuctionScraper,
+        HsvpAuctionScraper,
+        HSVPProcure247AuctionScraper,
+        IBBIAuctionScraper,
+        MdaAuctionScraper,
+        YeidaAuctionScraper,
+    ],
+)
+async def test_bad_auction_preserves_successful_neighbors(
+    auction_session, _seed_data, scraper_type
+):
+    """An invalid row cannot erase previously counted writes at any auction source."""
+    scraper = scraper_type()
+    if scraper_type is CourtAuctionScraper:
+        record, key = _seed_data["court_auction"], CourtAuction.case_number
+    else:
+        record, key = _seed_data["bank_auction"], BankAuction.bank_name
+
+    rows = [{**record, key.key: value} for value in ("first", None, "last")]
+    assert await scraper._upsert(auction_session, rows) == {"found": 3, "upserted": 2, "failed": 1}
+    assert (await auction_session.scalars(select(key).order_by(key))).all() == ["first", "last"]
+    assert await scraper._upsert(auction_session, [rows[1]]) == {
+        "found": 1,
+        "upserted": 0,
+        "failed": 1,
+    }
+    assert (await auction_session.scalars(select(key).order_by(key))).all() == ["first", "last"]
+
+
+@pytest.mark.parametrize(
+    "scraper_type,city,updates_locality",
+    [
+        (BankAuctionScraper, "Delhi NCR", False),
+        (DdaAuctionScraper, "Delhi", True),
+        (HsvpAuctionScraper, "Gurugram", True),
+        (YeidaAuctionScraper, "Delhi NCR", False),
+    ],
+)
+async def test_source_defaults_and_conflict_fields(
+    auction_session, _seed_data, scraper_type, city, updates_locality
+):
+    row = _seed_data["bank_auction"]
+    del row["city"]
+    if scraper_type is not BankAuctionScraper:
+        row["auction_date"] = row["auction_date"].isoformat()
+    updates = [{**row, "locality": place} for place in ("old", "new")]
+    assert await scraper_type()._upsert(auction_session, updates) == {
+        "found": 2,
+        "upserted": 2,
+        "failed": 0,
+    }
+    stored = (await auction_session.scalars(select(BankAuction))).one()
+    assert stored.city == city
+    assert stored.auction_date == date(2026, 1, 15)
+    assert stored.locality == ("new" if updates_locality else "old")
+
+
+@pytest.mark.parametrize(
+    "scraper_type",
+    [
+        AggregatorMiscAuctionScraper,
+        BaankNetAuctionScraper,
+        DFCDelhiAuctionScraper,
+        DRTAuctionScraper,
+        HSVPProcure247AuctionScraper,
+        IBBIAuctionScraper,
+    ],
+)
+def test_auction_source_dates_use_the_same_calendar_day(scraper_type):
+    leap_day = date(2028, 2, 29)
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y"):
+        assert scraper_type._parse_date(leap_day.strftime(fmt)) == leap_day
+    assert scraper_type._parse_date("2027-02-29") == date(1970, 1, 1)

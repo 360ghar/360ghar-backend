@@ -11,14 +11,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import UTC, date, datetime
 
 from bs4 import BeautifulSoup
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import AuctionSource
-from app.services.data_hub.base_scraper import BaseScraper
-from app.services.data_hub.utils import address_hash, upsert_bank_auction
+from app.services.data_hub.base_scraper import BankAuctionSource
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +47,7 @@ _SUB_SOURCES = [
 ]
 
 
-class AggregatorMiscAuctionScraper(BaseScraper):
+class AggregatorMiscAuctionScraper(BankAuctionSource):
     name = "aggregator_misc_auctions"
 
     async def _scrape(self) -> list[dict]:
@@ -223,30 +220,3 @@ class AggregatorMiscAuctionScraper(BaseScraper):
             if any(kw in text_lower for kw in keywords):
                 return city
         return ""
-
-    @staticmethod
-    def _parse_date(val: str) -> date:
-        """Attempt multiple date formats."""
-        for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%B %d, %Y"):
-            try:
-                return datetime.strptime(val.strip(), fmt).replace(tzinfo=UTC).date()
-            except ValueError:
-                continue
-        return date(1970, 1, 1)
-
-    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
-        found = len(records)
-        upserted = 0
-        failed = 0
-        for rec in records:
-            try:
-                addr = rec.get("full_address") or rec.get("property_description", "")
-                rec["normalized_address_hash"] = address_hash(addr)
-                await upsert_bank_auction(db, rec)
-                upserted += 1
-            except Exception as e:
-                logger.warning("Failed to upsert: %s", e)
-                await db.rollback()
-                failed += 1
-        await db.commit()
-        return {"found": found, "upserted": upserted, "failed": failed}
