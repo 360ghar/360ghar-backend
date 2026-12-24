@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.exceptions import BadRequestException
 from app.core.logging import get_logger
 from app.mcp.utils import serialize_booking, serialize_property_basic
 from app.models.bookings import Booking
@@ -198,7 +199,7 @@ async def cancel_booking(
         }
 
     status = getattr(booking, "booking_status", "")
-    if status in ("cancelled", "completed", "checked_out"):
+    if status in booking_svc.CLOSED_STATUSES:
         return {
             "error": True,
             "code": TOOL_OPS_OPERATION_FAILED,
@@ -367,7 +368,8 @@ async def update_booking_status(
     """Set a booking's status for a caller who can access the booking's property.
 
     ``cancelled`` goes through the booking service, so the refund and the cancellation
-    fields match a customer cancellation. Other statuses set the field directly.
+    fields match a customer cancellation. Other statuses set the field directly, except
+    that a cancelled booking stays cancelled: its payment may already be refunded.
     """
     booking = await db.get(Booking, booking_id)
     if booking is None:
@@ -378,6 +380,8 @@ async def update_booking_status(
         }
     await assert_can_access_property(db, actor=_user_schema(actor), property_id=booking.property_id)
 
+    if booking.booking_status == BookingStatus.cancelled and status != BookingStatus.cancelled:
+        raise BadRequestException(detail="A cancelled booking cannot be reopened")
     if status == BookingStatus.cancelled:
         await booking_svc.cancel_booking(db, booking_id, notes or "Cancelled by the property team")
     else:

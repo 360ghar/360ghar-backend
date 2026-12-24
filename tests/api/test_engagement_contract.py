@@ -911,10 +911,10 @@ async def test_flatmates_peer_swipe_is_ignored_by_property_swipe_routes(
     assert peer_swipe.target_type == "user"
 
 
-@pytest.mark.parametrize(
-    "booking_status",
-    [BookingStatus.cancelled, BookingStatus.completed, BookingStatus.checked_out],
-)
+CLOSED_STATUSES = [BookingStatus.cancelled, BookingStatus.completed, BookingStatus.checked_out]
+
+
+@pytest.mark.parametrize("booking_status", CLOSED_STATUSES)
 async def test_payment_is_refused_for_a_closed_booking(
     test_app, client: AsyncClient, db_session, booking_status
 ):
@@ -948,6 +948,32 @@ async def test_payment_is_refused_for_a_closed_booking(
     await db_session.refresh(booking)
     assert booking.booking_status == booking_status
     assert booking.transaction_id is None
+
+
+@pytest.mark.parametrize("booking_status", CLOSED_STATUSES)
+async def test_cancel_is_refused_for_a_closed_booking(
+    test_app, client: AsyncClient, db_session, booking_status
+):
+    """Cancelling a delivered, paid stay would record a refund for it."""
+    guest = await UserFactory.create(db_session)
+    booking = await BookingFactory.create(
+        db_session,
+        user=guest,
+        property_obj=await _property(db_session),
+        booking_status=booking_status,
+        payment_status=PaymentStatus.paid,
+    )
+    _act_as(test_app, guest, get_current_active_user)
+
+    response = await client.post(
+        "/api/v1/bookings/cancel", json={"booking_id": booking.id, "reason": "Changed my mind"}
+    )
+
+    assert response.status_code == 400, response.text
+    await db_session.refresh(booking)
+    assert booking.booking_status == booking_status
+    assert booking.payment_status == PaymentStatus.paid
+    assert booking.refund_amount is None
 
 
 async def test_payment_still_confirms_a_pending_booking(test_app, client: AsyncClient, db_session):

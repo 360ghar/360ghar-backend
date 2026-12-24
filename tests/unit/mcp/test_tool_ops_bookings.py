@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from app.core.exceptions import BadRequestException
 from app.mcp.tool_ops import bookings as bookings_tool_ops
 from app.models.enums import BookingStatus
 
@@ -631,3 +632,43 @@ class TestCancelBooking:
 
         assert result["error"] is True
         assert result["code"] == bookings_tool_ops.TOOL_OPS_OPERATION_FAILED
+
+
+# ---------------------------------------------------------------------------
+# update_booking_status
+# ---------------------------------------------------------------------------
+
+
+class TestUpdateBookingStatus:
+    async def test_cancelled_booking_cannot_be_reopened(self) -> None:
+        """Its payment may already be refunded, so confirming it again would hide that."""
+        db = AsyncMock()
+        booking = _make_booking(booking_id=5, user_id=10, status=BookingStatus.cancelled)
+        db.get.return_value = booking
+
+        with (
+            patch.object(bookings_tool_ops, "assert_can_access_property", AsyncMock()),
+            patch.object(bookings_tool_ops, "_user_schema"),
+            pytest.raises(BadRequestException, match="reopened"),
+        ):
+            await bookings_tool_ops.update_booking_status(
+                db, actor=SimpleNamespace(id=1), booking_id=5, status=BookingStatus.confirmed
+            )
+
+        assert booking.booking_status == BookingStatus.cancelled
+        db.commit.assert_not_awaited()
+
+    async def test_open_booking_takes_the_new_status(self) -> None:
+        db = AsyncMock()
+        booking = _make_booking(booking_id=5, user_id=10, status=BookingStatus.confirmed)
+        db.get.return_value = booking
+
+        with (
+            patch.object(bookings_tool_ops, "assert_can_access_property", AsyncMock()),
+            patch.object(bookings_tool_ops, "_user_schema"),
+        ):
+            await bookings_tool_ops.update_booking_status(
+                db, actor=SimpleNamespace(id=1), booking_id=5, status=BookingStatus.checked_in
+            )
+
+        assert booking.booking_status == BookingStatus.checked_in

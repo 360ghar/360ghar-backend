@@ -33,7 +33,7 @@ See [background/pitfalls.md](../background/pitfalls.md) for why this matters and
 
 ## Lifecycle
 
-A booking moves through `pending` -> `confirmed` -> `checked_in` -> `checked_out` -> `completed`, with `cancelled` reachable from any pre-check-in state. Payment status evolves independently: a booking can be `confirmed` while `payment_status` is still `partial`. Refunds set `payment_status = refunded` and populate `refund_amount`. `POST /api/v1/bookings/payment` gives 400 `BOOKING_NOT_PAYABLE` for a `cancelled`, `completed` or `checked_out` booking, so a cancellation and its refund record are never reversed.
+A booking moves through `pending` -> `confirmed` -> `checked_in` -> `checked_out` -> `completed`, with `cancelled` reachable from any pre-check-in state. Payment status evolves independently: a booking can be `confirmed` while `payment_status` is still `partial`. Refunds set `payment_status = refunded` and populate `refund_amount`. `POST /api/v1/bookings/payment` gives 400 `BOOKING_NOT_PAYABLE` for a `cancelled`, `completed` or `checked_out` booking, so a cancellation and its refund record are never reversed. For the same three statuses, `POST /api/v1/bookings/cancel` gives 400 (`BOOKING_NOT_CANCELLABLE` for a delivered stay), and a `PUT` that changes dates or guests gives 400 `BOOKING_NOT_EDITABLE`. `app/services/booking.py` owns these checks, so REST, MCP and the AI agent get the same answer.
 
 ## REST and MCP surfaces
 

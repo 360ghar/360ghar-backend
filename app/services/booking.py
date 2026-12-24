@@ -25,7 +25,8 @@ from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 
 logger = get_logger(__name__)
 
-NOT_PAYABLE_STATUSES = frozenset(
+# A stay in one of these states is over: no payment, cancellation or date change.
+CLOSED_STATUSES = frozenset(
     {BookingStatus.cancelled, BookingStatus.completed, BookingStatus.checked_out}
 )
 
@@ -340,7 +341,7 @@ async def update_booking(
 
     update_data = booking_update.model_dump(exclude_unset=True)
     stay_fields = {"check_in_date", "check_out_date", "guests"} & update_data.keys()
-    if stay_fields and booking.booking_status in NOT_PAYABLE_STATUSES:
+    if stay_fields and booking.booking_status in CLOSED_STATUSES:
         # A full-form resubmission may repeat the original values with a note.
         # Repricing even unchanged dates at today's rate could revive a refund.
         if any(update_data[field] != getattr(booking, field) for field in stay_fields):
@@ -379,7 +380,8 @@ async def cancel_booking(db: AsyncSession, booking_id: int, reason: str):
     """Cancel a booking.
 
     Guards:
-    - Raises BadRequestException if the booking is already cancelled (idempotency).
+    - Raises BadRequestException if the booking is already cancelled (idempotency), or if
+      the stay is completed or checked out: cancelling it would refund a delivered stay.
     - Automatically marks payment as refunded and records refund_amount when the
       booking was already paid, so accounting is never left in an inconsistent state.
     """
@@ -389,6 +391,11 @@ async def cancel_booking(db: AsyncSession, booking_id: int, reason: str):
         # Guard: prevent double-cancellation
         if booking.booking_status == BookingStatus.cancelled:
             raise BadRequestException(detail="Booking is already cancelled")
+        if booking.booking_status in CLOSED_STATUSES:
+            raise BadRequestException(
+                detail="Booking cannot be cancelled in its current status",
+                error_code="BOOKING_NOT_CANCELLABLE",
+            )
 
         booking.booking_status = BookingStatus.cancelled
         booking.cancellation_date = datetime.now(timezone.utc)
@@ -427,7 +434,7 @@ async def process_payment(db: AsyncSession, payment_data: BookingPayment):
     if booking:
         # A cancelled, completed or checked-out booking is not payable. Recording a
         # payment on it would revive a cancelled booking and skip its refund record.
-        if booking.booking_status in NOT_PAYABLE_STATUSES:
+        if booking.booking_status in CLOSED_STATUSES:
             raise BadRequestException(
                 detail="Booking cannot take a payment in its current status",
                 error_code="BOOKING_NOT_PAYABLE",
