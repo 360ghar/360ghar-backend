@@ -485,7 +485,8 @@ async def test_mda_refresh_preserves_id_and_corrects_description(auction_session
         assert rows[0].id == original_id
         assert rows[0].property_description == "Flat 1"
         assert rows[0].full_address == "Road 2, Meerut"
-        assert rows[0].normalized_address_hash == address_hash("Road 2, Meerut")
+        assert rows[0].normalized_address_hash == address_hash("mda\0Road 2, Meerut\0unit\0Flat 1")
+        assert rows[1].normalized_address_hash == address_hash("mda\0Road 3, Meerut\0unit\0Flat 1")
         assert rows[0].emd_amount == 110000
         assert rows[1].full_address == "Road 3, Meerut"
 
@@ -567,3 +568,135 @@ async def test_mda_rekey_never_moves_stale_or_rejected_rows(auction_session, sta
     assert rows[0].id == original_id
     assert rows[0].normalized_address_hash == address_hash(prior_address)
     assert rows[0].full_address == prior_address
+
+
+async def test_mda_unnumbered_units_share_a_building_without_sharing_an_id(auction_session):
+    scraper = MdaAuctionScraper()
+    source = {"source": AuctionSource.mda, "url": "https://example.test"}
+    headers = ["Property Description", "Property Name", "Location", "Address"]
+    units = [
+        ("Flat 1", "Tower A", "Sec-57", "Main Road"),
+        ("Flat 2", "Tower A", "Sec-57", "Main Road"),
+        ("Flat 1", "Tower B", "Sec-57", "Main Road"),
+        ("Flat 1", "Tower A", "Sec-58", "Main Road"),
+        ("Flat 1", "Tower A", "Sec-57", "Station Road"),
+    ]
+
+    def parse(index, refresh):
+        values = list(units[index])
+        if refresh:
+            values = [v.upper().replace("SEC-", "SECTOR ").replace(" ", "   ") for v in values]
+        fields = [
+            *zip(headers, values, strict=True),
+            ("Auction Date", "15/01/2026"),
+            ("Reserve Price", str(100 + index + 10 * refresh)),
+        ]
+        if refresh:
+            fields.reverse()
+        titles = "".join(f"<th>{label}</th>" for label, _ in fields)
+        cells = "".join(f"<td>{value}</td>" for _, value in fields)
+        (record,) = scraper._parse_auction_html(
+            f"<table><tr>{titles}</tr><tr>{cells}</tr></table>", source
+        )
+        return record
+
+    # The old address-only key belongs to the first unit, even when it is ingested last.
+    stored = BankAuction(**parse(0, False), normalized_address_hash=address_hash("Main Road"))
+    auction_session.add(stored)
+    await auction_session.flush()
+    original_id = stored.id
+
+    original_ids = []
+    for refresh in [False, True]:
+        records = [parse(i, refresh) for i in reversed(range(len(units)))]
+        stats = await scraper._upsert(auction_session, records)
+        assert stats == {"found": len(units), "upserted": len(units), "failed": 0}
+        rows = (
+            await auction_session.scalars(select(BankAuction).order_by(BankAuction.reserve_price))
+        ).all()
+        assert len(rows) == len(units)
+        assert len({row.normalized_address_hash for row in rows}) == len(units)
+        assert rows[0].id == original_id
+        assert [row.reserve_price for row in rows] == [
+            100 + i + 10 * refresh for i in range(len(units))
+        ]
+        if refresh:
+            assert [row.id for row in rows] == original_ids
+        else:
+            original_ids = [row.id for row in rows]
+
+
+@pytest.mark.parametrize("has_canonical", [False, True])
+async def test_mda_duplicate_notices_preserve_delivery_history(
+    auction_session, test_user, has_canonical
+):
+    from app.models.data_hub import AuctionAlert, AuctionAlertDelivery
+    from app.services.data_hub.alerts import AlertMatcherService
+
+    source = {"source": AuctionSource.mda, "url": "https://example.test"}
+    scraper = MdaAuctionScraper()
+    html = """<table>
+        <tr><th>Address</th><th>Property Description</th><th>Auction Date</th></tr>
+        <tr><td>Main Road</td><td>Flat 1</td><td>15/01/2026</td></tr>
+    </table>"""
+    (record,) = scraper._parse_auction_html(html, source)
+    if has_canonical:
+        await scraper._upsert(auction_session, [record.copy()])
+        canonical_id = await auction_session.scalar(select(BankAuction.id))
+    first, duplicate = [
+        BankAuction(
+            **{**record, "full_address": value}, normalized_address_hash=address_hash(value)
+        )
+        for value in ("Flat 1", "Main Road")
+    ]
+    alert = AuctionAlert(user_id=test_user.id, bank_name="MDA")
+    auction_session.add_all([first, duplicate, alert])
+    await auction_session.flush()
+    survivor_id = canonical_id if has_canonical else first.id
+    prior_id, duplicate_id = first.id, duplicate.id
+    delivered_at = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    for kind in ["bank", "court"]:
+        auction_session.add(
+            AuctionAlertDelivery(
+                alert_id=alert.id,
+                auction_id=duplicate_id,
+                auction_type=kind,
+                delivered_at=delivered_at,
+            )
+        )
+    await auction_session.flush()
+
+    for _ in range(2):
+        assert (await scraper._upsert(auction_session, [record.copy()]))["upserted"] == 1
+        rows = (await auction_session.scalars(select(BankAuction))).all()
+        assert {row.id for row in rows} == {survivor_id, prior_id, duplicate_id}
+        assert [row.id for row in rows if row.is_active] == [survivor_id]
+        assert await AlertMatcherService()._find_matches(auction_session) == []
+        deliveries = (await auction_session.scalars(select(AuctionAlertDelivery))).all()
+        assert {(d.auction_id, d.auction_type, d.delivered_at) for d in deliveries} == {
+            (duplicate_id, "bank", delivered_at),
+            (survivor_id, "bank", delivered_at),
+            (duplicate_id, "court", delivered_at),
+        }
+
+
+async def test_mda_title_edit_preserves_a_numbered_property_under_a_legacy_title_key(
+    auction_session,
+):
+    scraper = MdaAuctionScraper()
+    source = {"source": AuctionSource.mda, "url": "https://example.test"}
+    html = """<table>
+        <tr><th>Property No</th><th>Property Description</th><th>Auction Date</th></tr>
+        <tr><td>7</td><td>Plot</td><td>15/01/2026</td></tr>
+    </table>"""
+    (prior,) = scraper._parse_auction_html(html, source)
+    original = BankAuction(**prior, normalized_address_hash=address_hash("Plot"))
+    auction_session.add(original)
+    await auction_session.flush()
+    original_id = original.id
+    for title in ["Residential plot", "Building plot"]:
+        records = scraper._parse_auction_html(html.replace("Plot", title), source)
+        assert (await scraper._upsert(auction_session, records))["upserted"] == 1
+        row = (await auction_session.scalars(select(BankAuction))).one()
+        assert row.id == original_id
+        assert row.property_description == title

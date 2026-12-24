@@ -9,16 +9,18 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from bs4 import BeautifulSoup
-from sqlalchemy import select
+from sqlalchemy import func, literal, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.data_hub import BankAuction
+from app.models.data_hub import AuctionAlertDelivery, BankAuction
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
 from app.services.data_hub.utils import (
     BANK_AUCTION_DEFAULT_SET,
     _parse_currency,
     address_hash,
+    normalize_address,
     upsert_bank_auction,
 )
 
@@ -74,38 +76,61 @@ class _Notice:
     address: str
     key: str
     legacy_keys: frozenset[str]
+    numbers: tuple[str, ...]
 
 
 def _notice(headers: list[str], cells: list[str]) -> _Notice:
     """Prefer explicit fields, irrespective of how the notice orders its columns."""
-    address = location = description = name = number = ""
+    fields: dict[str, set[str]] = {}
     legacy_values = set()
     for header, value in zip(headers, cells, strict=False):
         if not value:
             continue
+        header = " ".join(header.lower().split()).rstrip(".: ")
         if any(word in header for word in ("property", "description", "address", "location")):
             legacy_values.add(value)
         if "address" in header:
-            address = value
+            field = "address"
         elif "location" in header:
-            location = value
+            field = "location"
         elif "description" in header:
-            description = value
-        elif header in {"property", "property details", "property name"}:
-            name = value
-        elif header.rstrip(".: ") in {
-            "property no",
-            "property number",
-            "property id",
-            "property #",
-        }:
-            number = value
-    text = description or name or number or address or location or cells[0]
-    address = address or location or text
-    # A building (or a generic description) can contain several lots on one date.
-    # Keep the number out of the display text and separate the key parts unambiguously.
-    key = address_hash(f"{address}\0{number}" if number else address)
-    return _Notice(text, address, key, frozenset(address_hash(v) for v in legacy_values))
+            field = "description"
+        elif header in {"property no", "property number", "property id", "property #"}:
+            field = "number"
+        elif header in {"property name", "property details", "property", "locality", "sector"}:
+            field = header
+        else:
+            continue
+        fields.setdefault(field, set()).add(value)
+
+    def values(*names: str) -> list[str]:
+        return [value for name in names for value in sorted(fields.get(name, set()))]
+
+    descriptions = values("description", "property name", "property details", "property")
+    numbers = values("number")
+    addresses = values("address", "location")
+    text = (descriptions or numbers or addresses or [cells[0]])[0]
+    address = addresses[0] if addresses else text
+
+    # A building may contain multiple lots. When a number is present, edits
+    # to the marketing copy must not change the lot's identity. Otherwise use
+    # all unit labels. Keep the two groups distinct even for numeric addresses.
+    places = addresses + values("locality", "sector")
+    units = numbers or descriptions or [text]
+    key = address_hash(
+        "\0".join(
+            [
+                "mda",
+                *sorted({normalize_address(v) for v in places}),
+                "number" if numbers else "unit",
+                *sorted({normalize_address(v) for v in units}),
+            ]
+        )
+    )
+    legacy_values.add(address)
+    return _Notice(
+        text, address, key, frozenset(address_hash(v) for v in legacy_values), tuple(numbers)
+    )
 
 
 def _stored_notice(raw: object) -> _Notice | None:
@@ -133,37 +158,78 @@ class MdaAuctionScraper(BankAuctionSource):
             await super()._write_auction(db, rec)
             return
 
-        # The previous parser keyed on the last property-like cell. Only rekey
-        # a verified match, inside the same savepoint as the replacement data.
-        if notice.legacy_keys - {notice.key}:
-            rows = (
-                await db.scalars(
-                    select(BankAuction)
-                    .where(
-                        BankAuction.source == AuctionSource.mda,
-                        BankAuction.bank_name == "MDA",
-                        BankAuction.auction_date == rec.get("auction_date", date(1970, 1, 1)),
-                        BankAuction.normalized_address_hash.in_(notice.legacy_keys | {notice.key}),
-                    )
-                    .order_by(BankAuction.id)
-                    .with_for_update()
-                )
-            ).all()
-            if not any(row.normalized_address_hash == notice.key for row in rows):
-                for row in rows:
-                    previous = _stored_notice(row.raw_data)
-                    if (
-                        previous
-                        and previous.key == notice.key
-                        and row.normalized_address_hash in previous.legacy_keys
-                        and row.normalized_address_hash
-                        == address_hash(row.full_address or row.property_description)
-                    ):
-                        row.normalized_address_hash = notice.key
-                        await db.flush()
-                        break
+        await self._reconcile(db, notice, rec.get("auction_date", date(1970, 1, 1)))
         rec["normalized_address_hash"] = notice.key
         await upsert_bank_auction(db, rec, set_fields=self.update_fields)
+
+    @staticmethod
+    async def _reconcile(db: AsyncSession, notice: _Notice, day: date) -> None:
+        """Keep the canonical or oldest verified ID in the current row's savepoint."""
+        # A previous title used as the legacy key may have changed since then.
+        # Use the saved number to find candidates and verify the whole notice below.
+        candidate = or_(
+            BankAuction.normalized_address_hash.in_(notice.legacy_keys | {notice.key}),
+            *(BankAuction.raw_data["cells"].contains([number]) for number in notice.numbers),
+        )
+        rows = await db.scalars(
+            select(BankAuction)
+            .where(
+                BankAuction.source == AuctionSource.mda,
+                BankAuction.bank_name == "MDA",
+                BankAuction.auction_date == day,
+                candidate,
+            )
+            .order_by(BankAuction.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        canonical = None
+        legacy = []
+        for row in rows:
+            key = row.normalized_address_hash
+            if key == notice.key:
+                canonical = row
+                continue
+            # A shared address alone cannot establish that two units are the same.
+            prior = _stored_notice(row.raw_data)
+            if (
+                prior
+                and prior.key == notice.key
+                and key in prior.legacy_keys
+                and key == address_hash(row.full_address or row.property_description)
+            ):
+                legacy.append(row)
+        if not legacy:
+            return
+        if canonical is None:
+            canonical = legacy.pop(0)
+            canonical.normalized_address_hash = notice.key
+        for duplicate in legacy:
+            duplicate.is_active = False
+        await db.flush()
+
+        # Retain the historical rows and their original delivery timestamps.
+        # The matcher checks the active ID, so carry over bank receipts only.
+        if legacy:
+            delivery = AuctionAlertDelivery
+            receipts = (
+                select(
+                    delivery.alert_id,
+                    literal("bank"),
+                    literal(canonical.id),
+                    func.min(delivery.delivered_at),
+                )
+                .where(
+                    delivery.auction_type == "bank",
+                    delivery.auction_id.in_([row.id for row in legacy]),
+                )
+                .group_by(delivery.alert_id)
+            )
+            await db.execute(
+                pg_insert(delivery)
+                .from_select(["alert_id", "auction_type", "auction_id", "delivered_at"], receipts)
+                .on_conflict_do_nothing(constraint="uq_auction_alert_deliveries_key")
+            )
 
     async def _scrape(self) -> list[dict]:
         results = []

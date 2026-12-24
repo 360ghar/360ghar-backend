@@ -81,3 +81,27 @@ def test_mda_auction_column_order(description_header: str) -> None:
             assert row["property_description"] == "Flat 1"
             assert row["full_address"] == (address[1] if address in extra else "Flat 1")
             assert row["property_type"] == "apartment"
+
+
+def test_mda_unit_keys_are_stable_under_reordering_and_numbered_title_edits() -> None:
+    fields = [
+        ("address", "Tower 3"),
+        ("location", "Sector 57"),
+        ("property description", "Residential plot"),
+        ("property name", "Riverside"),
+    ]
+
+    def key(labels: list[tuple[str, str]]) -> str:
+        headers, cells = zip(*labels, strict=True)
+        return mda_auctions._notice(list(headers), list(cells)).key
+
+    for labels in [fields, [*fields, ("property no", "7")]]:
+        expected = key(labels)
+        for order in permutations(labels):
+            assert key(list(order)) == expected
+    assert key([("property no", "7"), ("description", "Plot")]) == key(
+        [("property number", "7"), ("description", "Residential plot")]
+    )
+    assert key([("address", "A"), ("description", "Flat 1")]) != key(
+        [("address", "A"), ("description", "Flat 2")]
+    )
