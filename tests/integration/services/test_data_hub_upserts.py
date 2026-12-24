@@ -488,3 +488,82 @@ async def test_mda_refresh_preserves_id_and_corrects_description(auction_session
         assert rows[0].normalized_address_hash == address_hash("Road 2, Meerut")
         assert rows[0].emd_amount == 110000
         assert rows[1].full_address == "Road 3, Meerut"
+
+
+@pytest.mark.parametrize("has_address", [False, True])
+@pytest.mark.parametrize("number_first", [False, True])
+async def test_mda_numbers_disambiguate_matching_descriptions(
+    auction_session, has_address, number_first
+):
+    description = "Residential plot"
+    address = "Road 2" if has_address else description
+    scraper = MdaAuctionScraper()
+    source = {"source": AuctionSource.mda, "url": "https://example.test"}
+
+    def parse(number, price, reverse):
+        fields = [("Property No.", number), ("Property Description", description)]
+        if not reverse:
+            fields.reverse()
+        if has_address:
+            fields.insert(0, ("Address", address))
+        fields.extend([("Reserve Price", price), ("Auction Date", "15/01/2026")])
+        headers = "".join(f"<th>{label}</th>" for label, _ in fields)
+        cells = "".join(f"<td>{value}</td>" for _, value in fields)
+        (record,) = scraper._parse_auction_html(
+            f"<table><tr>{headers}</tr><tr>{cells}</tr></table>", source
+        )
+        return record
+
+    # The final property column used to supply the identity, even for a shared description.
+    original = parse("7", "100", number_first)
+    legacy_address = description if number_first else "7"
+    stored = BankAuction(
+        **{**original, "full_address": legacy_address},
+        normalized_address_hash=address_hash(legacy_address),
+    )
+    auction_session.add(stored)
+    await auction_session.flush()
+    original_id = stored.id
+
+    for index, order in enumerate([number_first, not number_first]):
+        records = [parse("8", "800", order), parse("7", str(700 + index), order)]
+        assert await scraper._upsert(auction_session, records) == {
+            "found": 2, "upserted": 2, "failed": 0,
+        }
+        rows = (await auction_session.scalars(select(BankAuction).order_by(BankAuction.id))).all()
+        assert len(rows) == 2
+        assert rows[0].id == original_id
+        assert rows[0].normalized_address_hash != rows[1].normalized_address_hash
+        assert [r.reserve_price for r in rows] == [700 + index, 800]
+        assert all(r.property_description == description and r.full_address == address for r in rows)
+        assert "7" in rows[0].raw_data["cells"]
+        assert "8" in rows[1].raw_data["cells"]
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_mda_rekey_never_moves_stale_or_rejected_rows(auction_session, stale):
+    scraper = MdaAuctionScraper()
+    html = """<table>
+        <tr><th>Address</th><th>Property Description</th><th>Auction Date</th></tr>
+        <tr><td>Road 2</td><td>Flat 1</td><td>15/01/2026</td></tr>
+    </table>"""
+    (record,) = scraper._parse_auction_html(
+        html, {"source": AuctionSource.mda, "url": "https://example.test"}
+    )
+    prior_address = "Other plot" if stale else "Flat 1"
+    stored = BankAuction(
+        **{**record, "full_address": prior_address},
+        normalized_address_hash=address_hash(prior_address),
+    )
+    auction_session.add(stored)
+    await auction_session.flush()
+    original_id = stored.id
+    if not stale:
+        record["reserve_price"] = 10**20  # Fails only when PostgreSQL binds numeric(15, 2).
+    stats = await scraper._upsert(auction_session, [record])
+    assert stats["failed"] == (0 if stale else 1)
+    rows = (await auction_session.scalars(select(BankAuction).order_by(BankAuction.id))).all()
+    assert len(rows) == (2 if stale else 1)
+    assert rows[0].id == original_id
+    assert rows[0].normalized_address_hash == address_hash(prior_address)
+    assert rows[0].full_address == prior_address

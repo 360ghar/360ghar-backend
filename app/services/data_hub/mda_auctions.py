@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from bs4 import BeautifulSoup
@@ -14,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.data_hub import BankAuction
 from app.models.enums import AuctionSource
 from app.services.data_hub.base_scraper import BankAuctionSource
-from app.services.data_hub.utils import BANK_AUCTION_DEFAULT_SET, _parse_currency, address_hash
+from app.services.data_hub.utils import (
+    BANK_AUCTION_DEFAULT_SET,
+    _parse_currency,
+    address_hash,
+    upsert_bank_auction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,22 +68,55 @@ def _parse_date(val: str) -> date | None:
     return None
 
 
-def _notice_text(headers: list[str], cells: list[str]) -> tuple[str, str]:
+@dataclass(frozen=True)
+class _Notice:
+    description: str
+    address: str
+    key: str
+    legacy_keys: frozenset[str]
+
+
+def _notice(headers: list[str], cells: list[str]) -> _Notice:
     """Prefer explicit fields, irrespective of how the notice orders its columns."""
-    address = description = name = fallback = ""
+    address = location = description = name = number = ""
+    legacy_values = set()
     for header, value in zip(headers, cells, strict=False):
         if not value:
             continue
-        if "address" in header or "location" in header:
+        if any(word in header for word in ("property", "description", "address", "location")):
+            legacy_values.add(value)
+        if "address" in header:
             address = value
+        elif "location" in header:
+            location = value
         elif "description" in header:
             description = value
         elif header in {"property", "property details", "property name"}:
             name = value
-        elif header in {"property no", "property no.", "property number", "property id"}:
-            fallback = value
-    text = description or name or fallback or address or cells[0]
-    return text, address or text
+        elif header.rstrip(".: ") in {
+            "property no",
+            "property number",
+            "property id",
+            "property #",
+        }:
+            number = value
+    text = description or name or number or address or location or cells[0]
+    address = address or location or text
+    # A building (or a generic description) can contain several lots on one date.
+    # Keep the number out of the display text and separate the key parts unambiguously.
+    key = address_hash(f"{address}\0{number}" if number else address)
+    return _Notice(text, address, key, frozenset(address_hash(v) for v in legacy_values))
+
+
+def _stored_notice(raw: object) -> _Notice | None:
+    if not isinstance(raw, dict):
+        return None
+    headers, cells = raw.get("headers"), raw.get("cells")
+    if not (isinstance(headers, list) and isinstance(cells, list) and cells):
+        return None
+    if not all(isinstance(value, str) for value in headers + cells):
+        return None
+    return _notice(headers, cells)
 
 
 class MdaAuctionScraper(BankAuctionSource):
@@ -88,49 +127,43 @@ class MdaAuctionScraper(BankAuctionSource):
         "full_address": "excluded",
     }
 
-    async def _upsert(self, db: AsyncSession, records: list[dict]) -> dict:
-        # The old parser keyed on the last property-like column. Replay saved
-        # notices before upserting so corrected keys retain IDs and alert history.
-        incoming = {
-            (rec.get("auction_date", date(1970, 1, 1)), address_hash(rec["full_address"]))
-            for rec in records
-            if rec.get("source") == AuctionSource.mda
-            and rec.get("bank_name") == "MDA"
-            and isinstance(rec.get("full_address"), str)
-            and ("auction_date" not in rec or isinstance(rec["auction_date"], date))
-        }
-        if incoming:
+    async def _write_auction(self, db: AsyncSession, rec: dict) -> None:
+        notice = _stored_notice(rec.get("raw_data"))
+        if not notice or rec.get("source") != AuctionSource.mda or rec.get("bank_name") != "MDA":
+            await super()._write_auction(db, rec)
+            return
+
+        # The previous parser keyed on the last property-like cell. Only rekey
+        # a verified match, inside the same savepoint as the replacement data.
+        if notice.legacy_keys - {notice.key}:
             rows = (
                 await db.scalars(
                     select(BankAuction)
                     .where(
                         BankAuction.source == AuctionSource.mda,
                         BankAuction.bank_name == "MDA",
-                        BankAuction.auction_date.in_({day for day, _ in incoming}),
+                        BankAuction.auction_date == rec.get("auction_date", date(1970, 1, 1)),
+                        BankAuction.normalized_address_hash.in_(notice.legacy_keys | {notice.key}),
                     )
                     .order_by(BankAuction.id)
                     .with_for_update()
                 )
             ).all()
-            existing = {(row.auction_date, row.normalized_address_hash) for row in rows}
-            for row in rows:
-                if (row.auction_date, row.normalized_address_hash) in incoming:
-                    continue
-                raw = row.raw_data
-                if not isinstance(raw, dict):
-                    continue
-                headers, cells = raw.get("headers"), raw.get("cells")
-                if not (isinstance(headers, list) and isinstance(cells, list) and cells):
-                    continue
-                if not all(isinstance(v, str) for v in headers + cells):
-                    continue
-                _, address = _notice_text(headers, cells)
-                key = row.auction_date, address_hash(address)
-                if key in incoming and key not in existing:
-                    row.full_address = address
-                    row.normalized_address_hash = key[1]
-                    existing.add(key)
-        return await super()._upsert(db, records)
+            if not any(row.normalized_address_hash == notice.key for row in rows):
+                for row in rows:
+                    previous = _stored_notice(row.raw_data)
+                    if (
+                        previous
+                        and previous.key == notice.key
+                        and row.normalized_address_hash in previous.legacy_keys
+                        and row.normalized_address_hash
+                        == address_hash(row.full_address or row.property_description)
+                    ):
+                        row.normalized_address_hash = notice.key
+                        await db.flush()
+                        break
+        rec["normalized_address_hash"] = notice.key
+        await upsert_bank_auction(db, rec, set_fields=self.update_fields)
 
     async def _scrape(self) -> list[dict]:
         results = []
@@ -156,12 +189,12 @@ class MdaAuctionScraper(BankAuctionSource):
                 if len(cells) < 2:
                     continue
 
-                description, address = _notice_text(headers, cells)
+                notice = _notice(headers, cells)
                 record = {
                     "source": source_cfg["source"],
                     "bank_name": "MDA",
-                    "property_description": description,
-                    "full_address": address,
+                    "property_description": notice.description,
+                    "full_address": notice.address,
                     "source_url": source_cfg["url"],
                     "city": "Meerut",
                     "raw_data": {"headers": headers, "cells": cells},
