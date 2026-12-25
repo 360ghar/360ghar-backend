@@ -46,6 +46,7 @@ from app.services.auth_user_cache import AuthUserSnapshot
 from app.services.storage import storage_service
 from app.services.storage.access import assert_upload_targets
 from app.services.storage_paths import StorageFolder
+from app.utils.geo import escape_like_pattern
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -105,10 +106,6 @@ def _check_form_folder(folder_type: StorageFolderType, tour_id: str | None) -> N
                 "message": f"folder_type '{folder_type.value}' needs tour_id.",
             },
         )
-
-
-def _escape_like(term: str) -> str:
-    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _upload_result(item: dict) -> UploadResult:
@@ -311,7 +308,7 @@ async def list_media(
             stmt = stmt.where(MediaFile.upload_status == upload_status.value)
         if search:
             stmt = stmt.where(
-                MediaFile.original_filename.ilike(f"%{_escape_like(search)}%", escape="\\")
+                MediaFile.original_filename.ilike(f"%{escape_like_pattern(search)}%", escape="\\")
             )
 
         count_total = None

@@ -128,8 +128,8 @@ def city_match_names(city: str) -> list[str]:
 
 
 def escape_like_pattern(value: str) -> str:
-    """Escape ``%`` and ``_`` for use in SQL LIKE/ILIKE with escape='\\\\'."""
-    return value.replace("%", r"\%").replace("_", r"\_")
+    """Escape ``\\``, ``%`` and ``_`` for use in SQL LIKE/ILIKE with escape='\\\\'."""
+    return value.replace("\\", r"\\").replace("%", r"\%").replace("_", r"\_")
 
 
 def wkt_point(longitude: float, latitude: float) -> str:

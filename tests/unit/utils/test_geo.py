@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from itertools import product
+
+import pytest
+from sqlalchemy import text
+
 from app.utils.geo import city_match_names, escape_like_pattern, normalize_city
 
 
@@ -52,3 +57,24 @@ class TestCityMatchNames:
 class TestEscapeLikePattern:
     def test_escapes_wildcards(self) -> None:
         assert escape_like_pattern("100%_fun") == r"100\%\_fun"
+
+
+@pytest.mark.asyncio
+async def test_an_escaped_term_matches_only_text_that_contains_it(db_session) -> None:
+    """Every term and text of up to three characters from ``a % _ \\``, compared by Postgres."""
+    words = ["".join(p) for n in range(4) for p in product("a%_\\", repeat=n)]
+    pairs = list(product(words, repeat=2))
+    query = text(
+        "SELECT body ILIKE pattern ESCAPE '\\' "
+        "FROM unnest(CAST(:bodies AS text[]), CAST(:patterns AS text[])) "
+        "WITH ORDINALITY AS t(body, pattern, n) ORDER BY n"
+    )
+    rows = await db_session.execute(
+        query,
+        {
+            "bodies": [body for _, body in pairs],
+            "patterns": [f"%{escape_like_pattern(term)}%" for term, _ in pairs],
+        },
+    )
+    wrong = [p for p, matched in zip(pairs, rows.scalars(), strict=True) if matched != (p[0] in p[1])]
+    assert not wrong
