@@ -340,3 +340,37 @@ class TestGetAllVisits:
         )
 
         assert isinstance(rows, list)
+
+
+@pytest.mark.asyncio
+async def test_every_operation_on_every_status(db_session: AsyncSession, test_visit):
+    """Confirm, cancel, complete and reschedule from each status. Finished visits never change."""
+    from app.schemas.visit import VisitUpdate
+    from app.services import visit as svc
+
+    async def confirm():
+        return await svc.update_visit(
+            db_session, test_visit.id, VisitUpdate(status=VisitStatus.confirmed)
+        )
+
+    later = datetime.now(timezone.utc) + timedelta(days=9)
+    operations = {
+        VisitStatus.confirmed: confirm,
+        VisitStatus.cancelled: lambda: svc.cancel_visit(db_session, test_visit.id, "Busy"),
+        VisitStatus.completed: lambda: svc.mark_visit_completed(db_session, test_visit.id),
+        VisitStatus.reschedule_suggested: lambda: svc.reschedule_visit(
+            db_session, test_visit.id, later
+        ),
+    }
+    finished = {VisitStatus.completed, VisitStatus.cancelled}
+    for status in VisitStatus:
+        for target, operation in operations.items():
+            test_visit.status = status
+            await db_session.flush()
+            try:
+                accepted = bool(await operation())
+            except BadRequestException:
+                accepted = False
+            await db_session.refresh(test_visit)
+            assert accepted == (status not in finished), (status, target)
+            assert test_visit.status == (target if accepted else status), (status, target)

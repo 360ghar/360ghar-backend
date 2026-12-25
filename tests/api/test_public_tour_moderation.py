@@ -13,12 +13,12 @@ import uuid
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.models.enums import TourModerationStatus, TourStatus, TourVisibility
 from app.models.tours import Scene, Tour
 from app.schemas.user import User as UserSchema
-from app.services.tour.moderation import is_publicly_visible
+from app.services.tour.moderation import is_publicly_visible, publicly_visible_clause
 
 pytestmark = pytest.mark.asyncio
 
@@ -204,3 +204,16 @@ async def test_is_publicly_visible_reads_unflushed_tour_as_visible():
     ):
         tour = Tour(id="t", user_id=1, title="x", moderation_status=status)
         assert is_publicly_visible(tour) is visible, status
+
+
+async def test_the_sql_rule_and_the_python_rule_agree_for_every_status(db_session, test_user):
+    tours = [
+        Tour(id=str(uuid.uuid4()), user_id=test_user.id, title="x", moderation_status=status)
+        for status in TourModerationStatus
+    ]
+    db_session.add_all(tours)
+    await db_session.flush()
+    listed = await db_session.scalars(
+        select(Tour.id).where(Tour.user_id == test_user.id, publicly_visible_clause())
+    )
+    assert set(listed) == {tour.id for tour in tours if is_publicly_visible(tour)}

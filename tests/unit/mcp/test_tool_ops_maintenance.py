@@ -11,10 +11,17 @@ verify that each function:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from itertools import product
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from sqlalchemy import select
+
 from app.mcp.tool_ops import maintenance as maint_tool_ops
+from app.mcp.utils import serialize_maintenance_request
+from app.models.enums import MaintenanceRequestStatus, WorkOrderStatus
+from app.models.pm_maintenance import MaintenanceRequest
 from tests.unit.mcp.conftest import make_maintenance_request
 
 # ---------------------------------------------------------------------------
@@ -234,3 +241,37 @@ class TestBuildMaintenanceStatusFilter:
         assert status is None
         assert filtered is stmt
         stmt.where.assert_not_called()
+
+
+async def test_each_request_is_in_the_one_filter_its_label_names(
+    db_session, test_maintenance_request
+) -> None:
+    """Every request status, work order status and date, with or without a value (a full table)."""
+    now = datetime.now(UTC)
+    copied = ("property_id", "lease_id", "owner_id", "tenant_user_id", "category", "urgency")
+    rows = [
+        MaintenanceRequest(
+            title="Tap",
+            request_status=request,
+            work_order_status=work,
+            scheduled_for=scheduled,
+            completed_at=completed,
+            **{name: getattr(test_maintenance_request, name) for name in copied},
+        )
+        for request, work, scheduled, completed in product(
+            MaintenanceRequestStatus, (None, *WorkOrderStatus), (None, now), (None, now)
+        )
+    ]
+    db_session.add_all(rows)
+    await db_session.flush()
+    ids = [row.id for row in rows]
+    label = {row.id: serialize_maintenance_request(row)["status"] for row in rows}
+
+    found: dict[int, list[str]] = {row_id: [] for row_id in ids}
+    for status in ("open", "in_progress", "scheduled", "completed", "cancelled"):
+        clause = maint_tool_ops.maintenance_status_clause(status)
+        for row_id in await db_session.scalars(
+            select(MaintenanceRequest.id).where(MaintenanceRequest.id.in_(ids), clause)
+        ):
+            found[row_id].append(status)
+    assert found == {row_id: [status] for row_id, status in label.items()}

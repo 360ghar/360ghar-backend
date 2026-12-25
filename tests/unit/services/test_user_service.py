@@ -1219,3 +1219,12 @@ class TestComputeAuthGateState:
 
         assert result["stage"] == "profile_completion"
         assert "company_name" in result["missing_fields"]
+
+
+def test_completing_an_apps_onboarding_satisfies_that_apps_check_only() -> None:
+    from app.services.user import _APP_ONBOARDING_CHECKS, _APP_ONBOARDING_COLUMNS
+
+    assert _APP_ONBOARDING_CHECKS.keys() == _APP_ONBOARDING_COLUMNS.keys()
+    for app, column in _APP_ONBOARDING_COLUMNS.items():
+        user = User(**{column: True})
+        assert [name for name, done in _APP_ONBOARDING_CHECKS.items() if done(user)] == [app]

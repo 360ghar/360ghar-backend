@@ -4,9 +4,13 @@ API tests for guided capture session endpoints (Phase 0).
 
 from __future__ import annotations
 
+from itertools import product
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.models.capture import CaptureSession
+from app.models.enums import CaptureSessionStatus
 from app.models.tours import Tour
 
 
@@ -378,3 +382,28 @@ async def test_patch_cannot_jump_to_server_controlled_states(user_client: AsyncC
         json={"status": "uploading"},
     )
     assert skip.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_patch_moves_along_the_documented_steps_only(user_client: AsyncClient, db_session):
+    """Every status against every status a client can send."""
+    created = await user_client.post("/api/v1/capture-sessions", json={"title": "Steps"})
+    session = await db_session.get(CaptureSession, created.json()["id"])
+    steps = {
+        "draft": {"capturing", "failed"},
+        "capturing": {"review", "failed"},
+        "review": {"capturing", "uploading", "failed"},
+        "uploading": {"review", "failed"},
+        "processing": {"failed"},
+    }
+    for current, target in product(CaptureSessionStatus, repeat=2):
+        session.status = current
+        await db_session.commit()
+        response = await user_client.patch(
+            f"/api/v1/capture-sessions/{session.id}", json={"status": target.value}
+        )
+        case = (current.value, target.value, response.text)
+        allowed = current == target or target.value in steps.get(current.value, set())
+        assert response.status_code == (200 if allowed else 400), case
+        await db_session.refresh(session)
+        assert session.status == (target if allowed else current), case

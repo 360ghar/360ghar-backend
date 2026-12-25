@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from itertools import product
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -22,6 +23,7 @@ from app.services.tour_ai.job_registry import JobSpec, registry_override
 from app.services.tour_ai.jobs import (
     LEASE_EXPIRED_MESSAGE,
     LEGACY_JOB_MESSAGE,
+    TERMINAL_JOB_STATUSES,
     cancel_ai_job,
     claim_next_job,
     complete_job,
@@ -500,3 +502,104 @@ async def test_worker_heartbeats_through_its_own_sessions(
     stored = await _read(committed_session_factory, job.id)
     assert stored.status == "completed"
     assert stored.result == DESCRIPTION_RESULT
+
+
+# ---------------------------------------------------------------------------
+# The whole state machine
+# ---------------------------------------------------------------------------
+
+_NO_LEASE = {"locked_by": None, "lease_until": None}
+_JOB_STATES: dict[str, dict] = {
+    "waiting": {"status": "pending", **_NO_LEASE},
+    "held by a": {"status": "processing", "locked_by": "worker-a", "lease_until": 60},
+    "lease of a expired": {"status": "processing", "locked_by": "worker-a", "lease_until": -60},
+    "at the GPU service": {"status": "processing", "locked_by": None, "lease_until": -60}
+    | {"external_id": "gpu-1"},
+    # A finished GPU job keeps its external id, so a repeated event finds the row.
+    "completed": {"status": "completed", "external_id": "gpu-1", **_NO_LEASE},
+    "failed": {"status": "failed", "external_id": "gpu-1", **_NO_LEASE},
+    "cancelled": {"status": "cancelled", "external_id": "gpu-1", **_NO_LEASE},
+}
+
+
+def _job_operations(job_id: str, user_id: int, deadline) -> dict:
+    """Name -> (operation, states it may change, status after). Two attempts are left."""
+    held = {"held by a", "lease of a expired"}
+    live = {name for name, row in _JOB_STATES.items() if row["status"] in ("pending", "processing")}
+    gpu = {"at the GPU service"}
+    return {
+        "claim": (
+            lambda db: claim_next_job(db, queues=ALL_QUEUES, worker_id="worker-b", lease_s=9),
+            {"waiting"},
+            "processing",
+        ),
+        "complete a": (lambda db: complete_job(db, job_id, "worker-a", None), held, "completed"),
+        "complete b": (lambda db: complete_job(db, job_id, "worker-b", None), set(), None),
+        "retry a": (
+            lambda db: fail_job(db, job_id, "worker-a", "x", retryable=True),
+            held,
+            "pending",
+        ),
+        "fail a": (
+            lambda db: fail_job(db, job_id, "worker-a", "x", retryable=False),
+            held,
+            "failed",
+        ),
+        "fail b": (lambda db: fail_job(db, job_id, "worker-b", "x", retryable=False), set(), None),
+        "release a": (lambda db: release_job(db, job_id, "worker-a"), held, "pending"),
+        "release b": (lambda db: release_job(db, job_id, "worker-b"), set(), None),
+        "hand over a": (
+            lambda db: mark_awaiting_external(
+                db, job_id, "worker-a", external_id="gpu-2", deadline=deadline
+            ),
+            held,
+            "processing",
+        ),
+        "GPU done": (
+            lambda db: complete_job(db, job_id, None, None, external_id="gpu-1"),
+            gpu,
+            "completed",
+        ),
+        "GPU done for an old attempt": (
+            lambda db: complete_job(db, job_id, None, None, external_id="gpu-0"),
+            set(),
+            None,
+        ),
+        "GPU failed": (
+            lambda db: fail_job(db, job_id, None, "x", retryable=True, external_id="gpu-1"),
+            gpu,
+            "pending",
+        ),
+        "recover": (recover_expired_leases, {"lease of a expired"}, "pending"),
+        "cancel": (lambda db: cancel_ai_job(db, job_id, user_id), live, "cancelled"),
+    }
+
+
+async def test_every_operation_on_every_job_state(committed_session_factory, committed_user):
+    """A job ends once, only its holder ends it, and no row is left that nothing can pick up."""
+    job_id = (await _enqueue(committed_session_factory, committed_user)).id
+    async with committed_session_factory() as db:
+        now = (await db.execute(select(func.now()))).scalar_one()
+        operations = _job_operations(job_id, committed_user.id, now + timedelta(seconds=60))
+        for (state, row), (name, (operation, changes, after)) in product(
+            _JOB_STATES.items(), operations.items()
+        ):
+            lease = row["lease_until"]
+            values = {"external_id": None, "attempts": 1, "completed_at": None, "run_after": now} | row
+            values["lease_until"] = now + timedelta(seconds=lease) if lease else None
+            await db.execute(update(AIJob).where(AIJob.id == job_id).values(**values))
+            await db.commit()
+            await operation(db)
+            stored = await db.get(AIJob, job_id, populate_existing=True)
+            case = (state, name)
+            if state not in changes:
+                assert {key: getattr(stored, key) for key in values} == values, case
+                continue
+            assert stored.status == after, case
+            if after == "processing":
+                assert stored.lease_until and (stored.locked_by or stored.external_id), case
+            else:
+                assert (stored.locked_by, stored.lease_until) == (None, None), case
+            if after == "pending":
+                assert stored.external_id is None, case
+            assert (stored.completed_at is not None) == (after in TERMINAL_JOB_STATUSES), case
