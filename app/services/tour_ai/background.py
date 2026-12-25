@@ -153,7 +153,6 @@ async def _apply_spatial_navigation(
     db: AsyncSession,
     tour: Tour,
     provider: Any,
-    apply_to_scenes: bool = True,
     downloaded_panoramas: dict[str, tuple[str, str]] | None = None,
     relink_job_id: str | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
@@ -231,19 +230,18 @@ async def _apply_spatial_navigation(
             continue
 
         # Fill title, description, room type, and initial view from the analysis.
-        if apply_to_scenes:
-            if gs.get("title"):
-                db_scene.title = gs["title"]
-            if gs.get("description"):
-                db_scene.description = gs["description"]
-            updates: dict[str, Any] = {"room_type": gs.get("room_type")}
-            if "initial_view" not in (db_scene.scene_metadata or {}):
-                updates["initial_view"] = {
-                    "yaw": gs.get("facing_yaw", 0.0),
-                    "pitch": 0,
-                    "zoom": 50,
-                }
-            db_scene.scene_metadata = merge_ai_scene_metadata(db_scene.scene_metadata, updates)
+        if gs.get("title"):
+            db_scene.title = gs["title"]
+        if gs.get("description"):
+            db_scene.description = gs["description"]
+        updates: dict[str, Any] = {"room_type": gs.get("room_type")}
+        if "initial_view" not in (db_scene.scene_metadata or {}):
+            updates["initial_view"] = {
+                "yaw": gs.get("facing_yaw", 0.0),
+                "pitch": 0,
+                "zoom": 50,
+            }
+        db_scene.scene_metadata = merge_ai_scene_metadata(db_scene.scene_metadata, updates)
 
         existing_targets = {
             h.target_scene_id for h in (db_scene.hotspots or []) if h.type == HotspotType.navigation
@@ -294,9 +292,7 @@ async def _apply_spatial_tour_plan(
     db: AsyncSession,
     tour: Tour,
     provider: Any,
-    apply_to_scenes: bool = True,
     fallback_title: str = "Virtual Tour",
-    fallback_description: str | None = None,
     relink_job_id: str | None = None,
 ) -> tuple[list[str], list[dict[str, Any]], dict[str, Any]]:
     """Generate one tour.json-style plan and save it to the current DB tour."""
@@ -413,20 +409,19 @@ async def _apply_spatial_tour_plan(
         if db_scene is None:
             continue
 
-        if apply_to_scenes:
-            if planned_scene.get("title"):
-                db_scene.title = planned_scene["title"]
-            if planned_scene.get("description"):
-                db_scene.description = planned_scene["description"]
-            plan_metadata = planned_scene.get("metadata")
-            updates = dict(plan_metadata) if isinstance(plan_metadata, dict) else {}
-            updates["room_type"] = planned_scene.get("room_type")
-            if planned_scene.get("caption"):
-                updates["caption"] = planned_scene["caption"]
-            if planned_scene.get("narration_script"):
-                updates["narration_script"] = planned_scene["narration_script"]
-            db_scene.scene_metadata = merge_ai_scene_metadata(db_scene.scene_metadata, updates)
-            # order_index is server-owned. The plan does not reorder scenes.
+        if planned_scene.get("title"):
+            db_scene.title = planned_scene["title"]
+        if planned_scene.get("description"):
+            db_scene.description = planned_scene["description"]
+        plan_metadata = planned_scene.get("metadata")
+        updates = dict(plan_metadata) if isinstance(plan_metadata, dict) else {}
+        updates["room_type"] = planned_scene.get("room_type")
+        if planned_scene.get("caption"):
+            updates["caption"] = planned_scene["caption"]
+        if planned_scene.get("narration_script"):
+            updates["narration_script"] = planned_scene["narration_script"]
+        db_scene.scene_metadata = merge_ai_scene_metadata(db_scene.scene_metadata, updates)
+        # order_index is server-owned. The plan does not reorder scenes.
 
         generated.append(
             {
@@ -619,16 +614,13 @@ Analyze this panorama and suggest improvements. Respond in JSON:
                         db,
                         tour,
                         provider,
-                        apply_to_scenes=True,
                         fallback_title=tour.title,
-                        fallback_description=tour.description,
                     )
                 else:
                     created_hotspots, spatial_summary = await _apply_spatial_navigation(
                         db,
                         tour,
                         provider,
-                        apply_to_scenes=True,
                         downloaded_panoramas=downloaded_panoramas,
                     )
             elif options.get("suggest_hotspots"):
@@ -747,14 +739,12 @@ async def _run_spatial_connect(
                     db,
                     tour,
                     provider,
-                    apply_to_scenes=True,
                     fallback_title=tour.title,
-                    fallback_description=tour.description,
                     relink_job_id=job_id,
                 )
             else:
                 created_ids, spatial_summary = await _apply_spatial_navigation(
-                    db, tour, provider, apply_to_scenes=True, relink_job_id=job_id
+                    db, tour, provider, relink_job_id=job_id
                 )
             await update_job_status(
                 db,

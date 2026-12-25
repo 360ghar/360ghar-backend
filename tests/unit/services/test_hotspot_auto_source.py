@@ -107,7 +107,7 @@ async def test_spatial_navigation_sets_llm(db_session, test_user) -> None:
         patch("app.services.tour_ai.background.graph_summary", MagicMock(return_value={})),
     ):
         created_ids, _ = await _apply_spatial_navigation(
-            db_session, tour, MagicMock(), apply_to_scenes=False, downloaded_panoramas=downloaded
+            db_session, tour, MagicMock(), downloaded_panoramas=downloaded
         )
     await db_session.flush()
     assert len(created_ids) == 2
@@ -142,7 +142,7 @@ async def test_spatial_tour_plan_sets_llm(db_session, test_user) -> None:
         ) as sandbox,
     ):
         created_ids, _, _ = await _apply_spatial_tour_plan(
-            db_session, tour, MagicMock(), apply_to_scenes=False
+            db_session, tour, MagicMock()
         )
     # The prompt comes from this repository only, not from files beside the checkout.
     assert set(sandbox.await_args.kwargs) == {"images_base64", "title"}
