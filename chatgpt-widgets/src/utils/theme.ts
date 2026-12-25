@@ -64,15 +64,3 @@ export function useThemeColors() {
   const theme = useTheme();
   return themeColors[theme];
 }
-
-/**
- * Get CSS styles for the current theme.
- */
-export function getThemeStyles(theme: 'light' | 'dark'): React.CSSProperties {
-  const colors = themeColors[theme];
-  return {
-    backgroundColor: colors.background,
-    color: colors.text,
-    fontFamily: '"Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif',
-  };
-}

@@ -234,13 +234,11 @@ function MyWidget() {
 | Hook | OpenAI Host | MCP Apps Host |
 |------|-------------|---------------|
 | `useToolOutput()` | `window.openai.toolOutput` | JSON-RPC `ui/notifications/tool-result` |
-| `useToolMeta()` | `window.openai.toolResponseMetadata` | JSON-RPC `_meta` field |
 | `useToolInput()` | `window.openai.toolInput` | JSON-RPC `ui/notifications/tool-input` |
 | `useWidgetState()` | `window.openai.setWidgetState()` | In memory only (nothing in browser storage) |
 | `useTheme()` | `window.openai.theme` | `ui/notifications/host-context-changed` |
 | `useCallTool()` | `window.openai.callTool()` | JSON-RPC `tools/call` |
 | `useSendMessage()` | `window.openai.sendFollowUpMessage()` | JSON-RPC `ui/message` |
-| `useOpenExternal()` | `window.openai.openExternal()` | `window.open()` fallback |
 
 ### Contract rules
 

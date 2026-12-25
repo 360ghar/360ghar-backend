@@ -22,7 +22,6 @@ type Schemas = components['schemas'];
 // ---------------------------------------------------------------------------
 
 export type PropertyPurpose = Schemas['PropertyPurpose'];
-export type PropertyType = Schemas['PropertyType'];
 export type FurnishingLevel = Schemas['FurnishingLevel'];
 export type VisitStatus = Schemas['VisitStatus'];
 export type BookingStatus = Schemas['BookingStatus'];

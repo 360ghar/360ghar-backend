@@ -40,7 +40,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 interface BridgeStore {
   toolInput: Record<string, unknown> | null;
   toolOutput: Record<string, unknown> | null;
-  toolMeta: Record<string, unknown> | null;
   theme: 'light' | 'dark';
   widgetState: Record<string, unknown> | null;
 }
@@ -48,7 +47,6 @@ interface BridgeStore {
 let store: BridgeStore = {
   toolInput: null,
   toolOutput: null,
-  toolMeta: null,
   theme:
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
@@ -150,7 +148,6 @@ function handleMcpMessage(event: MessageEvent): void {
       store = {
         ...store,
         toolOutput: unwrapToolOutput(params.structuredContent),
-        toolMeta: isRecord(params._meta) ? params._meta : null,
       };
       emitChange();
       break;
@@ -318,17 +315,6 @@ export function useToolInput(): Record<string, unknown> {
     return useOpenAiGlobal('toolInput') ?? NO_INPUT;
   }
   const read = () => getStore().toolInput ?? NO_INPUT;
-  return useSyncExternalStore(subscribe, read, read);
-}
-
-/**
- * Get tool metadata (widget-only data passed via `_meta`).
- */
-export function useToolMeta<T = Record<string, unknown>>(): T | null {
-  if (HOST === 'openai') {
-    return useOpenAiGlobal('toolResponseMetadata') as T | null;
-  }
-  const read = () => getStore().toolMeta as T | null;
   return useSyncExternalStore(subscribe, read, read);
 }
 
@@ -546,33 +532,5 @@ export function useRequestClose() {
       getBridge()?.requestClose?.();
     }
     // MCP Apps: no direct close equivalent
-  }, []);
-}
-
-/**
- * Request a display mode change (inline, fullscreen, PiP).
- */
-export function useRequestDisplayMode() {
-  return useCallback(async (mode: 'inline' | 'fullscreen' | 'pip') => {
-    if (HOST === 'openai') {
-      await getBridge()?.requestDisplayMode?.({ mode });
-      return;
-    }
-    // MCP Apps: no direct equivalent yet
-    console.warn('[360Ghar Bridge] requestDisplayMode not available on this host');
-  }, []);
-}
-
-/**
- * Open an external link (with optional return support on OpenAI hosts).
- */
-export function useOpenExternal() {
-  return useCallback((href: string) => {
-    if (HOST === 'openai') {
-      getBridge()?.openExternal?.({ href });
-      return;
-    }
-    // Fallback: open in new tab
-    window.open(href, '_blank', 'noopener,noreferrer');
   }, []);
 }
