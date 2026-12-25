@@ -5,6 +5,8 @@ from __future__ import annotations
 from itertools import permutations
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from app.services.data_hub import aggregator_eauctions, mda_auctions
 from app.services.data_hub import utils as data_hub_utils
@@ -30,6 +32,46 @@ from app.services.data_hub import utils as data_hub_utils
 )
 def test_parse_currency_values(raw: str, expected: float | None) -> None:
     assert data_hub_utils._parse_currency(raw) == expected
+
+
+def _indian(number: int) -> str:
+    """1234567 as 12,34,567."""
+    head, tail = str(number)[:-3], str(number)[-3:]
+    groups = [head[max(i - 2, 0) : i] for i in range(len(head), 0, -2)][::-1]
+    return ",".join([*groups, tail])
+
+
+CURRENCY_MARKS = st.sampled_from(
+    ["", "₹", "₹ ", "Rs. ", "Rs.", "Rs ", "RS. ", "RS.", "rs. ", "rs ", "INR ", "inr "]
+)
+
+
+@given(
+    amount=st.integers(1, 10**11),
+    mark=CURRENCY_MARKS,
+    write=st.sampled_from([str, _indian, "{:,}".format]),
+    end=st.sampled_from(["", " ", "/-", " Only."]),
+)
+def test_a_plain_amount_is_read_back_in_full(amount, mark, write, end) -> None:
+    text = f"{mark}{write(amount)}{end}"
+    if end == " Only.":
+        text = text.rstrip(".")
+    assert data_hub_utils._parse_currency(text) == amount
+
+
+@given(
+    amount=st.decimals(0, 9999, places=2),
+    mark=CURRENCY_MARKS,
+    gap=st.sampled_from(["", " ", "/- "]),
+    unit=st.sampled_from(
+        [("lakh", 10**5), ("Lakhs", 10**5), ("LAC", 10**5), ("lacs", 10**5)]
+        + [("Cr", 10**7), ("Crore", 10**7), ("CRORES", 10**7)]
+    ),
+)
+def test_a_unit_multiplies_the_amount(amount, mark, gap, unit) -> None:
+    word, factor = unit
+    price = data_hub_utils._parse_currency(f"{mark}{amount}{gap}{word}")
+    assert price == pytest.approx(float(amount * factor))
 
 
 def test_scrapers_share_the_utils_parser() -> None:

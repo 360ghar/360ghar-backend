@@ -19,6 +19,7 @@ os.environ.setdefault("ENVIRONMENT", "test")
 from collections.abc import AsyncGenerator, Iterator
 from unittest.mock import patch
 
+import hypothesis
 import pytest
 import pytest_asyncio
 import sentry_sdk
@@ -94,6 +95,12 @@ TEST_DATABASE_URL = os.getenv(
 
 # Check if we're running in CI environment
 IS_CI = os.getenv("CI", "false").lower() == "true"
+
+# Hypothesis picks its own "ci" profile in CI (fixed examples, no time limit per example).
+# Elsewhere keep random examples, but no limit either: a busy machine is not a failure.
+hypothesis.settings.register_profile("local", deadline=None)
+if not IS_CI:
+    hypothesis.settings.load_profile("local")
 
 
 # =============================================================================

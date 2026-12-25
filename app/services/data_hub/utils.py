@@ -268,8 +268,7 @@ def _parse_currency(val: str) -> float | None:
     """Extract a numeric price from a string like '₹ 1,25,00,000', '1.25 Crore' or '12500000'."""
     if not val:
         return None
-    cleaned = re.sub(r"INR", "", val, flags=re.IGNORECASE)
-    cleaned = cleaned.replace(",", "").replace("₹", "").replace("Rs.", "").replace("Rs", "").strip()
+    cleaned = re.sub(r"INR|Rs\.?|₹|,", "", val, flags=re.IGNORECASE).strip()
     unit = _LAKH_CRORE_PRICE.match(cleaned)
     if unit:
         multiplier = 10_000_000 if unit.group(2).lower().startswith("cr") else 100_000
