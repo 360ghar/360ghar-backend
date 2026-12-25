@@ -51,7 +51,8 @@ def sanitize_filename(filename: str, max_length: int = 50) -> str:
     filename = filename.split("/")[-1].split("\\")[-1]
     if "." in filename:
         name, ext = filename.rsplit(".", 1)
-        ext = f".{ext.lower()}"
+        ext = re.sub(r"[^a-z0-9]", "", ext.lower())
+        ext = f".{ext}" if ext else ""
     else:
         name, ext = filename, ""
     name = re.sub(r"[^a-zA-Z0-9_-]", "_", name)

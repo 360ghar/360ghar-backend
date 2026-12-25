@@ -3,6 +3,11 @@ Tests for app.services.storage_paths module.
 """
 
 
+import re
+
+from hypothesis import example, given
+from hypothesis import strategies as st
+
 from app.services.storage_paths import (
     StorageFolder,
     sanitize_filename,
@@ -70,3 +75,12 @@ class TestStorageFolder:
 
     def test_agent_avatar_not_user_scoped(self):
         assert "agents" in StorageFolder.AGENT_AVATAR.value
+
+
+@given(name=st.text(max_size=80))
+@example(name="report.final version (2)")
+@example(name="deed.pdf?x=1&y")
+@example(name="scan.\u092a\u0924\u094d\u0930")
+def test_any_file_name_becomes_one_safe_path_part(name: str) -> None:
+    safe = sanitize_filename(name)
+    assert re.fullmatch(r"[A-Za-z0-9_-]{1,50}(\.[a-z0-9]+)?", safe)
