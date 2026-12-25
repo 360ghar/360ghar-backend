@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.base import UtcDateTime, WriteModel
 
-_MOBILE = re.compile(r"^[6-9]\d{9}$")
+_MOBILE = re.compile(r"^[6-9][0-9]{9}$")
 
 
 def normalize_mobile(value: str) -> str:

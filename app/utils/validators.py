@@ -10,8 +10,8 @@ class ValidationUtils:
     """Utility class for input validation and sanitization"""
 
     # Regex patterns
-    PHONE_PATTERN = re.compile(r'^[+]?[1-9]\d{1,14}$')  # E.164 format
-    PINCODE_PATTERN = re.compile(r'^\d{6}$')  # Indian pincode
+    PHONE_PATTERN = re.compile(r'^[+]?[1-9][0-9]{1,14}$')  # E.164 format
+    PINCODE_PATTERN = re.compile(r'^[0-9]{6}$')  # Indian pincode
 
     # Allowed HTML tags for rich text
     ALLOWED_TAGS = [

@@ -2,9 +2,14 @@
 Tests for app.utils.validators module — ValidationUtils.
 """
 
+import re
+
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from app.core.exceptions import ValidationException
+from app.schemas.lead import normalize_mobile
 from app.utils.validators import ValidationUtils
 
 
@@ -189,3 +194,28 @@ class TestIsAbsoluteUrl:
             "360ghar/properties/1531/entrance.webp"
         )
         assert ValidationUtils.is_absolute_url(working) is True
+
+
+PHONE_TEXT = st.text(alphabet=st.characters(categories=["Nd", "No"]) | st.sampled_from("+-() 0179"))
+
+
+@given(raw=PHONE_TEXT)
+@example(raw="9८७६५४३२१०")
+@example(raw="987654321²")
+def test_an_accepted_phone_is_e164_in_ascii_digits(raw: str) -> None:
+    """str.isdigit() and \\d also take Hindi digits. A number stored in them matches no login."""
+    try:
+        phone = ValidationUtils.validate_phone(raw)
+    except ValidationException:
+        return
+    assert not phone or re.fullmatch(r"\+?[1-9][0-9]{1,14}", phone)
+
+
+@given(raw=PHONE_TEXT)
+@example(raw="9८७६५४३२१०")
+def test_an_accepted_lead_mobile_is_ten_ascii_digits(raw: str) -> None:
+    try:
+        phone = normalize_mobile(raw)
+    except ValueError:
+        return
+    assert re.fullmatch(r"[6-9][0-9]{9}", phone)
