@@ -400,7 +400,9 @@ class PropertyQueryBuilder:
 
         search_meta["search_query_obj"] = search_query_obj
         search_meta["search_vector"] = search_vector
-        search_meta["text_rank_expr"] = func.ts_rank(search_vector, search_query_obj)
+        # ts_rank is a 4-byte float. The page cursor holds the rank as an 8-byte number, and
+        # the two never compare equal, so rows with the same rank fell out of the next page.
+        search_meta["text_rank_expr"] = cast(func.ts_rank(search_vector, search_query_obj), Float)
         return search_meta
 
     async def _build_amenity_condition(
