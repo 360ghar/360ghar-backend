@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from fastapi import UploadFile
-
-from app.core.exceptions import BaseAPIException, InvalidFileException, StorageException
 from app.core.logging import get_logger
 from app.services import image_processing
-
-from .helpers import VALID_IMAGE_TYPES, get_max_upload_bytes, read_upload_file_limited
 
 if TYPE_CHECKING:
     from PIL.Image import Image as PILImage
@@ -21,106 +14,10 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-_IMAGE_PROCESSING_SEMAPHORE = asyncio.Semaphore(2)
-
 
 def _folder_for_scene(tour_id: str, scene_id: str, user_id: int | None = None) -> str:
     """Cloudinary folder of a scene. ``user_id`` is not part of the path."""
     return f"tours/{tour_id}/scenes/{scene_id}"
-
-
-async def upload_scene_image(
-    cloudinary: CloudinaryService,
-    file: UploadFile,
-    *,
-    tour_id: str,
-    scene_id: str,
-    user_id: int,
-    create_media_record: Callable | None = None,
-    db: Any | None = None,
-) -> dict[str, Any]:
-    try:
-        from PIL import Image
-
-        if file.content_type not in VALID_IMAGE_TYPES:
-            raise InvalidFileException(detail="Invalid image type")
-
-        async with _IMAGE_PROCESSING_SEMAPHORE:
-            file_content = await read_upload_file_limited(file, get_max_upload_bytes())
-
-            import io
-
-            with Image.open(io.BytesIO(file_content)) as img:
-                width, height = img.size
-                aspect_ratio = width / height if height > 0 else 0
-                is_panorama = abs(aspect_ratio - 2.0) <= 0.1
-                if not is_panorama:
-                    logger.warning("Image may not be a valid 360 panorama for scene %s", scene_id)
-
-                image_info = image_processing.get_image_info(img=img, file_size=len(file_content))
-                rgb_img, _ = image_processing._normalize_image_mode(img)
-
-                try:
-                    variants = encode_scene_variants(rgb_img)
-                finally:
-                    if rgb_img is not img:
-                        rgb_img.close()
-
-        file_size = len(file_content)
-        file_id = str(uuid.uuid4())[:8]
-        base_folder = _folder_for_scene(tour_id, scene_id, user_id)
-
-        original_result = cloudinary.upload_file(
-            file_bytes=file_content,
-            public_id=f"{file_id}_original",
-            folder=f"{base_folder}/original",
-            content_type=file.content_type,
-            is_image=True,
-        )
-        original_url = original_result["secure_url"]
-        del file_content
-
-        uploaded = upload_scene_variants(
-            cloudinary, variants, tour_id=tour_id, scene_id=scene_id, file_id=file_id
-        )
-        thumbnail_url = uploaded["thumbnail_url"]
-        web_url = uploaded["web_url"]
-        del variants
-
-        if db and create_media_record:
-            await create_media_record(
-                db=db,
-                user_id=user_id,
-                upload_result={
-                    "file_path": original_result["public_id"],
-                    "public_url": original_url,
-                    "file_type": "scene_image",
-                    "file_size": file_size,
-                    "content_type": file.content_type,
-                    "original_filename": file.filename,
-                },
-                tour_id=tour_id,
-                visibility="public",
-            )
-
-        return {
-            "image_url": original_url,
-            "thumbnail_url": thumbnail_url,
-            "web_url": web_url,
-            "width": image_info["width"],
-            "height": image_info["height"],
-            "is_panorama": is_panorama,
-            "exif": image_info.get("exif"),
-            "file_size": file_size,
-        }
-
-    except BaseAPIException:
-        raise
-    except Exception:
-        logger.exception("Scene image upload error")
-        raise StorageException(
-            detail="Scene image upload failed", error_code="UPLOAD_FAILED"
-        ) from None
 
 
 SCENE_WEB_MAX_DIMENSION = 4096

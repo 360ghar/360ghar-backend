@@ -21,7 +21,6 @@ from .helpers import (  # noqa: F401 – public re-exports
 )
 from .processing import (  # noqa: F401 – public re-exports
     process_existing_scene_image,
-    upload_scene_image,
 )
 from .service import StorageService, storage_service  # noqa: F401 – primary exports
 
@@ -43,5 +42,4 @@ __all__ = [
     "validate_magic_bytes",
     # Processing
     "process_existing_scene_image",
-    "upload_scene_image",
 ]

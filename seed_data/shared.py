@@ -32,7 +32,6 @@ def _load_seed(name: str) -> list[dict]:
 # ── Hardcoded users ────────────────────────────────────────────
 HARDCODED_USERS = _load("01_users.json")
 HARDCODED_USER_EMAILS = [u["email"] for u in HARDCODED_USERS]
-HARDCODED_USER_NAMES = {u["email"]: u["full_name"] for u in HARDCODED_USERS}
 
 # ── Hardcoded agents ───────────────────────────────────────────
 HARDCODED_AGENTS = _load("02_agents.json")
@@ -41,9 +40,6 @@ HARDCODED_AGENT_NAMES = [a["name"] for a in HARDCODED_AGENTS]
 # ── Seed agents (generated, but needed for activity gen) ───────
 SEED_AGENT_NAMES = [a["name"] for a in _load_seed("02_agents.json")]
 ALL_AGENT_NAMES = HARDCODED_AGENT_NAMES + SEED_AGENT_NAMES
-
-# ── Hardcoded amenities ────────────────────────────────────────
-HARDCODED_AMENITY_TITLES = [a["title"] for a in _load("03_amenities.json")]
 
 # ── Hardcoded properties ───────────────────────────────────────
 HARDCODED_PROPERTIES = _load("04_properties.json")

@@ -35,9 +35,7 @@ from seed_data.shared import (
     FOOD_HABITS,
     GUESTS_POLICIES,
     HARDCODED_AGENT_NAMES,
-    HARDCODED_AMENITY_TITLES,
     HARDCODED_USER_EMAILS,
-    HARDCODED_USER_NAMES,
     HC_DIR_PROPERTY_TITLES,
     LAST_NAMES,
     LOCATIONS,
@@ -223,139 +221,6 @@ def generate_agents() -> list[dict[str, Any]]:
             "user_satisfaction_rating": round(random.uniform(4.0, 5.0), 1),
         })
     return agents
-
-
-def generate_properties() -> list[dict[str, Any]]:
-    props = []
-    prop_types = ["apartment", "villa", "builder_floor", "pg", "flatmate", "house", "studio", "penthouse"]
-    purposes_map = {"apartment": ["buy", "rent", "short_stay"], "villa": ["buy", "rent"], "builder_floor": ["rent"], "pg": ["rent"], "flatmate": ["rent"], "house": ["buy", "rent"], "studio": ["rent", "short_stay"], "penthouse": ["buy", "rent"]}
-
-    # We reference users by email, resolved at load time
-    owner_emails = HARDCODED_USER_EMAILS
-    # Add seed user emails (will be resolved from seed/users.json)
-
-    idx = 1
-    for loc_key in ["gurgaon"]:
-        loc = LOCATIONS[loc_key]
-        count = 100
-        # Shuffle localities and cycle through to maximize coverage
-        shuffled_localities = list(loc["localities"])
-        random.shuffle(shuffled_localities)
-        locality_cycle = (shuffled_localities * ((count // len(shuffled_localities)) + 1))[:count]
-        for prop_i in range(count):
-            ptype = prop_types[prop_i % len(prop_types)]
-            purpose = random.choice(purposes_map.get(ptype, ["rent"]))
-            bhk_key = random.choice(["1bhk", "2bhk", "3bhk", "4bhk"]) if ptype not in ("studio", "pg", "flatmate") else "1bhk"
-            bedrooms = int(bhk_key[0])
-            locality = locality_cycle[prop_i]
-            builder = random.choice(loc["builders"]) if random.random() < 0.5 else ""
-
-            area_sqft = {"1bhk": (400, 800), "2bhk": (800, 1600), "3bhk": (1400, 2500), "4bhk": (2200, 4500)}[bhk_key]
-            area = random.randint(*area_sqft)
-
-            if purpose == "rent":
-                base_price = random.randint(*loc["rent_range"].get(bhk_key, (10000, 30000)))
-                monthly_rent = base_price
-                daily_rate = round(base_price / 30) if purpose == "short_stay" else None
-                security = base_price * random.choice([1, 2, 3])
-            elif purpose == "short_stay":
-                daily_rate = random.randint(*loc["daily_rate_range"])
-                base_price = daily_rate
-                monthly_rent = None
-                security = daily_rate * 5
-            else:
-                base_price = random.randint(*loc["buy_range"].get(bhk_key, (3000000, 15000000)))
-                monthly_rent = None
-                daily_rate = None
-                security = None
-
-            bathrooms = max(1, bedrooms - 1) if bedrooms > 1 else 1
-
-            # A single property can serve rent, sale, or flatmate contexts.
-            # All rent-purpose properties are flatmate-eligible for the Flatmates app.
-            display_type = ptype
-            if purpose == "rent":
-                ptype = "flatmate"
-
-            title = f"{bedrooms}BHK {display_type.replace('_', ' ').title()} in {locality}"
-            if display_type in ("pg", "flatmate"):
-                title = f"{display_type.upper()} Room in {locality}"
-
-            lat_offset = random.uniform(-0.08, 0.08)
-            lng_offset = random.uniform(-0.08, 0.08)
-            lat = loc["lat"] + lat_offset
-            lng = loc["lng"] + lng_offset
-
-            amenities = random.sample(HARDCODED_AMENITY_TITLES, k=min(random.randint(3, 7), len(HARDCODED_AMENITY_TITLES)))
-
-            image_categories = ["exterior", "hall", "room", "kitchen", "bathroom", "balcony"]
-            images = []
-            for j, cat in enumerate(image_categories[:random.randint(3, 5)]):
-                images.append({
-                    "url": f"media/properties/prop_{idx:03d}/{cat}.webp",
-                    "category": cat,
-                    "caption": f"{cat.replace('_', ' ').title()} view",
-                    "is_main": j == 0,
-                    "display_order": j,
-                })
-
-            owner_email = random.choice(owner_emails)
-
-            props.append({
-                "owner_ref": owner_email,
-                "title": title,
-                "description": f"Beautiful {bedrooms}BHK {display_type.replace('_', ' ')} in {locality}, {loc['city']}. Spacious {area} sq ft with modern amenities. Located {random.choice(loc['landmarks']).lower()}.",
-                "property_type": ptype,
-                "purpose": purpose,
-                "status": "available",
-                "latitude": lat,
-                "longitude": lng,
-                "location": f"SRID=4326;POINT({lng} {lat})",
-                "city": loc["city"],
-                "state": loc["state"],
-                "country": "India",
-                "pincode": random.choice(loc["pincodes"]),
-                "locality": locality,
-                "sub_locality": locality,
-                "landmark": random.choice(loc["landmarks"]),
-                "full_address": f"{locality}, {loc['city']}, {loc['state']}",
-                "area_type": "Carpet Area",
-                "base_price": base_price,
-                "price_per_sqft": round(base_price / area, 2) if area and purpose == "buy" else None,
-                "monthly_rent": monthly_rent,
-                "daily_rate": daily_rate,
-                "security_deposit": security,
-                "maintenance_charges": random.randint(0, 5000) if purpose == "rent" else 0,
-                "area_sqft": area,
-                "bedrooms": bedrooms if display_type not in ("pg", "flatmate", "studio") else None,
-                "bathrooms": bathrooms,
-                "balconies": random.randint(0, 2),
-                "parking_spaces": random.randint(0, 2),
-                "floor_number": random.randint(1, 25) if ptype == "apartment" else None,
-                "total_floors": random.randint(10, 40) if ptype == "apartment" else None,
-                "age_of_property": random.randint(0, 20),
-                "max_occupancy": None,
-                "minimum_stay_days": 1,
-                "features": [],
-                "main_image_url": images[0]["url"] if images else None,
-                "virtual_tour_url": None,
-                "floor_plan_url": None,
-                "video_tour_url": None,
-                "tags": [display_type, ptype, purpose, locality, f"{bedrooms}bhk"],
-                "search_keywords": f"{display_type} {purpose} {locality} {bedrooms}bhk {loc['city']}",
-                "owner_name": random.choice(HARDCODED_AGENT_NAMES + list(HARDCODED_USER_NAMES.values())),
-                "owner_contact": _gen_phone(),
-                "builder_name": builder,
-                "is_available": True,
-                "available_from": "2025-01-01T00:00:00Z",
-                "view_count": random.randint(10, 500),
-                "like_count": random.randint(0, 50),
-                "interest_count": random.randint(0, 20),
-                "amenity_titles": amenities,
-                "images": images,
-            })
-            idx += 1
-    return props
 
 
 def generate_visits(property_titles: list[str] | None = None) -> list[dict[str, Any]]:

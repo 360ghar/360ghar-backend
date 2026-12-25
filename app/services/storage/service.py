@@ -45,7 +45,6 @@ from .helpers import (
     validate_magic_bytes,
 )
 from .processing import process_existing_scene_image as _process_existing_scene_image
-from .processing import upload_scene_image as _upload_scene_image
 
 if TYPE_CHECKING:
     from app.services.cloudinary.service import CloudinaryService
@@ -569,25 +568,6 @@ class StorageService:
     # ============================================================
     # Scene Image Methods
     # ============================================================
-
-    async def upload_scene_image(
-        self,
-        file: UploadFile,
-        *,
-        tour_id: str,
-        scene_id: str,
-        user_id: int,
-        db: AsyncSession | None = None,
-    ) -> dict[str, Any]:
-        return await _upload_scene_image(
-            self.cloudinary,
-            file,
-            tour_id=tour_id,
-            scene_id=scene_id,
-            user_id=user_id,
-            create_media_record=self._create_media_record,
-            db=db,
-        )
 
     async def process_existing_scene_image(
         self,
