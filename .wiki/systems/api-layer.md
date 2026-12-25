@@ -12,7 +12,7 @@ app/
 │   ├── api_v1/
 │   │   ├── api.py                       # Router composition (prefix/tags per module)
 │   │   ├── dependencies/
-│   │   │   └── auth.py                  # get_current_user, get_current_agent, get_current_admin, SSE variant
+│   │   │   └── auth.py                  # get_current_user, get_current_agent, get_current_admin
 │   │   └── endpoints/                   # 38 endpoint modules
 │   │       ├── agent_chat.py            # AI agent chat (auth + public)
 │   │       ├── agents.py
@@ -99,7 +99,7 @@ The factory mounts `api_router` at `settings.API_V1_STR` (default `/api/v1`), th
 | `app/factory.py` | App factory, OpenAPI tag definitions, OpenAPI server entry, lifespan wiring |
 | `app/infrastructure/openapi.py` | OpenAPI customization (`docs/openapi.json` comes from `scripts/generate_openapi.py`) |
 | `app/api/api_v1/api.py` | Router composition, health redirect |
-| `app/api/api_v1/dependencies/auth.py` | Auth dependencies (user, agent, admin, SSE, optional) |
+| `app/api/api_v1/dependencies/auth.py` | Auth dependencies (user, agent, admin, optional) |
 | `app/infrastructure/routing.py` | REST, WS, share, OAuth, MCP mount registration |
 | `app/api/share.py` | Social share preview endpoints |
 | `app/api/api_v1/endpoints/websocket.py` | WebSocket routes for jobs and notifications |

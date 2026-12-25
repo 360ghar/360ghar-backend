@@ -31,7 +31,7 @@ Never create an ephemeral `async with httpx.AsyncClient()` per request. Use the 
 
 One `AsyncIOScheduler` from `app/infrastructure/scheduler.py` is registered in `app/infrastructure/lifespan.py`. Four job families attach to it: blog auto-publish, notifications, vector sync, and data hub scraping. Do not create per-module scheduler instances; add jobs via `get_scheduler()`. When `SERVERLESS_ENABLED=True`, schedulers are skipped and the cache falls back to in-memory so the app can scale to zero. That flag does **not** choose the DB pool: `DB_USE_NULL_POOL` (default `false`) does, and production keeps the bounded pool sized under `DB_POOLER_CLIENT_BUDGET`. NullPool has no client-side cap, so each concurrent request becomes a Supavisor client. Move cron work to GitHub Actions cron endpoints in that mode.
 
-## SSE event bus
+## Flatmates realtime
 
 Flatmates app-wide realtime uses Supabase private Broadcast. Services call `queue_flatmates_realtime_event` after domain writes; the publisher sends only after DB commit. Event types are listed in [the glossary](../overview/glossary.md); adding a new type requires updating `AGENTS.md`. Private channel authorization is enforced by RLS on `realtime.messages`.
 

@@ -1,6 +1,6 @@
 # Monitoring
 
-360Ghar's observability story is built on three layers: structured logging with request IDs for local and production debugging, Sentry for error tracking and performance monitoring, and a shallow health endpoint for uptime checks. Real-time SSE monitoring is per-user rather than system-wide.
+360Ghar's observability story is built on three layers: structured logging with request IDs for local and production debugging, Sentry for error tracking and performance monitoring, and a shallow health endpoint for uptime checks. Realtime monitoring is per-user rather than system-wide.
 
 Active contributors: Saksham, Ravi
 
@@ -26,7 +26,7 @@ Sentry initializes when `SENTRY_DSN` is set. Key config: `send_default_pii=False
 
 `GET /health` is the Railway healthcheck target. It uses a raw engine connection (not the session pool) with a short timeout so it never blocks on pool exhaustion, and retries once on transient PgBouncer errors. It always returns 200 - the `status` field indicates `healthy` or `degraded`, so a degraded dependency does not trigger a restart loop. `GET /api/v1/health` redirects to `/health` (307).
 
-## SSE monitoring
+## Realtime monitoring
 
 Flatmates realtime is per-user, not system-wide. Services queue Supabase Realtime Broadcast events (`new_match`, `new_message`, `conversation_updated`, `visit_updated`, `listing_status_changed`, `new_notification`) and publish after DB commit to private `flatmates:user:{local_user_id}` channels. There is no system-wide realtime stream for ops monitoring - use logs and Sentry for that.
 

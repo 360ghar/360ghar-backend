@@ -1,6 +1,6 @@
 # Architecture
 
-360 Ghar is a layered FastAPI application where HTTP endpoints stay thin, business logic lives in async services, and cross-cutting concerns (config, auth, db, cache, http, sse, logging) sit in `app/core/`. A single composition root in `app/factory.py` wires the app together via `app/infrastructure/`, and the same service layer is reused by REST, MCP, and the AI agent so business rules are never duplicated.
+360 Ghar is a layered FastAPI application where HTTP endpoints stay thin, business logic lives in async services, and cross-cutting concerns (config, auth, db, cache, http, logging) sit in `app/core/`. A single composition root in `app/factory.py` wires the app together via `app/infrastructure/`, and the same service layer is reused by REST, MCP, and the AI agent so business rules are never duplicated.
 
 ## Layered structure
 
@@ -8,7 +8,7 @@
 graph TD
     Client -->|REST /api/v1| API[app/api - thin controllers]
     Client -->|MCP /mcp, /mcp-admin| MCP[app/mcp - user & admin servers]
-    Client -->|WS / SSE| Realtime[app/core - websocket, sse]
+    Client -->|WebSocket| API
     API --> Services[app/services - async business logic]
     MCP --> ToolOps[app/mcp/tool_ops - shared tool logic]
     MCP --> ChatGPT[app/mcp/chatgpt - multi-client wrappers]
@@ -16,7 +16,7 @@ graph TD
     ChatGPT --> Services
     Services --> Repos[app/repositories - complex queries]
     Services --> Models[app/models - SQLAlchemy ORM]
-    Services --> Core[app/core - config, auth, db, cache, http, sse]
+    Services --> Core[app/core - config, auth, db, cache, http]
     Services --> AI[app/services/ai - gemini, glm providers]
     Services --> Vector[app/vector - pgvector sync]
     Repos --> Models

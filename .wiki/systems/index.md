@@ -4,7 +4,7 @@ Active contributors: Saksham, Ravi
 
 This section documents the internal building blocks of the 360Ghar backend, the layers and subsystems that sit beneath the product features. Where the [features pages](../features/index.md) describe what users can do, the systems pages describe how the code is organized to deliver it: HTTP routing, business logic, persistence, infrastructural wiring, and cross-cutting concerns like auth, caching, and vector search.
 
-The backend follows a layered architecture that runs from `app/infrastructure/` (composition root, lifespan, middleware, MCP mounts) down through `app/api/` (thin REST controllers), `app/services/` (async business logic, the largest layer), `app/repositories/` (complex queries), and `app/models/` (SQLAlchemy ORM). Cross-cutting code lives in `app/core/` (config, auth, db, cache, http, sse, logging). Two MCP servers (`/mcp`, `/mcp-admin`) and the AI agent both call into the shared service layer via `app/mcp/tool_ops/` and `app/services/ai_agent/tool_bridge.py`, so the service layer remains the single home for business rules.
+The backend follows a layered architecture that runs from `app/infrastructure/` (composition root, lifespan, middleware, MCP mounts) down through `app/api/` (thin REST controllers), `app/services/` (async business logic, the largest layer), `app/repositories/` (complex queries), and `app/models/` (SQLAlchemy ORM). Cross-cutting code lives in `app/core/` (config, auth, db, cache, http, logging). Two MCP servers (`/mcp`, `/mcp-admin`) and the AI agent both call into the shared service layer via `app/mcp/tool_ops/` and `app/services/ai_agent/tool_bridge.py`, so the service layer remains the single home for business rules.
 
 ## Pages
 
@@ -28,7 +28,7 @@ graph TD
     ToolOps --> Services
     Services --> Repos["app/repositories<br/>complex queries"]
     Services --> Models["app/models<br/>SQLAlchemy ORM"]
-    Services --> Core["app/core<br/>config, auth, db, cache, http, sse, logging"]
+    Services --> Core["app/core<br/>config, auth, db, cache, http, logging"]
     Repos --> Models
     Models --> DB[(PostgreSQL + PostGIS + pgvector)]
     Core --> Cache[(Redis)]

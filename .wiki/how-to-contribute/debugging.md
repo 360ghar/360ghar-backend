@@ -76,5 +76,5 @@ OAuth metadata is served from the same origin as the MCP server. Custom domains 
 
 - [tooling.md](tooling.md) for build, lint, and type errors.
 - [testing.md](testing.md) for interpreting test failures.
-- [systems/core-cross-cutting.md](../systems/core-cross-cutting.md) for config, auth, db, cache, http, sse, and logging internals.
+- [systems/core-cross-cutting.md](../systems/core-cross-cutting.md) for config, auth, db, cache, http, and logging internals.
 - [systems/infrastructure.md](../systems/infrastructure.md) for lifespan, middleware, and scheduler behavior.

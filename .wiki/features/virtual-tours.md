@@ -97,7 +97,7 @@ Analytics is split between owner-facing dashboards (`get_dashboard_stats`, `get_
 - **AI providers**: scene analysis and hotspot suggestions use `get_ai_provider` from `app/services/ai/` with the Agnes AI provider (see [Vastu](vastu.md)).
 - **Storage**: scene and floor plan images upload to Cloudinary under `TOUR_*` / `SCENE_*` storage folders via the shared [storage](../systems/services-layer.md) service.
 - **MCP servers**: tour tools are not currently exposed through [MCP servers](mcp-servers.md); the [AI agent](ai-agent.md) does not register tour tools either.
-- **WebSocket**: AI job status updates can be pushed through the WebSocket manager at `ws://localhost:3600/ws/jobs/{job_id}`.
+- **WebSocket**: `/ws/jobs/{job_id}` sends AI job status updates. The route reads the `ai_jobs` row on a timer and sends a frame when the state changes. The first client frame carries the token.
 - **Background sessions**: AI tasks release the request DB session and use `get_bg_session_factory()` per the streaming/session-hygiene pattern.
 
 ## Entry points for modification
