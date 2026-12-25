@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +11,7 @@ from app.core.exceptions import BadRequestException
 from app.models.enums import VisitContext, VisitStatus
 from app.models.properties import Visit
 from app.services.flatmates.realtime import EVENT_VISIT_UPDATED, queue_flatmates_realtime_event
+from app.services.visit import _ensure_no_visit_conflict
 
 
 async def update_visit_status(
@@ -30,10 +32,16 @@ async def update_visit_status(
 
     new_status = payload.status.value if payload.status is not None else None
     new_date = payload.scheduled_date
+    if new_date is not None and new_date != visit.scheduled_date:
+        # The rules of POST /visits/{id}/reschedule: a time in the future that is free.
+        if new_date < datetime.now(UTC):
+            raise BadRequestException(detail="scheduled_date must be in the future")
+        await _ensure_no_visit_conflict(
+            db, visit.user_id, visit.property_id, new_date, exclude_visit_id=visit.id
+        )
+        visit.scheduled_date = new_date
     if new_status is not None:
         visit.status = new_status
-    if new_date is not None:
-        visit.scheduled_date = new_date
     await db.flush()
 
     effective_status = new_status or visit.status

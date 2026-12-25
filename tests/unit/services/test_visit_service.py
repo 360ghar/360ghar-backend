@@ -5,9 +5,10 @@ Tests for visit service module.
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BadRequestException
+from app.core.exceptions import BadRequestException, ConflictException
 from app.models.enums import VisitStatus
 
 
@@ -447,3 +448,50 @@ async def test_a_finished_flatmate_meet_cannot_be_reopened(
                 assert (test_visit.status, test_visit.scheduled_date) == (status, day)
             else:
                 assert test_visit.status == (change.status or status)
+
+
+@pytest.mark.asyncio
+async def test_a_new_date_for_a_flatmate_meet_follows_the_reschedule_rules(
+    db_session: AsyncSession, test_visit, test_user, test_user_2, test_property
+):
+    """The time must be in the future and free, as for POST /visits/{id}/reschedule."""
+    from app.schemas.flatmates import FlatmateVisitUpdate
+    from app.services.flatmates import update_visit_status
+    from app.services.visit import reschedule_visit
+    from tests.fixtures.factories import VisitFactory
+
+    day = test_visit.scheduled_date
+    meet = await VisitFactory.create(
+        db_session, user=test_user, property_obj=test_property, scheduled_date=day
+    )
+    meet.visit_context = "flatmate_meet"
+    meet.counterparty_user_id = test_user_2.id
+    free = day + timedelta(days=2)
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+
+    async def outcome(change) -> str:
+        """What the change did to an open meet two days after the other visit."""
+        meet.scheduled_date, meet.status = free, VisitStatus.requested
+        await db_session.flush()
+        try:
+            result = await change
+        except (BadRequestException, ConflictException) as exc:
+            await db_session.refresh(meet)
+            assert (meet.scheduled_date, meet.status) == (free, VisitStatus.requested)
+            return type(exc).__name__
+        if result is None:
+            return "BadRequestException"  # reschedule_visit returns None; its route answers 400
+        await db_session.refresh(meet)
+        return meet.scheduled_date.isoformat()
+
+    times = [past, free, free + timedelta(days=1)]
+    times += [day + timedelta(minutes=minutes) for minutes in range(-180, 181, 15)]
+    seen = set()
+    for when in times:
+        asked = FlatmateVisitUpdate(scheduled_date=when)
+        got = await outcome(update_visit_status(db_session, test_user_2.id, meet.id, asked))
+        assert got == await outcome(reschedule_visit(db_session, meet.id, when)), when
+        seen.add(got if got.endswith("Exception") else "moved")
+    assert seen == {"BadRequestException", "ConflictException", "moved"}
+    with pytest.raises(ValidationError, match="UTC offset"):
+        FlatmateVisitUpdate(scheduled_date=free.replace(tzinfo=None))

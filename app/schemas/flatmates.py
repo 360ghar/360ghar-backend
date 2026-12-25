@@ -30,6 +30,7 @@ from app.models.enums import (
 )
 from app.schemas.base import Money, NotNullable, PatchModel, PublicUserRef, UtcDateTime, WriteModel
 from app.schemas.property import Property as PropertySchema
+from app.schemas.visit import VisitTime
 from app.utils.validators import ValidationUtils
 
 # Answer index -> max length. Mirrors the column type: q1 and q3 are TEXT, q2 is VARCHAR(32).
@@ -485,7 +486,7 @@ class NotificationUnreadCount(BaseModel):
 
 class FlatmateVisitUpdate(WriteModel):
     status: VisitStatus | None = None
-    scheduled_date: UtcDateTime | None = None
+    scheduled_date: VisitTime | None = None
 
 
 class FlatmateVisitOut(BaseModel):
