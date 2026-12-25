@@ -21,10 +21,9 @@ from sqlalchemy import func, select
 from app.core.config import settings
 from app.core.exceptions import BadRequestException, SceneNotReadyError
 from app.models.enums import HotspotType, TourStatus, TourVisibility
-from app.models.tours import AIJob, FloorPlan, Hotspot, Scene, Tour
+from app.models.tours import AIJob, Hotspot, Scene, Tour
 from app.services.tour_ai import (
     background,
-    floor_plan_ai,
     helpers,
     hotspot_suggestions,
     scene_analysis,
@@ -35,9 +34,6 @@ pytestmark = pytest.mark.asyncio
 
 READY_A = "https://res.cloudinary.com/demo/image/upload/a.jpg"
 READY_C = "https://res.cloudinary.com/demo/image/upload/c.jpg"
-PLAN = "https://res.cloudinary.com/demo/image/upload/plan.png"
-
-
 class Recorder:
     """Records the downloaded image URLs and the prompts sent to the provider."""
 
@@ -200,22 +196,6 @@ async def test_navigation_fallback_links_only_ready_scenes(db_session, test_user
     assert [(h.scene_id, h.target_scene_id) for h in created] == [(a.id, c.id)]
     rows = await db_session.execute(select(Hotspot).where(Hotspot.type == HotspotType.navigation))
     assert all(b.id not in (h.scene_id, h.target_scene_id) for h in rows.scalars())
-
-
-async def test_floor_plan_markers_use_ready_scenes(db_session, test_user, recorder):
-    tour, a, _, c = await _tour(db_session, test_user)
-    plan = FloorPlan(id=str(uuid.uuid4()), tour_id=tour.id, name="Ground", image_url=PLAN)
-    db_session.add(plan)
-    await db_session.commit()
-    matcher = MagicMock(return_value=[])
-
-    with (
-        patch.object(floor_plan_ai, "analyze_floor_plan", AsyncMock(return_value=[])),
-        patch.object(floor_plan_ai, "match_rooms_to_scenes", matcher),
-    ):
-        await background._run_floor_plan_analysis("job-9", tour.id, plan.id, PLAN, test_user.id)
-
-    assert [s.id for s in matcher.call_args.args[1]] == [a.id, c.id]
 
 
 async def test_single_scene_job_on_unready_scene_409(db_session, test_user):

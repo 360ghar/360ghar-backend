@@ -96,7 +96,6 @@ RUNNERS: dict[AIJobType, tuple[Any, str, float]] = {
     AIJobType.generate_tour: (background, "_run_tour_generation", TOUR_WIDE_TIMEOUT_S),
     AIJobType.optimize_tour: (background, "_run_tour_optimization", TOUR_WIDE_TIMEOUT_S),
     AIJobType.spatial_connect: (background, "_run_spatial_connect", TOUR_WIDE_TIMEOUT_S),
-    AIJobType.analyze_floor_plan: (background, "_run_floor_plan_analysis", SCENE_TIMEOUT_S),
     AIJobType.suggest_hotspots: (hotspot_suggestions, "_run_hotspot_suggestions", SCENE_TIMEOUT_S),
     AIJobType.suggest_tour_hotspots: (
         hotspot_suggestions,

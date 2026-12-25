@@ -1,4 +1,4 @@
-"""Tour AI routes: per-IP burst limits, the 402 QUOTA_EXCEEDED envelope and GET /ai/credits."""
+"""Tour AI routes: per-IP burst limits and the 402 QUOTA_EXCEEDED envelope."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from app.schemas.tour_intake import SceneBatchDeriveResponse
 from app.schemas.user import SelfUser
 from app.services.r2 import InMemoryObjectStore
 from app.services.storage import storage_service
-from app.services.tour_credits import JOB_CREDIT_COSTS, current_period, period_reset_at
+from app.services.tour_credits import current_period, period_reset_at
 from app.services.tour_media import form_intake
 from tests.fixtures.intake import panorama
 
@@ -187,48 +187,6 @@ async def test_route_reserves_credits_on_enqueue(user_client, db_session, test_u
         )
     ).scalar_one()
     assert reserve.delta == -5
-
-
-async def test_get_credits_endpoint(user_client, test_user):
-    response = await user_client.get("/api/v1/ai/credits")
-
-    assert response.status_code == 200, response.text
-    body = response.json()
-    period = current_period()
-    assert body == {
-        "tier": "free",
-        "monthly_grant": 30,
-        "period": period,
-        "balance": 30,
-        "used": 0,
-        "refunded": 0,
-        "adjusted": 0,
-        "resets_at": period_reset_at(period).isoformat().replace("+00:00", "Z"),
-        "costs": {job_type.value: cost for job_type, cost in JOB_CREDIT_COSTS.items()},
-    }
-
-
-async def test_get_credits_shows_usage(user_client, db_session, test_user):
-    tour = await _tour(db_session, test_user)
-    assert (
-        await user_client.post(f"/api/v1/ai/tours/{tour.id}/connect-spatial")
-    ).status_code == 200
-
-    body = (await user_client.get("/api/v1/ai/credits")).json()
-
-    assert (body["balance"], body["used"]) == (25, 5)
-
-
-async def test_get_credits_for_agent_role(agent_client):
-    body = (await agent_client.get("/api/v1/ai/credits")).json()
-
-    assert (body["tier"], body["monthly_grant"], body["balance"]) == ("agent", 200, 200)
-
-
-async def test_get_credits_requires_authentication(client):
-    response = await client.get("/api/v1/ai/credits")
-
-    assert response.status_code in (401, 403)
 
 
 async def test_burst_limit_returns_429(user_client):

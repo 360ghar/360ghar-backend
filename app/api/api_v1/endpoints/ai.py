@@ -38,9 +38,8 @@ from app.schemas.tour import (
     TourGenerationRequest,
     TourGenerationResponse,
 )
-from app.schemas.tour_credits import TourCreditSummary
 from app.schemas.user import User as UserSchema
-from app.services import tour_ai, tour_credits
+from app.services import tour_ai
 from app.services.tour.delivery import owner_job_result
 from app.services.tour_ai.assembly import enqueue_assembly
 from app.services.tour_media.form_intake import generate_from_private_images
@@ -296,27 +295,6 @@ async def generate_tour_descriptions(
         options=options.model_dump() if options else None,
     )
     return {"job": job}
-
-
-# ====================
-# Tour Credits
-# ====================
-
-
-@router.get("/credits", response_model=TourCreditSummary, summary="Get tour credits")
-async def get_tour_credits(
-    db: AsyncSession = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_active_user),
-):
-    """
-    Get the caller's tour credits for the current UTC month.
-
-    Returns the tier, the monthly grant, the balance, the credits used,
-    refunded and adjusted this month, the time of the next reset, and the
-    cost of each job type. Credits do not roll over to the next month.
-    """
-    summary = await tour_credits.get_credit_summary(db, current_user.id)
-    return TourCreditSummary.model_validate(summary)
 
 
 # ====================

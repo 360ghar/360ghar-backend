@@ -33,8 +33,7 @@ Report and investigate unexpected versions before any schema write.
   protected preview returned to the owner. Never publish a private
   key, signed upload URL or authenticated preview.
 - Reuse the same optional `Idempotency-Key` with unchanged input after a
-  lost response from `POST /ai/tours/generate` with either algorithm or
-  `POST /tours/{tour_id}/floor-plans/{floor_plan_id}/analyze`.
+  lost response from `POST /ai/tours/generate` with either algorithm.
   A new user action gets a new key.
 - Publication reviews the managed media synchronously. An admin
   decision must match the authenticated preview revision. The owner

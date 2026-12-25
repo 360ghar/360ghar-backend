@@ -20,7 +20,6 @@ from . import handlers
 from .background import (
     _run_tour_generation,
     _run_tour_optimization,
-    analyze_floor_plan_ai,
     apply_hotspot_suggestions,
     generate_tour,
     optimize_tour,
@@ -122,7 +121,6 @@ __all__ = [
     "_run_tour_optimization",
     # spatial plan (Daytona sandbox / graph linking)
     "spatial_connect_existing_tour",
-    "analyze_floor_plan_ai",
     # stitch
     "request_scene_stitch",
     "_run_scene_stitch",

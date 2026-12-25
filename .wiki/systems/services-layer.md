@@ -56,7 +56,7 @@ app/services/
 ├── storage/                        # Storage service package
 ├── storage_paths.py                # Upload path generation + sanitization
 ├── tour/                           # Tour service package (+ floorplan_layout.py schematic plan renderer; tours v2 moderation.py, worlds.py, plan_models.py)
-├── tour_ai/                        # Tour AI processing (+ stitch.py panorama stitching, world3d.py skybox-mesh GLB, daytona_service.py sandbox tour generation, spatial.py navigation graph, floor_plan_ai.py; tours v2 jobs.py queue, job_registry.py, handlers.py, world_providers/)
+├── tour_ai/                        # Tour AI processing (+ stitch.py panorama stitching, world3d.py skybox-mesh GLB, daytona_service.py sandbox tour generation, spatial.py navigation graph; tours v2 jobs.py queue, job_registry.py, handlers.py, world_providers/)
 ├── tour_credits/                   # Tours v2: entitlements, monthly grant, credit ledger, job costs
 ├── tour_media/                     # Tours v2: presigned R2 uploads, pano_derive, tiles, DPDP media purge
 ├── tour_reel/

@@ -518,7 +518,7 @@ async def test_abort_preserves_atlas_frames_and_failed_panorama_inputs(
     assert await store.head(store.private_bucket, key)
 
 
-async def test_private_plan_uses_a_clean_owner_copy_and_analysis_receipt(
+async def test_private_plan_uses_a_clean_owner_copy(
     user_client, db_session, test_user, store
 ):
     import io
@@ -550,11 +550,6 @@ async def test_private_plan_uses_a_clean_owner_copy_and_analysis_receipt(
     path = f"{base}/{plan['id']}"
     assert (await user_client.get(path)).json()["image_url"] == url
     assert (await user_client.put(path, json={"image_url": url})).json()["image_url"] == url
-    key_header = {"Idempotency-Key": "check-plan"}
-    first = await user_client.post(path + "/analyze", headers=key_header)
-    assert first.status_code == 202, first.text
-    second = await user_client.post(path + "/analyze", headers=key_header)
-    assert second.status_code == 202 and second.json() == first.json()
     other = await _tour(db_session, test_user)
     response = await user_client.post(f"/api/v1/tours/{other.id}/floor-plans", json=payload)
     assert response.status_code == 404, response.text

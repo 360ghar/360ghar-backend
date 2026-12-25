@@ -233,25 +233,6 @@ async def update_floor_plan(
     return floor_plan
 
 
-async def update_floor_plan_markers(
-    db: AsyncSession,
-    floor_plan_id: str,
-    user_id: int,
-    markers: list[dict],
-    tour_id: str | None = None,
-) -> FloorPlan:
-    """Update only the markers of a floor plan."""
-    floor_plan = await get_floor_plan(db, floor_plan_id, user_id, tour_id=tour_id)
-
-    await _locked_plan(db, floor_plan, user_id)
-    floor_plan.markers = markers
-    await db.commit()
-    await db.refresh(floor_plan)
-
-    logger.info("Floor plan markers updated: %s", floor_plan_id)
-    return floor_plan
-
-
 async def delete_floor_plan(
     db: AsyncSession,
     floor_plan_id: str,

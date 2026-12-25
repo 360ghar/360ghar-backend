@@ -1,9 +1,9 @@
 """API tests for tour worlds and the publish rule (tours v2, Task 8).
 
-Covers the owner routes GET/POST /tours/{id}/worlds and DELETE
-/tours/{id}/worlds/{world_id}, the worlds in the tour detail (owner: all;
-viewer: ready only, no job_id), the publish rule (a ready scene or a ready
-world), and the world status that follows the status of its build job.
+Covers the owner routes GET/POST /tours/{id}/worlds, the worlds in the tour
+detail (owner: all; viewer: ready only, no job_id), the publish rule (a ready
+scene or a ready world), and the world status that follows the status of its
+build job.
 """
 
 from __future__ import annotations
@@ -166,15 +166,6 @@ async def test_worlds_crud_owner_only(act_as, db_session, test_user, test_user_2
     switch(test_user_2)
     assert (await client.get(f"/api/v1/tours/{tour_id}/worlds")).status_code == 404
     assert (await client.post(f"/api/v1/tours/{tour_id}/worlds", json=_body())).status_code == 404
-    assert (await client.delete(f"/api/v1/tours/{tour_id}/worlds/{world['id']}")).status_code == 404
-
-    switch(test_user)
-    deleted = await client.delete(f"/api/v1/tours/{tour_id}/worlds/{world['id']}")
-    assert deleted.status_code == 204, deleted.text
-    again = await client.delete(f"/api/v1/tours/{tour_id}/worlds/{world['id']}")
-    assert again.status_code == 404
-    assert again.json()["error"]["code"] == "WORLD_NOT_FOUND"
-    assert (await client.get(f"/api/v1/tours/{tour_id}/worlds")).json()["items"] == []
 
 
 async def test_world_list_pages_in_creation_order(act_as, db_session, test_user):
@@ -406,22 +397,3 @@ async def test_world_stays_pending_while_its_job_retries(db_session, test_user):
         await db_session.execute(select(TourWorld.status).where(TourWorld.id == world_id))
     ).scalar_one()
     assert status == WorldStatus.pending
-
-
-async def test_delete_world_cancels_its_running_job(act_as, db_session, test_user):
-    client, switch = act_as
-    tour_id = await _tour(db_session, test_user)
-    job_id = await _world_job(db_session, test_user, tour_id, max_attempts=2)
-    world_id = await _world(db_session, tour_id, WorldStatus.pending, job_id=job_id)
-    await db_session.commit()
-    switch(test_user)
-
-    response = await client.delete(f"/api/v1/tours/{tour_id}/worlds/{world_id}")
-
-    assert response.status_code == 204, response.text
-    status = (await db_session.execute(select(AIJob.status).where(AIJob.id == job_id))).scalar_one()
-    assert status == AIJobStatus.cancelled.value
-    gone = (
-        await db_session.execute(select(TourWorld.id).where(TourWorld.id == world_id))
-    ).scalar_one_or_none()
-    assert gone is None

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,24 +98,6 @@ async def create_tour_world(
     """
     world = await world_service.create_world(db, tour_id, current_user.id, body)
     return TourWorld.model_validate(world)
-
-
-@router.delete(
-    "/{tour_id}/worlds/{world_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    response_class=Response,
-    responses={404: {"description": "No such world in the caller's tour (WORLD_NOT_FOUND)."}},
-    summary="Delete a tour world",
-)
-async def delete_tour_world(
-    tour_id: str,
-    world_id: str,
-    db: AsyncSession = Depends(get_db),
-    current_user: UserSchema = Depends(get_current_active_user),
-) -> Response:
-    """Delete a world of the caller's tour. A build job that still runs is cancelled."""
-    await world_service.delete_world(db, tour_id, world_id, current_user.id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

@@ -12,16 +12,6 @@ from app.schemas.custom_domain import normalize_domain
 from app.schemas.pm_expense import ExpenseCreate
 from app.services.property.helpers import derive_furnishing_level
 from app.services.property.keyset import keyset_after
-from app.services.tour_ai.floor_plan_ai import _unit_float
-
-
-def test_unit_float_keeps_zero_and_clamps():
-    assert _unit_float(0, 0.5) == 0.0
-    assert _unit_float(0.0, 0.5) == 0.0
-    assert _unit_float(None, 0.5) == 0.5
-    assert _unit_float("x", 0.5) == 0.5
-    assert _unit_float(1.7, 0.5) == 1.0
-    assert _unit_float(-3, 0.5) == 0.0
 
 
 def test_domain_with_trailing_newline_is_rejected():
@@ -73,7 +63,3 @@ def test_counters_delete_pattern():
     counters.incr("other", 60)
     assert counters.delete_pattern("endpoint_limit:*") == 1
     assert counters.incr("endpoint_limit:x:1", 60) == 1
-
-
-def test_unit_float_survives_huge_ints():
-    assert _unit_float(10**400, 0.5) == 0.5

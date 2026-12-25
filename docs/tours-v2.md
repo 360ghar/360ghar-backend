@@ -20,7 +20,6 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 
 | Method | Path | Access | Result |
 |---|---|---|---|
-| GET | `/ai/credits` | Bearer | `TourCreditSummary` (tier, grant, period, balance, usage, costs) |
 | POST | `/tours/{tour_id}/uploads` | Owner | 201 `TourUploadTicket` (presigned PUT or multipart) |
 | POST | `/tours/{tour_id}/uploads/refresh` | Owner | `TourUploadTicket` for the same multipart upload |
 | POST | `/tours/{tour_id}/uploads/complete` | Owner | `TourUploadResult` |
@@ -33,7 +32,6 @@ tour. Another user's tour (also a published one) and a deleted tour give 404.
 | POST | `/tours/{tour_id}/scene-positions/confirm` | Owner | Confirm selected positions or all estimates |
 | GET | `/tours/{tour_id}/worlds` | Owner | `CursorPage[TourWorld]` |
 | POST | `/tours/{tour_id}/worlds` | Owner | 201 `TourWorld` |
-| DELETE | `/tours/{tour_id}/worlds/{world_id}` | Owner | 204 |
 | GET | `/tours/{tour_id}/plan-model?floor_index=0` | Owner | `PlanModelResponse` |
 | PUT | `/tours/{tour_id}/plan-model` | Owner | `PlanModelResponse` (upsert, sets `verified=false`) |
 | POST | `/tours/{tour_id}/plan-model/confirm?floor_index=0` | Owner | `PlanModelResponse` (`verified=true`) |
@@ -311,7 +309,7 @@ when `app.services.tour_ai` is imported, so the API reads the queue and
 | Job types | Queue | Attempts | Handler timeout |
 |---|---|---|---|
 | `analyze_scenes`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `suggest_tour_hotspots` | cpu | 3 | 3600 s |
-| `analyze_scene`, `generate_description`, `suggest_hotspots`, `analyze_floor_plan` | cpu | 3 | 600 s |
+| `analyze_scene`, `generate_description`, `suggest_hotspots` | cpu | 3 | 600 s |
 | `panorama_stitch` | cpu | 3 | 900 s |
 | `pano_derive` | cpu | 3 | 1800 s |
 | `pano_preprocess` | cpu | 3 | 2400 s |
@@ -595,7 +593,7 @@ Code: [`app/services/tour_credits/`](../app/services/tour_credits/). Tables:
 | `video_to_world` | 100 |
 | `pano_derive`, `pano_preprocess`, `tour_media_purge` | 0 |
 
-`GET /api/v1/ai/credits` returns the costs with the summary.
+`GET /api/v1/admin/tours/entitlements/{user_id}` returns the costs with the summary.
 
 ### Quota error (402)
 
@@ -1406,7 +1404,6 @@ The routes below use the authenticated owner and the `/api/v1/tours/{tour_id}` p
 | Route | Accepted input and effect |
 | --- | --- |
 | POST `/plan-model/parse` | Use a stored plan drawing or RoomPlan JSON. Pass the current floor revision when replacing a plan. Parsing reserves a CPU job and returns the model. Check dimensions, openings and scale before confirmation. |
-| POST `/floor-plans/{floor_plan_id}/analyze` | Match the floor image to rooms with the existing analysis worker. |
 | POST `/builds` | A dollhouse needs the confirmed plan timestamp, style and daylight. Massing needs an anchor, floor count and zero-based selected floor. Draw a local polygon in metres if OpenStreetMap has no footprint. The map job requests nearby buildings and roads together. It prefers an outline that contains the pin. Otherwise it selects the nearest wall within 12 m. Check which building it selected before publishing. Road widths are illustrative. The road mesh is limited to 2,048 segments within 300 m. An owner outline needs no network request. The GLB node extras record the local footprint, selected floor, elevation and level height in metres for placement. The horizontal axes point east and south. A video needs a private key, duration and mode. A drone exterior also needs coordinates. |
 | POST `/staging` | Send a processed scene, style, mode and consent. Inspect the AI-edited alternative and its original before approval. |
 | POST `/atlas` | Use 2 to 12 distinct ordinary photos, consent and draft or restyle mode. Supply a prompt for a restyle. Require a paid account with training disabled. |

@@ -31,7 +31,6 @@ app/services/
 │   ├── background.py      # tour generation, optimization, apply suggestions
 │   ├── daytona_service.py # sandbox-only tour plan generation (Gemini agent in Daytona)
 │   ├── spatial.py         # spatial doorway detection + navigation graph
-│   ├── floor_plan_ai.py   # AI floor plan room detection + scene matching
 │   ├── stitch.py          # cloud panorama stitching for scene frames
 │   ├── panorama.py        # metadata-driven equirect blend + quality metrics (numpy)
 │   └── helpers.py         # retry decorator, image download, scene readiness

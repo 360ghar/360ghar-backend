@@ -8,12 +8,11 @@ from fastapi import APIRouter, Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
-from app.api.api_v1.dependencies.tour_request import TourRequestHeader
 from app.core.database import get_db
 from app.schemas.tour import PlanModelResponse
 from app.schemas.tour_builds import AtlasDraft, Build, BuildReceipt, ParsePlan, Queued, StageRoom
 from app.schemas.user import User as UserSchema
-from app.services.tour_ai import analyze_floor_plan_ai, builds, parse_plan
+from app.services.tour_ai import builds, parse_plan
 
 router = APIRouter()
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -47,23 +46,6 @@ async def parse_tour_plan(
     return PlanModelResponse.model_validate(
         await parse_plan.parse_now(db, tour_id, owner.id, body, idempotency_key=idempotency_key)
     )
-
-
-@router.post(
-    "/{tour_id}/floor-plans/{floor_plan_id}/analyze", response_model=Queued, status_code=202
-)
-async def analyze_tour_plan(
-    tour_id: str,
-    floor_plan_id: str,
-    db: Db,
-    owner: Owner,
-    idempotency_key: TourRequestHeader = None,
-) -> Queued:
-    """Match labelled rooms to scenes in the existing tour."""
-    job = await analyze_floor_plan_ai(
-        db, tour_id, floor_plan_id, owner.id, idempotency_key=idempotency_key
-    )
-    return Queued(job_id=job.id)
 
 
 @router.post("/{tour_id}/atlas", response_model=BuildReceipt, status_code=202)

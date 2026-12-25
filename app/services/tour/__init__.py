@@ -24,7 +24,6 @@ from app.services.tour.floor_plans import (
     get_floor_plan,
     get_floor_plans_page,
     update_floor_plan,
-    update_floor_plan_markers,
 )
 from app.services.tour.helpers import (
     _ensure_scene_ownership,
@@ -106,7 +105,6 @@ __all__ = [
     "get_floor_plan",
     "get_floor_plans_page",
     "update_floor_plan",
-    "update_floor_plan_markers",
     # Analytics
     "get_dashboard_realtime_stats",
     "get_dashboard_stats",

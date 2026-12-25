@@ -1,6 +1,6 @@
 """Tour worlds: the 3D worlds (splat, mesh, dollhouse, massing, exterior) of a tour.
 
-Owner routes list, create and delete worlds. The tour detail shows every
+Owner routes list and create worlds. The tour detail shows every
 world to the owner and only ``ready`` worlds to viewers (``tours.py``). A
 world that a build job makes (``world_providers``) is ``pending`` until the
 job ends; ``tour_ai.jobs._on_job_terminal`` sets it ``failed`` when the job
@@ -22,18 +22,16 @@ import re
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictException, NotFoundException, ValidationException
+from app.core.exceptions import ConflictException, ValidationException
 from app.core.logging import get_logger
-from app.models.enums import AIJobStatus, WorldStatus
+from app.models.enums import WorldStatus
 from app.models.tour_v2 import TourWorld
-from app.models.tours import AIJob
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 from app.schemas.tour import TourWorldCreate
 from app.services.tour.helpers import get_owned_live_tour
-from app.services.tour_ai.jobs import cancel_ai_job
 
 logger = get_logger(__name__)
 
@@ -43,8 +41,6 @@ MAX_WORLDS_PER_TOUR = 50
 # least what the purge guard matches with LIKE '%t/{prefix}/%' and '%/tours/{id}/%'.
 _R2_PREFIX_IN_URL = re.compile(r"(?=t/([0-9a-f]{24})/)")
 _TOUR_FOLDER_IN_URL = re.compile(r"(?=/tours/([0-9A-Za-z-]{1,36})/)")
-
-_ACTIVE_JOB_STATUSES = (AIJobStatus.pending.value, AIJobStatus.processing.value)
 
 
 def foreign_storage_ref(url: str, *, tour_id: str, storage_prefix: str | None) -> str | None:
@@ -56,10 +52,6 @@ def foreign_storage_ref(url: str, *, tour_id: str, storage_prefix: str | None) -
         if folder != tour_id:
             return f"/tours/{folder}/"
     return None
-
-
-def _world_not_found() -> NotFoundException:
-    return NotFoundException(detail="World not found", error_code="WORLD_NOT_FOUND")
 
 
 async def list_worlds_page(
@@ -149,43 +141,6 @@ async def create_world(
     return world
 
 
-async def delete_world(db: AsyncSession, tour_id: str, world_id: str, user_id: int) -> None:
-    """Delete a world of the caller's tour, and commit.
-
-    When the world's build job is still pending or processing, the job is
-    cancelled first (its credits come back; a GPU job is stopped). The world's
-    files in R2 stay until the tour purge deletes the tour prefix.
-    """
-    await get_owned_live_tour(db, tour_id, user_id)
-    job_id = (
-        await db.execute(
-            select(TourWorld.job_id).where(TourWorld.id == world_id, TourWorld.tour_id == tour_id)
-        )
-    ).one_or_none()
-    if job_id is None:
-        raise _world_not_found()
-
-    if job_id[0] is not None:
-        status = (
-            await db.execute(select(AIJob.status).where(AIJob.id == job_id[0]))
-        ).scalar_one_or_none()
-        if status in _ACTIVE_JOB_STATUSES:
-            # cancel_ai_job commits (or rolls back) itself; this session has no pending writes.
-            try:
-                await cancel_ai_job(db, job_id[0], user_id)
-            except NotFoundException:
-                logger.warning("Build job %s of world %s is not the caller's", job_id[0], world_id)
-
-    from app.services.tour.publication import invalidate_media
-
-    await invalidate_media(db, tour_id)
-    await db.execute(
-        delete(TourWorld).where(TourWorld.id == world_id, TourWorld.tour_id == tour_id)
-    )
-    await db.commit()
-    logger.info("World %s deleted from tour %s", world_id, tour_id)
-
-
 async def list_tour_worlds(
     db: AsyncSession, tour_id: str, *, ready_only: bool = False
 ) -> list[TourWorld]:
@@ -210,7 +165,6 @@ async def ready_world_exists(db: AsyncSession, tour_id: str) -> bool:
 __all__ = [
     "MAX_WORLDS_PER_TOUR",
     "create_world",
-    "delete_world",
     "foreign_storage_ref",
     "list_tour_worlds",
     "list_worlds_page",

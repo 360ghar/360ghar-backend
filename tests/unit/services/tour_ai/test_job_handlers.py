@@ -34,7 +34,6 @@ from app.services.tour_ai.jobs import update_job_status
 TOUR_AI_DIR = Path(background.__file__).parent
 _IMG = "https://res.cloudinary.com/demo/image/upload/room.jpg"
 _IMG_2 = "https://res.cloudinary.com/demo/image/upload/kitchen.jpg"
-_PLAN_IMG = "https://res.cloudinary.com/demo/image/upload/plan.png"
 FRAME_URLS = ["https://res.cloudinary.com/demo/f1.jpg", "https://res.cloudinary.com/demo/f2.jpg"]
 
 # The contract of this task: each legacy job type runs this runner.
@@ -46,7 +45,6 @@ EXPECTED_RUNNERS: dict[AIJobType, tuple[ModuleType, str]] = {
     AIJobType.generate_tour: (background, "_run_tour_generation"),
     AIJobType.optimize_tour: (background, "_run_tour_optimization"),
     AIJobType.spatial_connect: (background, "_run_spatial_connect"),
-    AIJobType.analyze_floor_plan: (background, "_run_floor_plan_analysis"),
     AIJobType.suggest_hotspots: (hotspot_suggestions, "_run_hotspot_suggestions"),
     AIJobType.suggest_tour_hotspots: (hotspot_suggestions, "_run_tour_hotspot_suggestions"),
     AIJobType.panorama_stitch: (stitch, "_run_scene_stitch"),
@@ -147,7 +145,7 @@ def test_no_in_process_background_tasks():
 # ---------------------------------------------------------------------------
 
 
-async def _tour_with_scenes(db_session, user) -> tuple[Tour, list[Scene], FloorPlan]:
+async def _tour_with_scenes(db_session, user) -> tuple[Tour, list[Scene]]:
     tour = Tour(
         id=str(uuid.uuid4()),
         user_id=user.id,
@@ -162,10 +160,8 @@ async def _tour_with_scenes(db_session, user) -> tuple[Tour, list[Scene], FloorP
         for index, url in enumerate((_IMG, _IMG_2))
     ]
     db_session.add_all(scenes)
-    plan = FloorPlan(id=str(uuid.uuid4()), tour_id=tour.id, name="Ground", image_url=_PLAN_IMG)
-    db_session.add(plan)
     await db_session.flush()
-    return tour, scenes, plan
+    return tour, scenes
 
 
 async def _stored_job(db_session, job_id: str) -> AIJob:
@@ -226,28 +222,28 @@ _OPTIMIZE_OPTIONS = {"update_titles": True, "spatial": False}
 ENQUEUE_CASES: list[tuple[AIJobType, EnqueueCall, PayloadOf, bool, bool]] = [
     (
         AIJobType.analyze_scene,
-        lambda db, user, tour, scenes, plan: scene_analysis.analyze_scene(
+        lambda db, user, tour, scenes: scene_analysis.analyze_scene(
             db, scenes[0].id, user.id
         ),
-        lambda user, tour, scenes, plan: {"scene_id": scenes[0].id, "image_url": _IMG},
+        lambda user, tour, scenes: {"scene_id": scenes[0].id, "image_url": _IMG},
         False,
         True,
     ),
     (
         AIJobType.analyze_scenes,
-        lambda db, user, tour, scenes, plan: scene_analysis.analyze_tour_scenes(
+        lambda db, user, tour, scenes: scene_analysis.analyze_tour_scenes(
             db, tour.id, user.id
         ),
-        lambda user, tour, scenes, plan: {"tour_id": tour.id},
+        lambda user, tour, scenes: {"tour_id": tour.id},
         True,
         False,
     ),
     (
         AIJobType.generate_description,
-        lambda db, user, tour, scenes, plan: scene_analysis.generate_scene_description(
+        lambda db, user, tour, scenes: scene_analysis.generate_scene_description(
             db, scenes[0].id, user.id, dict(_DESCRIPTION_OPTIONS)
         ),
-        lambda user, tour, scenes, plan: {
+        lambda user, tour, scenes: {
             "scene_id": scenes[0].id,
             "image_url": _IMG,
             "options": _DESCRIPTION_OPTIONS,
@@ -257,37 +253,37 @@ ENQUEUE_CASES: list[tuple[AIJobType, EnqueueCall, PayloadOf, bool, bool]] = [
     ),
     (
         AIJobType.generate_descriptions,
-        lambda db, user, tour, scenes, plan: scene_analysis.generate_tour_descriptions(
+        lambda db, user, tour, scenes: scene_analysis.generate_tour_descriptions(
             db, tour.id, user.id, None
         ),
-        lambda user, tour, scenes, plan: {"tour_id": tour.id, "options": {}},
+        lambda user, tour, scenes: {"tour_id": tour.id, "options": {}},
         True,
         False,
     ),
     (
         AIJobType.suggest_hotspots,
-        lambda db, user, tour, scenes, plan: hotspot_suggestions.suggest_scene_hotspots(
+        lambda db, user, tour, scenes: hotspot_suggestions.suggest_scene_hotspots(
             db, scenes[1].id, user.id
         ),
-        lambda user, tour, scenes, plan: {"scene_id": scenes[1].id, "tour_id": tour.id},
+        lambda user, tour, scenes: {"scene_id": scenes[1].id, "tour_id": tour.id},
         False,
         True,
     ),
     (
         AIJobType.suggest_tour_hotspots,
-        lambda db, user, tour, scenes, plan: hotspot_suggestions.suggest_tour_hotspots(
+        lambda db, user, tour, scenes: hotspot_suggestions.suggest_tour_hotspots(
             db, tour.id, user.id
         ),
-        lambda user, tour, scenes, plan: {"tour_id": tour.id},
+        lambda user, tour, scenes: {"tour_id": tour.id},
         True,
         False,
     ),
     (
         AIJobType.optimize_tour,
-        lambda db, user, tour, scenes, plan: background.optimize_tour(
+        lambda db, user, tour, scenes: background.optimize_tour(
             db, tour.id, user.id, dict(_OPTIMIZE_OPTIONS)
         ),
-        lambda user, tour, scenes, plan: {
+        lambda user, tour, scenes: {
             "tour_id": tour.id,
             "user_id": user.id,
             "options": _OPTIMIZE_OPTIONS,
@@ -297,30 +293,16 @@ ENQUEUE_CASES: list[tuple[AIJobType, EnqueueCall, PayloadOf, bool, bool]] = [
     ),
     (
         AIJobType.spatial_connect,
-        lambda db, user, tour, scenes, plan: background.spatial_connect_existing_tour(
+        lambda db, user, tour, scenes: background.spatial_connect_existing_tour(
             db, tour.id, user.id
         ),
-        lambda user, tour, scenes, plan: {"tour_id": tour.id, "user_id": user.id},
-        True,
-        False,
-    ),
-    (
-        AIJobType.analyze_floor_plan,
-        lambda db, user, tour, scenes, plan: background.analyze_floor_plan_ai(
-            db, tour.id, plan.id, user.id
-        ),
-        lambda user, tour, scenes, plan: {
-            "tour_id": tour.id,
-            "floor_plan_id": plan.id,
-            "image_url": _PLAN_IMG,
-            "user_id": user.id,
-        },
+        lambda user, tour, scenes: {"tour_id": tour.id, "user_id": user.id},
         True,
         False,
     ),
     (
         AIJobType.panorama_stitch,
-        lambda db, user, tour, scenes, plan: stitch.request_scene_stitch(
+        lambda db, user, tour, scenes: stitch.request_scene_stitch(
             db,
             user.id,
             tour.id,
@@ -329,7 +311,7 @@ ENQUEUE_CASES: list[tuple[AIJobType, EnqueueCall, PayloadOf, bool, bool]] = [
             frames=[{"url": FRAME_URLS[0], "yaw": 10.5}, {"url": FRAME_URLS[1], "yaw": 46.5}],
             camera_profile={"horizontal_fov": 55.0, "vertical_fov": 69.0},
         ),
-        lambda user, tour, scenes, plan: {
+        lambda user, tour, scenes: {
             "tour_id": tour.id,
             "scene_id": scenes[0].id,
             "user_id": user.id,
@@ -351,15 +333,15 @@ ENQUEUE_CASES: list[tuple[AIJobType, EnqueueCall, PayloadOf, bool, bool]] = [
 async def test_service_enqueues_the_runner_payload(
     db_session, test_user, job_type, call, payload_of, has_tour, has_scene
 ):
-    tour, scenes, plan = await _tour_with_scenes(db_session, test_user)
+    tour, scenes = await _tour_with_scenes(db_session, test_user)
 
-    job = await call(db_session, test_user, tour, scenes, plan)
+    job = await call(db_session, test_user, tour, scenes)
 
     stored = await _stored_job(db_session, job.id)
     assert stored.job_type == job_type.value
     assert stored.status == AIJobStatus.pending.value
     assert stored.user_id == test_user.id
-    assert stored.payload == payload_of(test_user, tour, scenes, plan)
+    assert stored.payload == payload_of(test_user, tour, scenes)
     assert (stored.tour_id == tour.id) is has_tour
     assert (stored.scene_id is not None) is has_scene
     _assert_payload_fits_runner(stored)
