@@ -271,7 +271,6 @@ pytest_plugins = [
     "tests.fixtures.auth",
     "tests.fixtures.mocks",
     "tests.fixtures.data",
-    "tests.fixtures.common",
     "tests.fixtures.content",
 ]
 

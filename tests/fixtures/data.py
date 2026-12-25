@@ -27,10 +27,9 @@ from app.models.enums import (
 from app.models.pm_finance import RentCharge
 from app.models.pm_leases import Lease
 from app.models.pm_maintenance import MaintenanceRequest
-from app.models.properties import Amenity, Property
+from app.models.properties import Property
 from app.models.users import User
 from tests.fixtures.factories import (
-    AmenityFactory,
     BookingFactory,
     PropertyFactory,
     UserFactory,
@@ -385,98 +384,10 @@ async def test_bookings(
 # Amenity Fixtures
 # =============================================================================
 
-@pytest_asyncio.fixture
-async def test_amenities(db_session) -> list[Amenity]:
-    """
-    Create a set of common amenities.
-
-    Returns:
-        List of 10 amenities
-    """
-    amenities = []
-    amenity_data = [
-        ("Swimming Pool", "pool", "recreation"),
-        ("Gym", "fitness", "recreation"),
-        ("Parking", "car", "convenience"),
-        ("24x7 Security", "shield", "safety"),
-        ("Garden", "leaf", "recreation"),
-        ("Club House", "home", "recreation"),
-        ("Power Backup", "bolt", "convenience"),
-        ("Lift", "elevator", "convenience"),
-        ("Wi-Fi", "wifi", "convenience"),
-        ("Air Conditioning", "snowflake", "convenience"),
-    ]
-
-    for title, icon, category in amenity_data:
-        amenity = await AmenityFactory.create(
-            db_session,
-            title=title,
-            icon=icon,
-            category=category,
-        )
-        amenities.append(amenity)
-
-    return amenities
-
 
 # =============================================================================
 # Complete Scenario Fixtures
 # =============================================================================
-
-@pytest_asyncio.fixture
-async def property_with_bookings(
-    db_session,
-    test_user,
-    test_user_2,
-) -> dict:
-    """
-    Create a complete scenario with property and multiple bookings.
-
-    Returns:
-        Dict with 'property', 'owner', 'guest', and 'bookings'
-    """
-    # Create property
-    property_obj = await PropertyFactory.create(
-        db_session,
-        owner=test_user,
-        title="Beachside Villa",
-        purpose=PropertyPurpose.short_stay,
-        daily_rate=Decimal("5000"),
-    )
-
-    # Create bookings by different user
-    bookings = []
-
-    # Upcoming booking
-    bookings.append(
-        await BookingFactory.create(
-            db_session,
-            user=test_user_2,
-            property_obj=property_obj,
-            check_in_date=datetime.now(timezone.utc) + timedelta(days=5),
-            check_out_date=datetime.now(timezone.utc) + timedelta(days=8),
-            booking_status=BookingStatus.confirmed,
-        )
-    )
-
-    # Past booking
-    bookings.append(
-        await BookingFactory.create(
-            db_session,
-            user=test_user_2,
-            property_obj=property_obj,
-            check_in_date=datetime.now(timezone.utc) - timedelta(days=10),
-            check_out_date=datetime.now(timezone.utc) - timedelta(days=7),
-            booking_status=BookingStatus.completed,
-        )
-    )
-
-    return {
-        "property": property_obj,
-        "owner": test_user,
-        "guest": test_user_2,
-        "bookings": bookings,
-    }
 
 
 # =============================================================================
@@ -597,79 +508,6 @@ async def test_rent_charge(
 
 
 @pytest_asyncio.fixture
-async def test_rent_charges(
-    db_session,
-    test_user,
-    test_tenant_user,
-    test_managed_property,
-    test_active_lease,
-) -> list[RentCharge]:
-    """
-    Create multiple rent charges for testing history.
-
-    Returns:
-        List of RentCharge objects spanning 3 months
-    """
-    charges = []
-    today = date.today()
-
-    for i in range(3):
-        billing_month = (today - timedelta(days=30 * i)).replace(day=1)
-        charge = RentCharge(
-            lease_id=test_active_lease.id,
-            property_id=test_managed_property.id,
-            owner_id=test_user.id,
-            tenant_user_id=test_tenant_user.id,
-            billing_month=billing_month,
-            period_start=billing_month,
-            period_end=(billing_month + timedelta(days=32)).replace(day=1) - timedelta(days=1),
-            due_date=billing_month.replace(day=5),
-            amount_due=50000.0,
-            status=RentChargeStatus.paid if i > 0 else RentChargeStatus.pending,
-        )
-        db_session.add(charge)
-        await db_session.flush()
-        await db_session.refresh(charge)
-        charges.append(charge)
-
-    return charges
-
-
-@pytest_asyncio.fixture
-async def test_overdue_rent_charge(
-    db_session,
-    test_user,
-    test_tenant_user,
-    test_managed_property,
-    test_active_lease,
-) -> RentCharge:
-    """
-    Create an overdue rent charge for testing late fees.
-
-    Returns:
-        RentCharge that is past due
-    """
-    today = date.today()
-    billing_month = (today - timedelta(days=45)).replace(day=1)
-    charge = RentCharge(
-        lease_id=test_active_lease.id,
-        property_id=test_managed_property.id,
-        owner_id=test_user.id,
-        tenant_user_id=test_tenant_user.id,
-        billing_month=billing_month,
-        period_start=billing_month,
-        period_end=(billing_month + timedelta(days=32)).replace(day=1) - timedelta(days=1),
-        due_date=billing_month.replace(day=5),
-        amount_due=50000.0,
-        status=RentChargeStatus.overdue,
-    )
-    db_session.add(charge)
-    await db_session.flush()
-    await db_session.refresh(charge)
-    return charge
-
-
-@pytest_asyncio.fixture
 async def test_maintenance_request(
     db_session,
     test_user,
@@ -698,47 +536,6 @@ async def test_maintenance_request(
     await db_session.flush()
     await db_session.refresh(request)
     return request
-
-
-@pytest_asyncio.fixture
-async def test_maintenance_requests(
-    db_session,
-    test_user,
-    test_tenant_user,
-    test_managed_property,
-    test_active_lease,
-) -> list[MaintenanceRequest]:
-    """
-    Create multiple maintenance requests with different statuses.
-
-    Returns:
-        List of MaintenanceRequest objects
-    """
-    requests = []
-    categories = [
-        (MaintenanceCategory.plumbing, MaintenanceUrgency.medium, "Leaky faucet", MaintenanceRequestStatus.open),
-        (MaintenanceCategory.electrical, MaintenanceUrgency.high, "Broken socket", MaintenanceRequestStatus.in_review),
-        (MaintenanceCategory.hvac, MaintenanceUrgency.low, "AC servicing", MaintenanceRequestStatus.resolved),
-    ]
-
-    for cat, urg, title, status in categories:
-        request = MaintenanceRequest(
-            property_id=test_managed_property.id,
-            lease_id=test_active_lease.id,
-            owner_id=test_user.id,
-            tenant_user_id=test_tenant_user.id,
-            category=cat,
-            urgency=urg,
-            title=title,
-            description=f"Description for {title}",
-            request_status=status,
-        )
-        db_session.add(request)
-        await db_session.flush()
-        await db_session.refresh(request)
-        requests.append(request)
-
-    return requests
 
 
 # =============================================================================

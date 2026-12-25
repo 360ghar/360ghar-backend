@@ -138,33 +138,6 @@ def make_property(
 # ---------------------------------------------------------------------------
 
 
-def make_booking(
-    booking_id: int = 1,
-    property_id: int = 1,
-    user_id: int = 10,
-    status: str = "confirmed",
-    check_in: str = "2026-07-01",
-    check_out: str = "2026-07-05",
-    guests: int = 2,
-) -> SimpleNamespace:
-    """Create a mock booking object."""
-    return SimpleNamespace(
-        id=booking_id,
-        property_id=property_id,
-        user_id=user_id,
-        booking_status=status,
-        check_in_date=check_in,
-        check_out_date=check_out,
-        guests=guests,
-        special_requests=None,
-        base_amount=8000,
-        tax_amount=1440,
-        total_amount=9440,
-        created_at=datetime.now(timezone.utc),
-        property=make_property(property_id=property_id),
-    )
-
-
 # ---------------------------------------------------------------------------
 # Lease factory
 # ---------------------------------------------------------------------------
@@ -316,9 +289,3 @@ def admin() -> SimpleNamespace:
 def property_obj() -> SimpleNamespace:
     """Provide a mock property."""
     return make_property()
-
-
-@pytest.fixture
-def booking_obj() -> SimpleNamespace:
-    """Provide a mock booking."""
-    return make_booking()
