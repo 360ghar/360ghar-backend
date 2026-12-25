@@ -6,7 +6,7 @@ verify that each function:
 - Validates category / priority before creating a request
 - Enforces the active-lease tenant guard (FORBIDDEN when none)
 - Serializes requests via ``serialize_maintenance_request``
-- Builds status filters (status updates: tests/unit/mcp/test_maintenance_status_service.py)
+- Builds status filters, and moves a request between statuses
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from sqlalchemy import select
 
+from app.core.exceptions import BadRequestException
 from app.mcp.tool_ops import maintenance as maint_tool_ops
 from app.mcp.utils import serialize_maintenance_request
 from app.models.enums import MaintenanceRequestStatus, WorkOrderStatus
@@ -275,3 +276,36 @@ async def test_each_request_is_in_the_one_filter_its_label_names(
         ):
             found[row_id].append(status)
     assert found == {row_id: [status] for row_id, status in label.items()}
+
+
+async def test_a_status_change_shows_the_new_label_or_changes_nothing(
+    db_session, test_maintenance_request, test_user
+) -> None:
+    """Every request status, work order status and new label. A closed request never moves."""
+    row = test_maintenance_request
+    now = datetime.now(UTC)
+    state = ("request_status", "work_order_status", "scheduled_for", "completed_at")
+    for request, work, label in product(
+        MaintenanceRequestStatus, (None, *WorkOrderStatus), maint_tool_ops._STATUS_LABEL_STATES
+    ):
+        before = (request, work, now, now)
+        for name, value in zip(state, before, strict=True):
+            setattr(row, name, value)
+        await db_session.flush()
+        try:
+            await maint_tool_ops.update_maintenance_status(
+                db_session,
+                actor=test_user,
+                request_id=row.id,
+                status=label,
+                scheduled_date=now if label == "scheduled" else None,
+            )
+        except BadRequestException:
+            assert tuple(getattr(row, name) for name in state) == before
+            continue
+        assert request != MaintenanceRequestStatus.closed or label == "cancelled"
+        # A visit date outranks work in progress in the label.
+        shown = "scheduled" if label == "in_progress" else label
+        assert serialize_maintenance_request(row)["status"] == shown, before
+        if label == "open":
+            assert (row.work_order_status, row.scheduled_for, row.completed_at) == (None,) * 3

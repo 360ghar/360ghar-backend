@@ -146,8 +146,8 @@ async def update_maintenance_status(
     ``PATCH /pm/maintenance/requests/{id}`` and calls
     ``services.pm_maintenance.update_maintenance_request``, so the caller's rights and the
     request and work order transition rules are the REST rules. ``open`` clears the
-    schedule and the completion time. ``completed`` sets the completion time once. Notes
-    are appended. Flushes only; the caller commits.
+    schedule. ``completed`` sets the completion time once; ``open``, ``scheduled`` and
+    ``in_progress`` clear it. Notes are appended. Flushes only; the caller commits.
 
     Raises ValueError for an unknown label or a bad ``scheduled_date``, NotFoundException
     for an unknown request, InsufficientPermissionsError when the caller may not update it,
@@ -165,7 +165,9 @@ async def update_maintenance_status(
     if states[1] is not None:
         fields["work_order_status"] = states[1]
     if status_norm == "open":
-        fields.update(scheduled_for=None, completed_at=None)
+        fields["scheduled_for"] = None
+    if status_norm in ("open", "scheduled", "in_progress"):
+        fields["completed_at"] = None
     elif status_norm == "completed" and request.completed_at is None:
         fields["completed_at"] = utc_now()
     scheduled_for = _parse_scheduled(scheduled_date)
