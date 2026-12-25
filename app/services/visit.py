@@ -142,6 +142,9 @@ async def _ensure_no_visit_conflict(
     visits for *different* properties, and an agent may show the same property
     to multiple users at the same time.
     """
+    # One check at a time per user: two requests at once would both find no conflict.
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+
     # With fixed duration D and buffer B, two visits overlap precisely when
     # their start times differ by less than D + B. Equality is allowed.
     radius = timedelta(
@@ -335,6 +338,11 @@ _VALID_STATUS_TRANSITIONS: dict[VisitStatus, set[VisitStatus]] = {
 }
 
 
+async def _lock_visit(db: AsyncSession, visit_id: int) -> Visit | None:
+    """Read the current status, even if the route loaded this row earlier, and keep it."""
+    return await db.get(Visit, visit_id, with_for_update=True, populate_existing=True)
+
+
 async def update_visit(db: AsyncSession, visit_id: int, visit_update: VisitUpdate):
     """Update a visit.
 
@@ -342,9 +350,7 @@ async def update_visit(db: AsyncSession, visit_id: int, visit_update: VisitUpdat
     and cannot be changed, and only pre-defined transitions are allowed from
     active states.
     """
-    stmt = select(Visit).where(Visit.id == visit_id)
-    result = await db.execute(stmt)
-    visit = result.scalar_one_or_none()
+    visit = await _lock_visit(db, visit_id)
 
     if not visit:
         return None
@@ -419,9 +425,7 @@ async def cancel_visit(db: AsyncSession, visit_id: int, reason: str):
     Returns:
         Visit | None: Updated visit on success, None on failure/not found.
     """
-    stmt = select(Visit).where(Visit.id == visit_id)
-    result = await db.execute(stmt)
-    visit = result.scalar_one_or_none()
+    visit = await _lock_visit(db, visit_id)
 
     if not visit:
         return None
@@ -449,9 +453,7 @@ async def reschedule_visit(db: AsyncSession, visit_id: int, new_date: datetime, 
     Returns:
         Visit | None: Updated visit on success, None on failure/not found.
     """
-    stmt = select(Visit).where(Visit.id == visit_id)
-    result = await db.execute(stmt)
-    visit = result.scalar_one_or_none()
+    visit = await _lock_visit(db, visit_id)
 
     if not visit:
         return None
@@ -497,9 +499,7 @@ async def mark_visit_completed(db: AsyncSession, visit_id: int, notes: str | Non
         True on success, False if the visit was not found or is in an
         invalid state.
     """
-    stmt = select(Visit).where(Visit.id == visit_id)
-    result = await db.execute(stmt)
-    visit = result.scalar_one_or_none()
+    visit = await _lock_visit(db, visit_id)
 
     if not visit:
         return False
