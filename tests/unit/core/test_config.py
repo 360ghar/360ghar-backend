@@ -238,8 +238,6 @@ class TestSettings:
 
         rendered = repr(settings)
         dumped = settings.model_dump()
-        safe_dumped = settings.safe_dump()
-        redacted_dumped = settings.model_dump_redacted()
         raw_dumped = settings.model_dump(redact_secrets=False)
 
         for secret in (
@@ -252,8 +250,6 @@ class TestSettings:
         ):
             assert secret not in rendered
             assert secret not in str(dumped)
-            assert secret not in str(safe_dumped)
-            assert secret not in str(redacted_dumped)
 
         assert Settings.REDACTED_SECRET_VALUE in rendered
         assert dumped["DATABASE_URL"] == Settings.REDACTED_SECRET_VALUE
@@ -263,8 +259,6 @@ class TestSettings:
         assert dumped["GOOGLE_API_KEY"] == Settings.REDACTED_SECRET_VALUE
         assert dumped["ATLAS_API_KEY"] == Settings.REDACTED_SECRET_VALUE
         assert dumped["SUPABASE_PUBLISHABLE_KEY"] == "sb_publishable_test"
-        assert safe_dumped == dumped
-        assert redacted_dumped == dumped
         assert raw_dumped["SECRET_KEY"] == "jwt-secret"
 
     def test_cors_origins_includes_localhost(self):

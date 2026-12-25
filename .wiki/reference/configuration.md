@@ -68,7 +68,7 @@ Active contributors: Saksham, Ravi
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to the FCM service account JSON. |
 | `ENABLE_NOTIF_SCHEDULER` | Whether to register the notification scheduler job. |
 | `NOTIF_SCHED_TZ` | Timezone for notification scheduling (default `Asia/Kolkata`). |
-| `EMAIL_SENDER_ADDRESS`, `EMAIL_SENDER_NAME`, `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` | SMTP relay config. |
+| `EMAIL_SENDER_ADDRESS`, `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` | SMTP relay config. |
 | `SMS_PROVIDER_API_URL`, `SMS_PROVIDER_API_KEY`, `SMS_SENDER_ID` | SMS gateway config (sender ID defaults to `360GHAR`). |
 
 ## Vector search
@@ -97,7 +97,7 @@ Active contributors: Saksham, Ravi
 | Variable | Purpose |
 |---|---|
 | `ENVIRONMENT` | `development`, `production`, or `test`. Drives logging format, HSTS, CSP, sample rates. |
-| `SECRET_KEY`, `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES` | App-level secret and JWT config (informational - Supabase controls actual token expiry). |
+| `SECRET_KEY` | App-level secret. With `ENVIRONMENT=production`, startup refuses the default value. |
 | `PUBLIC_BASE_URL` | Public API URL for OAuth metadata, MCP resource URIs, share previews. Required in production. |
 | `PUBLIC_APP_URL` | Frontend URL for share previews. |
 | `COMPANY_CONTACT_NUMBER` | Company phone shown as a listing contact to viewers who are not the owner or an admin, when the listing has no assigned agent. Unset means no fallback contact. |

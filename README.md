@@ -343,10 +343,7 @@ SUPABASE_PUBLISHABLE_KEY=your_publishable_key
 SUPABASE_SECRET_KEY=your_service_role_key
 # Storage uses Cloudinary (configured via CLOUDINARY_* env vars)
 
-# JWT Configuration
-SECRET_KEY=your_jwt_secret_key
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
+SECRET_KEY=your_secret_key
 
 # Optional Services
 REDIS_URL=redis://localhost:6379

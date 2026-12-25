@@ -59,12 +59,8 @@ class Settings(BaseSettings):
             "MODAL_TOKEN_ID",
             "MODAL_TOKEN_SECRET",
             "PERPLEXITY_API_KEY",
-            "PEXELS_API_KEY",
-            "PIXABAY_API_KEY",
             "R2_ACCESS_KEY_ID",
             "R2_SECRET_ACCESS_KEY",
-            "RAZORPAY_SECRET",
-            "RAZORPAY_WEBHOOK_SECRET",
             "REDIS_URL",
             "SENTRY_DSN",
             "SERPAPI_API_KEY",
@@ -72,7 +68,6 @@ class Settings(BaseSettings):
             "SUPABASE_SECRET_KEY",
             "SUPABASE_WEBHOOK_SECRET",
             "SECRET_KEY",
-            "VALID_API_KEYS",
         }
     )
     REDACTED_SECRET_VALUE: ClassVar[str] = "********"
@@ -80,8 +75,6 @@ class Settings(BaseSettings):
     # ── Core ────────────────────────────────────────────────────────────────────
     API_V1_STR: str = "/api/v1"
     SECRET_KEY: str = "change-me-in-production"
-    ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     APP_VERSION: str = "2.0.0"
     ENVIRONMENT: str = "development"
     # Optional restrictions on the new CRM surface, keyed by internal admin id.
@@ -100,7 +93,6 @@ class Settings(BaseSettings):
     SENTRY_ENABLE_SQLALCHEMY_TRACING: bool = False
     SENTRY_TRACES_SAMPLE_RATE: float | None = None
     ENABLE_SENTRY_TEST_ENDPOINT: bool = False
-    VALID_API_KEYS: str = ""  # API keys for middleware (comma-separated)
 
     # ── Serverless ──────────────────────────────────────────────────────────────
     SERVERLESS_ENABLED: bool = (
@@ -259,10 +251,6 @@ class Settings(BaseSettings):
     # Services may still call ``apply_statement_timeout`` for a tighter
     # per-transaction override after they begin work.
     DB_READ_STATEMENT_TIMEOUT_MS: int = 8000
-    # Seconds uvicorn waits for in-flight requests after SIGTERM before
-    # forcing exit. Keeps engine.dispose() reachable on Railway redeploy
-    # instead of waiting forever on SSE/WebSocket clients.
-    UVICORN_GRACEFUL_SHUTDOWN_S: int = 20
 
     @property
     def ASYNC_DATABASE_URL(self) -> str:
@@ -433,9 +421,6 @@ class Settings(BaseSettings):
     # SerpAPI (Google Images search for blog)
     SERPAPI_API_KEY: str | None = None
     SERPAPI_SEARCH_ENDPOINT: str = "https://serpapi.com/search.json"
-    # Image APIs (blog cover image acquisition)
-    PIXABAY_API_KEY: str | None = None
-    PEXELS_API_KEY: str | None = None
 
     # ── Blog Auto-Publish ────────────────────────────────────────────────────────
     AUTO_BLOG_ENABLED: bool = False
@@ -457,7 +442,6 @@ class Settings(BaseSettings):
     NOTIF_SCHED_TZ: str = "Asia/Kolkata"
     # Email
     EMAIL_SENDER_ADDRESS: str | None = None
-    EMAIL_SENDER_NAME: str | None = None
     EMAIL_SMTP_HOST: str | None = None
     EMAIL_SMTP_PORT: int = 587
     EMAIL_SMTP_USERNAME: str | None = None
@@ -510,24 +494,13 @@ class Settings(BaseSettings):
     GST_RATE: float = 0.18  # 18% GST for booking tax calculation
     SERVICE_CHARGE_RATE: float = 0.05  # 5% service charge for bookings
 
-    # ── Razorpay (payments) ────────────────────────────────────────────────────
-    RAZORPAY_KEY_ID: str | None = None
-    RAZORPAY_SECRET: str | None = None
-    RAZORPAY_WEBHOOK_SECRET: str | None = None
-    RAZORPAY_CURRENCY: str = "INR"
-
     # ── Data Hub ────────────────────────────────────────────────────────────────
     DATA_HUB_ENABLED: bool = True
     GOOGLE_PLACES_API_KEY: str | None = None
     GOOGLE_PLACES_MAX_DAILY_CALLS: int = 1000
     NEIGHBOURHOOD_SCORE_RADIUS_M: int = 1500
-    NEIGHBOURHOOD_SCORE_STALE_DAYS: int = 30
     STALE_LISTING_PAUSE_DAYS: int = 60  # auto-pause flatmate listings not updated in this many days
     JAMABANDI_CACHE_TTL_DAYS: int = 7
-    # Haryana stamp duty rates (as percentages for display, not computation)
-    STAMP_DUTY_RATE_MALE: float = 7.0
-    STAMP_DUTY_RATE_FEMALE: float = 5.0
-    STAMP_DUTY_RATE_JOINT: float = 6.0
 
     # ── Deep Links / App Links / Universal Links ────────────────────────────────
     # Centralised, backend-driven deep linking for all 360Ghar apps. Replaces the
@@ -603,13 +576,6 @@ class Settings(BaseSettings):
         if not redact_secrets:
             return data
         return self._redact_mapping(data)
-
-    def model_dump_redacted(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        kwargs.pop("redact_secrets", None)
-        return self.model_dump(*args, redact_secrets=True, **kwargs)
-
-    def safe_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return self.model_dump_redacted(*args, **kwargs)
 
     @classmethod
     def _redact_mapping(cls, data: dict[str, Any]) -> dict[str, Any]:

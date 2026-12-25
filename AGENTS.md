@@ -584,7 +584,6 @@ Run with coverage: `pytest tests/ --cov=app --cov-report=html`
 - Account deletion: `delete_user_account` in `app/services/user.py` hard-deletes the Supabase Auth user, anonymizes all PII, and soft-deletes the local row. Two routes expose it: **`DELETE /api/v1/users/me`** (canonical, returns 204 No Content) and **`POST /api/v1/auth/delete-account`** (alternate for mobile clients, returns 204). There is no `/users/me/delete` route.
 - Rate limiting: 500 req/min global per IP (sliding window via `app/middleware/rate_limit.py`). Tighter per-route limits applied via `EndpointRateLimiter` on sensitive endpoints (e.g. 60 req/min for the public identifier-status probe). SSE streaming endpoints are exempt (held-open connections would otherwise consume a client's per-IP budget). `RateLimitMiddleware.PATH_LIMITS` gives a path its own per-IP limit in its own counter: `/api/v1/webhooks/gpu/events` gets 600 req/min (the GPU worker calls from a few IPs). It is still counted, so a 413 for a large body counts too.
 - Input validation via Pydantic schemas
-- API key validation via `VALID_API_KEYS` setting
 - OAuth 2.1 token storage via CacheManager (Redis/memory backends, `app/services/oauth_token_store.py`)
 - FCM push notifications via Google service account credentials (`app/services/push_notification.py`)
 - Security headers middleware (`app/middleware/security.py`): X-Content-Type-Options, X-Frame-Options, CSP, HSTS
