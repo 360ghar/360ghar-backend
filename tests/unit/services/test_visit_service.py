@@ -418,3 +418,32 @@ async def test_keyset_pages_with_equal_dates_are_the_whole_list(
             ids += [row.id for row in rows]
             cursor = cursor and decode_cursor(encode_cursor(cursor))
         assert ids == [visit.id for visit in ordered], limit
+
+
+@pytest.mark.asyncio
+async def test_a_finished_flatmate_meet_cannot_be_reopened(
+    db_session: AsyncSession, test_visit, test_user_2
+):
+    from app.schemas.flatmates import FlatmateVisitUpdate
+    from app.services.flatmates import update_visit_status
+
+    test_visit.visit_context = "flatmate_meet"
+    test_visit.counterparty_user_id = test_user_2.id
+    day = test_visit.scheduled_date
+    changes = [FlatmateVisitUpdate(status=status) for status in VisitStatus]
+    changes.append(FlatmateVisitUpdate(scheduled_date=day + timedelta(days=1)))
+    for status in VisitStatus:
+        for change in changes:
+            test_visit.status, test_visit.scheduled_date = status, day
+            await db_session.flush()
+            finished = status in (VisitStatus.completed, VisitStatus.cancelled)
+            try:
+                await update_visit_status(db_session, test_user_2.id, test_visit.id, change)
+                assert not finished, (status, change)
+            except BadRequestException:
+                assert finished, (status, change)
+            await db_session.refresh(test_visit)
+            if finished:
+                assert (test_visit.status, test_visit.scheduled_date) == (status, day)
+            else:
+                assert test_visit.status == (change.status or status)

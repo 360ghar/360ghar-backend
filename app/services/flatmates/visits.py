@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException
-from app.models.enums import VisitContext
+from app.models.enums import VisitContext, VisitStatus
 from app.models.properties import Visit
 from app.services.flatmates.realtime import EVENT_VISIT_UPDATED, queue_flatmates_realtime_event
 
@@ -19,14 +18,15 @@ async def update_visit_status(
     visit_id: int,
     payload: Any,
 ) -> dict[str, Any]:
-    result = await db.execute(select(Visit).where(Visit.id == visit_id))
-    visit = result.scalar_one_or_none()
+    visit = await db.get(Visit, visit_id, with_for_update=True, populate_existing=True)
     if (
         visit is None
         or visit.visit_context != VisitContext.flatmate_meet.value
         or user_id not in {visit.user_id, visit.counterparty_user_id}
     ):
         raise BadRequestException(detail="Visit not found")
+    if visit.status in (VisitStatus.cancelled, VisitStatus.completed):
+        raise BadRequestException(detail=f"A {visit.status.value} visit cannot be changed")
 
     new_status = payload.status.value if payload.status is not None else None
     new_date = payload.scheduled_date
