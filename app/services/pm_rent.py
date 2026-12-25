@@ -22,6 +22,7 @@ from app.models.users import User
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
 from app.services.pm.lifecycle import (
     OPEN_CHARGE_STATUSES,
+    UNPAID_CHARGE_STATUSES,
     charge_due_total,
     charge_outstanding,
     effective_status,
@@ -235,6 +236,13 @@ async def list_rent_charges(
                     RentCharge.status == status,
                     still_owes,
                     ~overdue_predicate,
+                )
+            elif status == RentChargeStatus.paid:
+                stmt = stmt.where(
+                    or_(
+                        RentCharge.status == status,
+                        and_(RentCharge.status.in_(UNPAID_CHARGE_STATUSES), ~still_owes),
+                    )
                 )
             else:
                 stmt = stmt.where(RentCharge.status == status)
