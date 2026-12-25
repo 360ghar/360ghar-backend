@@ -355,7 +355,9 @@ async def process_payment(db: AsyncSession, payment_data: BookingPayment):
         booking.payment_method = payment_data.payment_method
         booking.transaction_id = payment_data.transaction_id
         booking.payment_date = datetime.now(timezone.utc)
-        booking.booking_status = BookingStatus.confirmed
+        # A guest who pays during the stay stays checked in.
+        if booking.booking_status == BookingStatus.pending:
+            booking.booking_status = BookingStatus.confirmed
         await db.flush()
         logger.info(
             "Booking payment processed",
