@@ -1,5 +1,7 @@
 """Stamp duty and bank rate calculation endpoints."""
 
+import re
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,10 +36,12 @@ async def calculator_stamp_duty(
     reg_fee = calculate_registration_fee(req.property_value)
 
     circle_rate_per_sqyd: float | None = None
-    if req.sector:
+    if sector := (req.sector or "").strip():
+        # Whole words only: "Sector 5" must not take the rate of "Sector 57".
+        whole_words = rf"(?<!\w){re.escape(sector)}(?!\w)"
         cr_result = await db.execute(
             select(CircleRate.rate_per_sqyd)
-            .where(CircleRate.sector.ilike(f"%{req.sector}%"))
+            .where(CircleRate.sector.regexp_match(whole_words, "i"))
             .order_by(CircleRate.revision_year.desc())
             .limit(1)
         )
