@@ -7,6 +7,7 @@ These tests use real commits (``committed_session_factory``), because
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from datetime import timedelta
 from itertools import product
 from unittest.mock import AsyncMock, patch
@@ -24,6 +25,7 @@ from app.services.tour_ai.jobs import (
     LEASE_EXPIRED_MESSAGE,
     LEGACY_JOB_MESSAGE,
     TERMINAL_JOB_STATUSES,
+    AIJobCancelledError,
     cancel_ai_job,
     claim_next_job,
     complete_job,
@@ -34,6 +36,8 @@ from app.services.tour_ai.jobs import (
     mark_awaiting_external,
     recover_expired_leases,
     release_job,
+    run_as_worker,
+    update_job_status,
 )
 from app.worker.runner import Worker
 
@@ -527,6 +531,15 @@ def _job_operations(job_id: str, user_id: int, deadline) -> dict:
     held = {"held by a", "lease of a expired"}
     live = {name for name, row in _JOB_STATES.items() if row["status"] in ("pending", "processing")}
     gpu = {"at the GPU service"}
+
+    async def write(db, status: str, worker_id: str | None) -> None:
+        """``update_job_status`` as a runner under ``worker_id`` calls it, or outside a worker."""
+        try:
+            with run_as_worker(job_id, worker_id) if worker_id else nullcontext():
+                await update_job_status(db, job_id, status, 100)
+        except AIJobCancelledError:
+            pass  # A cancelled job or a lost lease stops the runner.
+
     return {
         "claim": (
             lambda db: claim_next_job(db, queues=ALL_QUEUES, worker_id="worker-b", lease_s=9),
@@ -572,11 +585,40 @@ def _job_operations(job_id: str, user_id: int, deadline) -> dict:
         ),
         "recover": (recover_expired_leases, {"lease of a expired"}, "pending"),
         "cancel": (lambda db: cancel_ai_job(db, job_id, user_id), live, "cancelled"),
+        "heartbeat a": (
+            lambda db: heartbeat_job(db, job_id, "worker-a", lease_s=9),
+            held,
+            "processing",
+        ),
+        "heartbeat b": (
+            lambda db: heartbeat_job(db, job_id, "worker-b", lease_s=9),
+            set(),
+            None,
+        ),
+        "runner a writes progress": (
+            lambda db: write(db, "processing", "worker-a"),
+            held,
+            "processing",
+        ),
+        "runner a writes the end": (
+            lambda db: write(db, "completed", "worker-a"),
+            held,
+            "completed",
+        ),
+        "runner a writes a failure": (
+            lambda db: write(db, "failed", "worker-a"),
+            held,
+            "failed",
+        ),
+        "runner b writes the end": (lambda db: write(db, "completed", "worker-b"), set(), None),
+        # Outside a worker this function does not ask who holds the job. It still never
+        # changes a finished one.
+        "a write outside a worker": (lambda db: write(db, "completed", None), live, "completed"),
     }
 
 
 async def test_every_operation_on_every_job_state(committed_session_factory, committed_user):
-    """A job ends once, only its holder ends it, and no row is left that nothing can pick up."""
+    """A job ends once, a worker ends only its own job, and no row is left that nothing can pick up."""
     job_id = (await _enqueue(committed_session_factory, committed_user)).id
     async with committed_session_factory() as db:
         now = (await db.execute(select(func.now()))).scalar_one()
