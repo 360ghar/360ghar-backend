@@ -207,6 +207,32 @@ async def test_anonymous_recommendations_cache_hit_masks_owner_contact(
     assert set(MODERATOR_KEYS).isdisjoint(hit["listing_preferences"] or {})
 
 
+@pytest.mark.parametrize("path", ["", "/recommendations"])
+@pytest.mark.parametrize("limit", [1, 2, 3, 6])
+async def test_a_cached_page_is_the_page_and_still_leads_to_the_next(
+    client, db_session, test_user, connected_cache, path, limit
+):
+    for _ in range(6):
+        await PropertyFactory.create(db_session, owner=test_user, purpose=PropertyPurpose.buy)
+
+    async def walk():
+        pages, cursor = [], None
+        while len(pages) < 8:
+            params = {"limit": limit, **({"cursor": cursor} if cursor else {})}
+            pages.append((await client.get(f"/api/v1/properties{path}", params=params)).json())
+            cursor = pages[-1]["next_cursor"]
+            assert pages[-1]["has_more"] == (cursor is not None)
+            if cursor is None:
+                break
+        return pages
+
+    fresh = await walk()
+    ids = [item["id"] for page in fresh for item in page["items"]]
+    assert len(ids) == len(set(ids)) == 6
+    assert all(len(page["items"]) == limit for page in fresh[:-1])
+    assert await walk() == fresh
+
+
 # --- Finding 6: write responses show the assigned agent's number --------------------
 
 
