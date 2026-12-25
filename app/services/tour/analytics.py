@@ -368,6 +368,12 @@ async def record_analytics_event(
         result = await db.execute(tour_query)
         tour = result.scalar_one_or_none()
         if tour:
+            # Lock, then read again, so viewers who act at the same time are all counted.
+            await db.refresh(
+                tour,
+                ["view_count", "like_count", "share_count"],
+                with_for_update={"key_share": True},
+            )
             if event_type == "view":
                 tour.view_count += 1
             elif event_type == "like":
