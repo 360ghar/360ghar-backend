@@ -30,18 +30,6 @@ def test_upload_file_failure_uses_fixed_message(failing_service):
     assert "abc123" not in exc_info.value.detail
 
 
-def test_local_upload_failure_uses_fixed_message(failing_service):
-    with pytest.raises(StorageException) as exc_info:
-        failing_service.upload_local_file("/nonexistent/photo.jpg", public_id="x")
-    assert exc_info.value.detail == "Cloudinary upload failed"
-
-
-def test_url_upload_failure_uses_fixed_message(failing_service):
-    with pytest.raises(StorageException) as exc_info:
-        failing_service.upload_from_url("https://example.com/a.jpg", public_id="x")
-    assert exc_info.value.detail == "Cloudinary upload from URL failed"
-
-
 def test_envelope_hides_sdk_text_when_upload_fails(failing_service):
     app = create_app(testing=True)
 

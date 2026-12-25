@@ -5,7 +5,6 @@ from typing import Any, Generic, TypeVar
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.core.db_resilience import apply_statement_timeout, execute_with_transient_retry
@@ -78,23 +77,6 @@ class BaseRepository(Generic[T]):
     async def get(self, id: int) -> T | None:
         """Get entity by ID"""
         return await self.session.get(self.model, id)
-
-    async def get_with_relations(self, id: int, relations: list[str] | None = None) -> T | None:
-        """
-        Get entity by ID with eager-loaded relationships
-
-        Args:
-            id: Entity ID
-            relations: List of relationship attribute names to load
-        """
-        stmt = select(self.model).where(self.model.id == id)  # type: ignore[attr-defined]
-
-        if relations:
-            for relation in relations:
-                stmt = stmt.options(selectinload(getattr(self.model, relation)))
-
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
 
     async def list(
         self,

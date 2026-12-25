@@ -88,26 +88,6 @@ def is_agent(user: User) -> bool:
     return get_user_role(user) == UserRole.agent
 
 
-def is_owner_or_above(user: User) -> bool:
-    """Check if user is at least a regular user (can own properties)."""
-    role = get_user_role(user)
-    return role in (UserRole.user, UserRole.agent, UserRole.admin)
-
-
-def can_manage_property(user: User, property_owner_id: int) -> bool:
-    """
-    Check if user can manage a property (basic check without DB).
-
-    For full authorization with agent scope, use pm_authz.assert_can_access_property.
-    """
-    role = get_user_role(user)
-    if role == UserRole.admin:
-        return True
-    if property_owner_id == user.id:
-        return True
-    return False
-
-
 def require_mcp_auth(*, action: str, message: str, scope: str = "mcp:read mcp:write") -> NoReturn:
     """Raise the MCP auth challenge. Shared by the user and admin servers."""
     raise_auth_required(

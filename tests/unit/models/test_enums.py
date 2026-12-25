@@ -41,7 +41,6 @@ from app.models.enums import (
     ScraperStatus,
     SwipeAction,
     SwipeTargetType,
-    TenantStatus,
     TourStatus,
     TourVisibility,
     UserMatchStatus,
@@ -277,10 +276,6 @@ class TestPropertyManagementEnums:
         assert ManagedPropertyStatus.draft.value == "draft"
         assert ManagedPropertyStatus.active.value == "active"
         assert ManagedPropertyStatus.archived.value == "archived"
-
-    def test_tenant_status(self):
-        """Test TenantStatus values: the tenancy states computed for the tenant summary."""
-        assert [m.value for m in TenantStatus] == ["active", "vacated"]
 
     def test_rental_application_status(self):
         """Test RentalApplicationStatus values: the states an application stores."""

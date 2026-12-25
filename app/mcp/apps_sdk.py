@@ -215,37 +215,6 @@ def raise_auth_required(
     )
 
 
-def success_response(
-    *,
-    data: dict[str, Any],
-    summary: str,
-    meta: dict[str, Any] | None = None,
-    widget_uri: str | None = None,
-) -> AppsSDKToolResult:
-    """
-    Create a successful ChatGPT Apps SDK compatible tool response.
-
-    Args:
-        data: Structured JSON data for the model and widget.
-        summary: Human-readable text summary for the model.
-        meta: Optional result-level metadata (widget-only data).
-        widget_uri: Optional widget resource URI to include in ``_meta.ui.resourceUri``
-            so the host knows which widget to render for this result.
-
-    Returns:
-        AppsSDKToolResult with content, structuredContent, and optional _meta.
-    """
-    if widget_uri:
-        meta = meta or {}
-        meta.setdefault("ui", {})["resourceUri"] = widget_uri
-    return AppsSDKToolResult(
-        content=summary,
-        structured_content=data,
-        result_meta=meta,
-        is_error=False,
-    )
-
-
 def error_response(
     *,
     message: str,

@@ -11,8 +11,6 @@ from app.services.data_hub.watchlist import (
     add_to_watchlist,
     list_watchlist,
     remove_from_watchlist,
-    users_watching_project,
-    watched_project_ids,
 )
 
 
@@ -102,21 +100,6 @@ async def test_list_watchlist_is_newest_first_and_eager_loads_the_project(db_ses
     assert [row.rera_project_id for row in rows] == [newer.id, older.id]
     # The relationship is eager-loaded, so this access needs no extra query.
     assert rows[0].rera_project.project_name == "Newer"
-
-
-@pytest.mark.asyncio
-async def test_watched_ids_and_watchers_round_trip(db_session, test_user, test_user_2):
-    project = await _project(db_session, rera_number="RERA-W-1", name="Shared")
-    other = await _project(db_session, rera_number="RERA-W-2", name="Other")
-    await add_to_watchlist(db_session, user_id=test_user.id, project_id=project.id)
-    await add_to_watchlist(db_session, user_id=test_user.id, project_id=other.id)
-    await add_to_watchlist(db_session, user_id=test_user_2.id, project_id=project.id)
-
-    assert await watched_project_ids(db_session, user_id=test_user.id) == {project.id, other.id}
-    assert set(await users_watching_project(db_session, project_id=project.id)) == {
-        test_user.id,
-        test_user_2.id,
-    }
 
 
 @pytest.mark.asyncio

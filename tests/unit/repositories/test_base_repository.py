@@ -47,18 +47,6 @@ class TestBaseRepository:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_get_with_relations(self, repository, mock_session):
-        """Test getting entity with relationships."""
-        mock_entity = MagicMock()
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = mock_entity
-        mock_session.execute.return_value = mock_result
-
-        result = await repository.get_with_relations(1, ["agent"])
-
-        assert result == mock_entity
-
-    @pytest.mark.asyncio
     async def test_list_entities(self, repository, mock_session):
         """Test listing entities."""
         mock_entities = [MagicMock(), MagicMock()]

@@ -5,12 +5,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.mcp.utils import (
-    can_manage_property,
     get_user_from_mcp_context,
     get_user_role,
     is_admin,
     is_agent,
-    is_owner_or_above,
     serialize_booking,
     serialize_lease,
     serialize_maintenance_request,
@@ -172,22 +170,6 @@ def test_serialize_maintenance_request_maps_emergency_to_urgent_and_completed_st
     serialized = serialize_maintenance_request(req)
     assert serialized["priority"] == "urgent"
     assert serialized["status"] == "scheduled"
-
-
-def test_role_and_property_permission_helpers():
-    admin = SimpleNamespace(id=1, role="admin")
-    agent = SimpleNamespace(id=2, role="agent")
-    user = SimpleNamespace(id=3, role="user")
-    unknown = SimpleNamespace(id=4, role="mystery")
-
-    assert get_user_role(admin).value == "admin"
-    assert get_user_role(unknown).value == "user"
-    assert is_admin(admin) is True
-    assert is_agent(agent) is True
-    assert is_owner_or_above(user) is True
-    assert can_manage_property(admin, property_owner_id=999) is True
-    assert can_manage_property(user, property_owner_id=3) is True
-    assert can_manage_property(user, property_owner_id=4) is False
 
 
 @pytest.mark.asyncio
@@ -381,3 +363,14 @@ def test_serialize_maintenance_request_status_mapping_branches(
     serialized = serialize_maintenance_request(req)
     assert serialized["priority"] == "high"
     assert serialized["status"] == expected_status
+
+
+def test_role_helpers():
+    admin = SimpleNamespace(id=1, role="admin")
+    agent = SimpleNamespace(id=2, role="agent")
+    unknown = SimpleNamespace(id=4, role="mystery")
+
+    assert get_user_role(admin).value == "admin"
+    assert get_user_role(unknown).value == "user"
+    assert is_admin(admin) is True
+    assert is_agent(agent) is True

@@ -163,24 +163,6 @@ class UserNotFoundException(NotFoundException):
     detail = "User not found"
 
 
-class AgentNotFoundException(NotFoundException):
-    """Agent not found exception"""
-    error_code = "AGENT_NOT_FOUND"
-    detail = "Agent not found"
-
-
-class BookingNotFoundException(NotFoundException):
-    """Booking not found exception"""
-    error_code = "BOOKING_NOT_FOUND"
-    detail = "Booking not found"
-
-
-class VisitNotFoundException(NotFoundException):
-    """Visit not found exception"""
-    error_code = "VISIT_NOT_FOUND"
-    detail = "Visit not found"
-
-
 class InsufficientPermissionsError(ForbiddenException):
     """Insufficient permissions error"""
     error_code = "INSUFFICIENT_PERMISSIONS"
@@ -197,12 +179,6 @@ class BookingConflictError(ConflictException):
     """Booking conflict error"""
     error_code = "BOOKING_CONFLICT"
     detail = "Property not available for the requested dates"
-
-
-class DuplicateSwipeError(ConflictException):
-    """Duplicate swipe error"""
-    error_code = "DUPLICATE_SWIPE"
-    detail = "You have already swiped on this property"
 
 
 # Tour-specific exceptions
@@ -241,18 +217,6 @@ class TagNotFoundException(NotFoundException):
     """Blog tag not found exception"""
     error_code = "TAG_NOT_FOUND"
     detail = "Tag not found"
-
-
-class LeaseNotFoundException(NotFoundException):
-    """Lease not found exception"""
-    error_code = "LEASE_NOT_FOUND"
-    detail = "Lease not found"
-
-
-class MaintenanceRequestNotFoundException(NotFoundException):
-    """Maintenance request not found exception"""
-    error_code = "MAINTENANCE_REQUEST_NOT_FOUND"
-    detail = "Maintenance request not found"
 
 
 def client_input_error(exc: ValidationError, *loc_prefix: str) -> RequestValidationError:

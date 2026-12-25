@@ -20,7 +20,6 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-from app.models.enums import AppKey
 from app.services.deeplinks import get_app
 
 logger = get_logger(__name__)
@@ -113,37 +112,6 @@ async def _dispatch(
 # ---------------------------------------------------------------------------
 # Public API -- generic send
 # ---------------------------------------------------------------------------
-
-
-async def send_push_notification(
-    db: AsyncSession,
-    *,
-    fcm_token: str,
-    title: str,
-    body: str,
-    data: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Send a raw FCM push notification to a specific device token.
-
-    This is the lowest-level entry point; prefer the typed helpers below
-    for domain events.
-    """
-    try:
-        from app.services.notifications import send_to_token
-
-        return await send_to_token(
-            token=fcm_token,
-            title=title,
-            body=body,
-            data=data,
-            app_key=AppKey.flatmates,
-        )
-    except Exception:
-        logger.warning(
-            "FCM send_to_token failed (stub fallback)",
-            extra={"title": title, "body": body},
-        )
-        return {"ok": False, "fallback": True}
 
 
 # ---------------------------------------------------------------------------

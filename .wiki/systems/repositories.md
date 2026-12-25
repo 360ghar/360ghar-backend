@@ -17,7 +17,7 @@ app/repositories/
 
 | Abstraction | Location | Purpose |
 |---|---|---|
-| `BaseRepository[T]` | `app/repositories/base.py` | Generic CRUD: `get`, `get_with_relations`, `list`, `count`, `create`, `update`, `delete`, `exists` |
+| `BaseRepository[T]` | `app/repositories/base.py` | Generic CRUD: `get`, `list`, `count`, `create`, `update`, `delete`, `exists` |
 | `PropertyRepository` | `app/repositories/property_repository.py` | Property-specific queries with geospatial, filter, sort helpers |
 | `PropertyQueryBuilder` | `app/repositories/property_query_builder.py` | Builds `(conditions, distance_expr, search_meta)` from a `UnifiedPropertyFilter` |
 | `SortBy` enum | `app/schemas/property.py` | price_low, price_high, newest, popular, distance, relevance |
@@ -36,7 +36,7 @@ graph LR
     Sort --> Paginate["offset/limit<br/>or keyset cursor"]
 ```
 
-`BaseRepository` is generic over a SQLAlchemy model. It owns `get`, `get_with_relations` (eager loads via `selectinload`), `list` (dict filters, offset/limit, order by with `-` prefix for descending), `count`, `create` (flush + refresh), `update` (returning), `delete`, and `exists`. Services that only need simple per-model CRUD can subclass it directly.
+`BaseRepository` is generic over a SQLAlchemy model. It owns `get`, `list` (dict filters, offset/limit, order by with `-` prefix for descending), `count`, `create` (flush + refresh), `update` (returning), `delete`, and `exists`. Services that only need simple per-model CRUD can subclass it directly.
 
 `PropertyRepository` extends `BaseRepository[Property]` and adds:
 

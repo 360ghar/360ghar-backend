@@ -180,19 +180,3 @@ async def remove_from_watchlist(db: AsyncSession, *, user_id: int, project_id: i
     await db.delete(watch)
     await db.flush()
     return True
-
-
-async def watched_project_ids(db: AsyncSession, *, user_id: int) -> set[int]:
-    """Return the ids of every project the user watches."""
-    result = await db.execute(
-        select(ProjectWatchlist.rera_project_id).where(ProjectWatchlist.user_id == user_id)
-    )
-    return {row[0] for row in result.all()}
-
-
-async def users_watching_project(db: AsyncSession, *, project_id: int) -> list[int]:
-    """Return the ids of every user watching a project."""
-    result = await db.execute(
-        select(ProjectWatchlist.user_id).where(ProjectWatchlist.rera_project_id == project_id)
-    )
-    return [row[0] for row in result.all()]

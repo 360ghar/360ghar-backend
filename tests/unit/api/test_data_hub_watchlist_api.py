@@ -126,8 +126,6 @@ def watchlist_service(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     module.add_to_watchlist = AsyncMock(return_value=_watchlist_row())
     module.list_watchlist = AsyncMock(return_value=[])
     module.remove_from_watchlist = AsyncMock(return_value=False)
-    module.watched_project_ids = AsyncMock(return_value=set())
-    module.users_watching_project = AsyncMock(return_value=[])
     monkeypatch.setitem(sys.modules, "app.services.data_hub.watchlist", module)
     return module
 

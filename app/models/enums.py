@@ -362,13 +362,6 @@ class ApplicationFieldType(str, Enum):
     select = "select"
 
 
-class TenantStatus(str, Enum):
-    """Tenancy state shown on the tenant summary. Computed from the tenant's leases."""
-
-    active = "active"
-    vacated = "vacated"
-
-
 class LeaseStatus(str, Enum):
     draft = "draft"
     pending_signature = "pending_signature"

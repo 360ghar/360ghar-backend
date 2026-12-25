@@ -211,22 +211,6 @@ class TestAugmentDataWithMeta:
         assert result["_meta"]["type_key"] == "test.type"
 
 
-class TestSendMessage:
-    """Tests for send_message function."""
-
-    @pytest.mark.asyncio
-    async def test_send_message_success(self, mock_fcm_send):
-        """Test successful message sending."""
-        from app.services.notifications import send_message
-
-        message = {"message": {"token": "test_token"}}
-
-        with patch("app.services.notifications.fcm._access_token", return_value="test_token"):
-            result = await send_message(message)
-
-            assert "name" in result
-
-
 class TestRegisterDeviceToken:
     """Tests for register_device_token function."""
 
@@ -340,36 +324,6 @@ class TestListNotificationsForUser:
             rows, next_pg, total = await list_notifications_for_user("user_123", limit=10)
 
             assert isinstance(rows, list)
-
-
-class TestSendToToken:
-    """Tests for send_to_token function."""
-
-    @pytest.mark.asyncio
-    async def test_send_to_token_success(self, mock_supabase_client, mock_fcm_send):
-        """Test sending notification to specific token."""
-        from app.services.notifications import send_to_token
-
-        # Mock the notification record insert
-        mock_supabase_client.table.return_value.insert.return_value.execute.return_value.data = [
-            {"id": "notif_123"}
-        ]
-        mock_supabase_client.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
-            {"id": "device_123"}
-        ]
-
-        with patch(
-            "app.services.notifications.helpers.get_supabase_service_client",
-            return_value=mock_supabase_client,
-        ):
-            with patch("app.services.notifications.fcm._access_token", return_value="test_token"):
-                result = await send_to_token(
-                    token="device_token",
-                    title="Test Title",
-                    body="Test Body",
-                )
-
-                assert result["ok"] is True
 
 
 class TestSendToUser:

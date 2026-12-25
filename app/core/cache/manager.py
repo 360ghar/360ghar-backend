@@ -295,22 +295,3 @@ class CacheManager:
         stats["using_fallback"] = self._use_fallback
 
         return stats
-
-    async def invalidate_user_cache(self, user_id: int) -> int:
-        """Invalidate all cache entries for a user.
-
-        Args:
-            user_id: User ID to invalidate
-
-        Returns:
-            Total number of keys deleted
-        """
-        patterns = [
-            f"user:{user_id}:*",
-            f"auth:token:*:{user_id}",
-            f"properties:user:{user_id}:*",
-        ]
-        total_deleted = 0
-        for pattern in patterns:
-            total_deleted += await self.delete_pattern(pattern)
-        return total_deleted

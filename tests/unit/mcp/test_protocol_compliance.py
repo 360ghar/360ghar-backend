@@ -17,7 +17,6 @@ from app.mcp.apps_sdk import (
     build_widget_tool_meta,
     build_www_authenticate,
     error_response,
-    success_response,
 )
 from app.mcp.chatgpt import WIDGETS, get_widget_for_tool, register_chatgpt_widgets
 from app.mcp.chatgpt.response_formatter import format_auth_required_response
@@ -115,24 +114,6 @@ class TestWidgetResourceRegistration:
 
         assert versioned_result.contents[0].mime_type == RESOURCE_MIME_TYPE
         assert versioned_result.contents[0].meta["ui"]["resourceUri"] == versioned_uri
-
-
-class TestSuccessResponse:
-    """Verify success_response produces correct AppsSDKToolResult."""
-
-    def test_basic_response(self):
-        result = success_response(data={"key": "val"}, summary="Test summary")
-        assert result.structured_content == {"key": "val"}
-        assert result.is_error is False
-
-    def test_response_with_widget_uri(self):
-        result = success_response(
-            data={"key": "val"},
-            summary="Test",
-            widget_uri="ui://widget/test.html",
-        )
-        assert result.meta is not None
-        assert result.meta["ui"]["resourceUri"] == "ui://widget/test.html"
 
 
 class TestErrorResponse:

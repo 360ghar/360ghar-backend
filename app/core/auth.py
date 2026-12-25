@@ -143,27 +143,6 @@ class SupabaseClientManager:
 
     # -- Lifecycle --------------------------------------------------------------
 
-    async def close(self) -> None:
-        """Release manager-owned sync clients. Call on app shutdown.
-
-        The shared async HTTP client is owned by ``app.core.http`` and
-        is closed there.
-        """
-        for client_attr in ("_auth_client", "_service_client"):
-            client = getattr(self, client_attr, None)
-            if client is None:
-                continue
-            for sub_attr in ("auth", "postgrest", "storage"):
-                sub = getattr(client, sub_attr, None)
-                if sub is not None:
-                    session = getattr(sub, "session", None)
-                    if session is not None and hasattr(session, "close"):
-                        try:
-                            session.close()
-                        except Exception:
-                            pass
-            setattr(self, client_attr, None)
-
     # -- Auth operations --------------------------------------------------------
 
     def _admin_headers(self, *, json: bool = False) -> dict[str, str]:
@@ -620,19 +599,6 @@ def get_supabase_auth_client() -> Client:
 def get_supabase_service_client() -> Client:
     """Backward-compatible wrapper."""
     return _manager.get_service_client()
-
-
-async def close_supabase_clients() -> None:
-    """Close manager-owned Supabase clients. Call on app shutdown.
-
-    The shared async HTTP client used for GoTrue REST calls is owned
-    by ``app.core.http`` and is closed via ``close_all_clients()``.
-    """
-    await _manager.close()
-
-
-# Alias retained for any existing callers of the old name.
-close_supabase_auth_http_client = close_supabase_clients
 
 
 # -- Auth functions ------------------------------------------------------------

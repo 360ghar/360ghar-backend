@@ -512,7 +512,6 @@ All code must pass `uv run ruff check app/` before commit. The CI pipeline (`lin
 - ManagedPropertyStatus: draft, active, archived
 - RentalApplicationStatus: applicant, approved, rejected
 - ApplicationFieldType: text, textarea, number, date, boolean, select (custom form questions, JSON, not a DB enum)
-- TenantStatus: active, vacated (computed tenancy state)
 - RentChargeStatus: pending, partial, paid, overdue, waived
 - ExpenseCategory: maintenance, repairs, insurance, property_tax, hoa, utilities, marketing, legal, other
 - MaintenanceCategory: plumbing, electrical, hvac, appliance, structural, pest_control, cleaning, other

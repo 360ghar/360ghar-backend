@@ -322,20 +322,6 @@ class TestCacheManager:
         assert stats["using_fallback"] is False
         assert "primary" in stats
 
-    @pytest.mark.asyncio
-    async def test_invalidate_user_cache(self):
-        """Test invalidate_user_cache clears user-related keys."""
-        mock_backend = MagicMock()
-        mock_backend.is_available.return_value = True
-        mock_backend.delete_pattern = AsyncMock(return_value=3)
-
-        manager = CacheManager(backend=mock_backend)
-
-        result = await manager.invalidate_user_cache(user_id=123)
-
-        assert result == 9  # 3 patterns * 3 deleted each
-        assert mock_backend.delete_pattern.call_count == 3
-
 
 class TestCacheModuleFunctions:
     """Tests for cache module-level functions."""

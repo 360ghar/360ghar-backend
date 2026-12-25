@@ -12,7 +12,6 @@ from app.services.push_notification import (
     notify_new_message,
     notify_visit_confirmed,
     notify_visit_scheduled,
-    send_push_notification,
 )
 
 
@@ -89,40 +88,6 @@ class TestDispatchFallback:
                 scheduled_date="2025-06-01",
             )
             assert result["fallback"] is True
-
-
-class TestSendPushNotification:
-    """Tests for raw FCM send function."""
-
-    @pytest.mark.asyncio
-    async def test_send_push_notification_fallback(self, mock_db_session):
-        with patch(
-            "app.services.notifications.send_to_token",
-            side_effect=Exception("no FCM"),
-        ):
-            result = await send_push_notification(
-                mock_db_session,
-                fcm_token="token123",
-                title="Test",
-                body="Body",
-            )
-            assert result["fallback"] is True
-
-    @pytest.mark.asyncio
-    async def test_send_push_notification_success(self, mock_db_session):
-        with patch(
-            "app.services.notifications.send_to_token",
-            new_callable=AsyncMock,
-            return_value={"ok": True, "message_id": "msg-123"},
-        ):
-            result = await send_push_notification(
-                mock_db_session,
-                fcm_token="valid-token",
-                title="Hello",
-                body="World",
-                data={"route": "/test"},
-            )
-            assert result["ok"] is True
 
 
 class TestNotifyDeepLinks:

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import re
-from pathlib import Path
 from typing import Any
 
 from cloudinary.exceptions import NotFound as CloudinaryNotFound
@@ -152,68 +151,6 @@ class CloudinaryService:
         except Exception as e:
             logger.error("Cloudinary upload error: %s", e, exc_info=True)
             raise StorageException(detail="Cloudinary upload failed") from e
-
-    def upload_local_file(
-        self,
-        local_path: str | Path,
-        *,
-        public_id: str,
-        folder: str | None = None,
-    ) -> dict[str, Any]:
-        try:
-            full_public_id = self._public_id(self.root, folder or "", public_id)
-            options: dict[str, Any] = {
-                "public_id": full_public_id,
-                "overwrite": True,
-                "resource_type": "auto",
-            }
-            ext = Path(str(local_path)).suffix.lower()
-            if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tiff"):
-                options.update(self._upload_options(is_image=True))
-            else:
-                options["resource_type"] = "raw"
-
-            result = self._uploader.upload(str(local_path), **options)
-            return {
-                "public_id": result.get("public_id", full_public_id),
-                "secure_url": result.get("secure_url", ""),
-                "bytes": result.get("bytes", 0),
-                "width": result.get("width"),
-                "height": result.get("height"),
-                "format": result.get("format"),
-            }
-        except Exception as e:
-            logger.error("Cloudinary local file upload error: %s", e, exc_info=True)
-            raise StorageException(detail="Cloudinary upload failed") from e
-
-    def upload_from_url(
-        self,
-        url: str,
-        *,
-        public_id: str,
-        folder: str | None = None,
-    ) -> dict[str, Any]:
-        try:
-            full_public_id = self._public_id(self.root, folder or "", public_id)
-            result = self._uploader.upload(
-                url,
-                public_id=full_public_id,
-                overwrite=True,
-                resource_type="auto",
-                fetch_format="auto",
-                quality="auto",
-            )
-            return {
-                "public_id": result.get("public_id", full_public_id),
-                "secure_url": result.get("secure_url", ""),
-                "bytes": result.get("bytes", 0),
-                "width": result.get("width"),
-                "height": result.get("height"),
-                "format": result.get("format"),
-            }
-        except Exception as e:
-            logger.error("Cloudinary URL upload error: %s", e, exc_info=True)
-            raise StorageException(detail="Cloudinary upload from URL failed") from e
 
     def delete_file(
         self, public_id: str, *, resource_type: str = "image", delivery_type: str = "upload"

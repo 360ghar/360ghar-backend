@@ -37,7 +37,6 @@ from app.services.notifications.helpers import (
 from app.services.notifications.push import (
     fcm_error_to_api_error,
     register_device_token,
-    send_to_token,
     send_to_user,
     unregister_device_token,
 )
@@ -66,7 +65,6 @@ __all__ = [
     # push
     "fcm_error_to_api_error",
     "register_device_token",
-    "send_to_token",
     "send_to_user",
     "unregister_device_token",
 ]

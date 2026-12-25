@@ -3,83 +3,10 @@ Tests for app.utils.distance module — Haversine, bounding box, radius checks.
 """
 
 
-import pytest
 
 from app.utils.distance import (
-    are_coordinates_within_radius,
-    distance_in_meters,
     get_bounding_box,
-    haversine_distance,
 )
-
-
-class TestHaversineDistance:
-    """Tests for haversine_distance function."""
-
-    def test_same_point_returns_zero(self):
-        assert haversine_distance(19.076, 72.877, 19.076, 72.877) == 0.0
-
-    def test_mumbai_to_pune_approximately(self):
-        # Mumbai ~19.076,72.877; Pune ~18.520,73.856
-        dist = haversine_distance(19.076, 72.877, 18.520, 73.856)
-        # Known distance is approximately 120 km
-        assert 100 < dist < 150
-
-    def test_antipodal_points(self):
-        # Maximum distance on Earth
-        dist = haversine_distance(0, 0, 0, 180)
-        # Half circumference ~20015 km
-        assert 19000 < dist < 21000
-
-    @pytest.mark.parametrize("lat1,lon1,lat2,lon2,expected_range", [
-        (0, 0, 0, 1, (110, 112)),   # ~111 km per degree at equator
-        (51.5, -0.12, 48.86, 2.35, (330, 360)),  # London to Paris
-    ])
-    def test_known_distances(self, lat1, lon1, lat2, lon2, expected_range):
-        dist = haversine_distance(lat1, lon1, lat2, lon2)
-        assert expected_range[0] <= dist <= expected_range[1]
-
-    def test_negative_coordinates(self):
-        dist = haversine_distance(-33.87, 151.21, -37.81, 144.96)  # Sydney to Melbourne
-        assert 700 < dist < 900
-
-    def test_symmetry(self):
-        d1 = haversine_distance(19.076, 72.877, 18.520, 73.856)
-        d2 = haversine_distance(18.520, 73.856, 19.076, 72.877)
-        assert abs(d1 - d2) < 0.001  # Should be symmetric
-
-
-class TestDistanceInMeters:
-    """Tests for distance_in_meters function."""
-
-    def test_same_point(self):
-        assert distance_in_meters(19.0, 72.0, 19.0, 72.0) == 0.0
-
-    def test_returns_meters(self):
-        # 1 km = 1000 meters
-        dist_m = distance_in_meters(0, 0, 0, 0.01)
-        dist_km = haversine_distance(0, 0, 0, 0.01)
-        assert abs(dist_m - dist_km * 1000) < 10
-
-
-class TestAreCoordinatesWithinRadius:
-    """Tests for are_coordinates_within_radius function."""
-
-    def test_same_point_within_any_radius(self):
-        assert are_coordinates_within_radius(19.0, 72.0, 19.0, 72.0, 1.0) is True
-
-    def test_close_points_within_radius(self):
-        # Points ~1.1 km apart, within 2 km radius
-        assert are_coordinates_within_radius(19.0, 72.0, 19.01, 72.0, 2.0) is True
-
-    def test_distant_points_outside_radius(self):
-        # Mumbai to Delhi ~1100 km, not within 10 km
-        assert are_coordinates_within_radius(19.076, 72.877, 28.613, 77.209, 10) is False
-
-    def test_exact_boundary(self):
-        # Test a point exactly at the radius boundary
-        dist_km = haversine_distance(19.0, 72.0, 19.0, 72.01)
-        assert are_coordinates_within_radius(19.0, 72.0, 19.0, 72.01, dist_km) is True
 
 
 class TestGetBoundingBox:

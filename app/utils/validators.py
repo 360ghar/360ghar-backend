@@ -1,13 +1,9 @@
 import re
-from datetime import UTC, date, datetime
 from typing import Any
 
 import bleach  # type: ignore[import-untyped]  # bleach ships no type stubs
 
 from app.core.exceptions import ValidationException
-from app.core.logging import get_logger
-
-_logger = get_logger(__name__)
 
 
 class ValidationUtils:
@@ -16,8 +12,6 @@ class ValidationUtils:
     # Regex patterns
     PHONE_PATTERN = re.compile(r'^[+]?[1-9]\d{1,14}$')  # E.164 format
     PINCODE_PATTERN = re.compile(r'^\d{6}$')  # Indian pincode
-    USERNAME_PATTERN = re.compile(r'^[a-zA-Z0-9_-]{3,30}$')
-    SAFE_STRING_PATTERN = re.compile(r'^[a-zA-Z0-9\s\-_.,!?()]+$')
 
     # Allowed HTML tags for rich text
     ALLOWED_TAGS = [
@@ -95,23 +89,6 @@ class ValidationUtils:
         return phone
 
     @staticmethod
-    def validate_email(email: str) -> str:
-        """Validate email address"""
-        # Pydantic's EmailStr handles validation
-        # Additional checks can be added here
-        email = email.lower().strip()
-
-        # Check for disposable email domains
-        disposable_domains = [
-            'tempmail.com', 'throwaway.email', 'guerrillamail.com'
-        ]
-        domain = email.split('@')[1]
-        if domain in disposable_domains:
-            raise ValidationException("Disposable email addresses are not allowed")
-
-        return email
-
-    @staticmethod
     def validate_pincode(pincode: str) -> str:
         """Validate Indian pincode"""
         if not pincode:
@@ -123,54 +100,6 @@ class ValidationUtils:
             raise ValidationException("Invalid pincode format (should be 6 digits)")
 
         return pincode
-
-    @staticmethod
-    def validate_coordinates(lat: float, lon: float) -> tuple:
-        """Validate latitude and longitude"""
-        if not (-90 <= lat <= 90):
-            raise ValidationException("Invalid latitude (must be between -90 and 90)")
-
-        if not (-180 <= lon <= 180):
-            raise ValidationException("Invalid longitude (must be between -180 and 180)")
-
-        return lat, lon
-
-    @staticmethod
-    def validate_price(price: float, min_price: float = 0, max_price: float = 1e9) -> float:
-        """Validate price within reasonable bounds"""
-        if price < min_price:
-            raise ValidationException(f"Price must be at least {min_price}")
-
-        if price > max_price:
-            raise ValidationException(f"Price cannot exceed {max_price}")
-
-        return round(price, 2)
-
-    @staticmethod
-    def validate_date_range(start_date: date, end_date: date, max_days: int = 365) -> tuple:
-        """Validate date range"""
-        if start_date > end_date:
-            raise ValidationException("Start date must be before end date")
-
-        if start_date < datetime.now(UTC).date():
-            raise ValidationException("Start date cannot be in the past")
-
-        days_diff = (end_date - start_date).days
-        if days_diff > max_days:
-            raise ValidationException(f"Date range cannot exceed {max_days} days")
-
-        return start_date, end_date
-
-    @staticmethod
-    def validate_pagination(page: int, limit: int) -> tuple:
-        """Validate pagination parameters"""
-        if page < 1:
-            raise ValidationException("Page number must be at least 1")
-
-        if limit < 1 or limit > 100:
-            raise ValidationException("Limit must be between 1 and 100")
-
-        return page, limit
 
     @staticmethod
     def validate_list_input(
@@ -197,37 +126,6 @@ class ValidationUtils:
         if not url:
             return False
         return url.startswith("http://") or url.startswith("https://")
-
-    @staticmethod
-    def filter_absolute_urls(
-        urls: list[str],
-        *,
-        field_name: str = "url",
-        context: str | None = None,
-    ) -> list[str]:
-        """Filter a list of URLs to only keep absolute URLs, logging warnings for skipped ones.
-
-        Args:
-            urls: List of URL strings to filter.
-            field_name: Label for the field being filtered (for logging).
-            context: Optional context string (e.g. function name) for logging.
-
-        Returns:
-            List of URLs that are absolute (http/https).
-        """
-        if not urls:
-            return urls
-        filtered: list[str] = []
-        for url in urls:
-            if ValidationUtils.is_absolute_url(url):
-                filtered.append(url)
-            else:
-                ctx = f" [{context}]" if context else ""
-                _logger.warning(
-                    "Skipping non-absolute %s: %s%s",
-                    field_name, url, ctx,
-                )
-        return filtered
 
     @staticmethod
     async def verify_image_urls_async(

@@ -5,23 +5,18 @@ Tests for app.core.exceptions module.
 from fastapi import status
 
 from app.core.exceptions import (
-    AgentNotFoundException,
     BadRequestException,
     BaseAPIException,
     BlogNotFoundException,
     BookingConflictError,
-    BookingNotFoundException,
     CategoryNotFoundException,
     ConflictException,
-    DuplicateSwipeError,
     ExternalServiceError,
     FileTooLargeException,
     ForbiddenException,
     HotspotNotFoundException,
     InsufficientPermissionsError,
     InvalidFileException,
-    LeaseNotFoundException,
-    MaintenanceRequestNotFoundException,
     NotFoundException,
     PropertyNotFoundException,
     PropertyOwnershipError,
@@ -34,7 +29,6 @@ from app.core.exceptions import (
     UnauthorizedException,
     UserNotFoundException,
     ValidationException,
-    VisitNotFoundException,
 )
 
 
@@ -93,21 +87,6 @@ class TestNotFoundExceptions:
         """Test UserNotFoundException."""
         exc = UserNotFoundException()
         assert exc.detail == "User not found"
-
-    def test_agent_not_found(self):
-        """Test AgentNotFoundException."""
-        exc = AgentNotFoundException()
-        assert exc.detail == "Agent not found"
-
-    def test_booking_not_found(self):
-        """Test BookingNotFoundException."""
-        exc = BookingNotFoundException()
-        assert exc.detail == "Booking not found"
-
-    def test_visit_not_found(self):
-        """Test VisitNotFoundException."""
-        exc = VisitNotFoundException()
-        assert exc.detail == "Visit not found"
 
 
 class TestAuthExceptions:
@@ -169,12 +148,6 @@ class TestConflictExceptions:
         exc = BookingConflictError()
         assert exc.status_code == status.HTTP_409_CONFLICT
         assert exc.detail == "Property not available for the requested dates"
-
-    def test_duplicate_swipe_error(self):
-        """Test DuplicateSwipeError."""
-        exc = DuplicateSwipeError()
-        assert exc.status_code == status.HTTP_409_CONFLICT
-        assert exc.detail == "You have already swiped on this property"
 
 
 class TestRateLimitException:
@@ -279,16 +252,6 @@ class TestBlogExceptions:
 class TestPMExceptions:
     """Tests for property management exceptions."""
 
-    def test_lease_not_found(self):
-        exc = LeaseNotFoundException()
-        assert exc.detail == "Lease not found"
-        assert exc.error_code == "LEASE_NOT_FOUND"
-
-    def test_maintenance_request_not_found(self):
-        exc = MaintenanceRequestNotFoundException()
-        assert exc.detail == "Maintenance request not found"
-        assert exc.error_code == "MAINTENANCE_REQUEST_NOT_FOUND"
-
 
 class TestExceptionInheritance:
     """Tests for exception class hierarchy."""
@@ -298,21 +261,15 @@ class TestExceptionInheritance:
         domain_exceptions = [
             PropertyNotFoundException,
             UserNotFoundException,
-            AgentNotFoundException,
-            BookingNotFoundException,
-            VisitNotFoundException,
             TourNotFoundException,
             SceneNotFoundException,
             HotspotNotFoundException,
             BlogNotFoundException,
             CategoryNotFoundException,
             TagNotFoundException,
-            LeaseNotFoundException,
-            MaintenanceRequestNotFoundException,
             InsufficientPermissionsError,
             PropertyOwnershipError,
             BookingConflictError,
-            DuplicateSwipeError,
             ExternalServiceError,
             StorageException,
             InvalidFileException,

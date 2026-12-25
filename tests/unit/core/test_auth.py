@@ -491,32 +491,6 @@ class TestAdminLinkIdentity:
         assert result["reason"] == AuthFailureReason.PROVIDER_UNREACHABLE.value
 
 
-class TestSupabaseClientManagerClose:
-    """Tests for SupabaseClientManager.close() lifecycle method."""
-
-    @pytest.mark.asyncio
-    async def test_close_releases_sync_clients(self):
-        mgr = SupabaseClientManager()
-        with patch("app.core.auth.create_client") as mock_create:
-            mock_create.return_value = MagicMock()
-            mgr.get_auth_client()
-            mgr.get_service_client()
-            assert mgr._auth_client is not None
-            assert mgr._service_client is not None
-
-        await mgr.close()
-
-        assert mgr._auth_client is None
-        assert mgr._service_client is None
-
-    @pytest.mark.asyncio
-    async def test_close_noop_when_clients_are_none(self):
-        mgr = SupabaseClientManager()
-        await mgr.close()
-        assert mgr._auth_client is None
-        assert mgr._service_client is None
-
-
 class TestModuleLevelWrappers:
     """Tests that module-level convenience wrappers delegate to the singleton."""
 
@@ -539,24 +513,6 @@ class TestModuleLevelWrappers:
             client = auth_module.get_supabase_service_client()
             assert mock_create.call_count == 1
             assert client is auth_module._manager._service_client
-
-    @pytest.mark.asyncio
-    async def test_close_supabase_clients_releases_manager_state(self):
-        import app.core.auth as auth_module
-
-        auth_module._manager = SupabaseClientManager()
-        with patch("app.core.auth.create_client") as mock_create:
-            mock_create.return_value = MagicMock()
-            auth_module._manager.get_auth_client()
-            assert auth_module._manager._auth_client is not None
-
-        await auth_module.close_supabase_clients()
-        assert auth_module._manager._auth_client is None
-
-    def test_close_supabase_auth_http_client_is_alias(self):
-        import app.core.auth as auth_module
-
-        assert auth_module.close_supabase_auth_http_client is auth_module.close_supabase_clients
 
     def test_get_supabase_auth_http_client_uses_shared_registry(self):
         """The auth code should pull from the shared http client registry."""
@@ -702,4 +658,3 @@ class TestClaimsToUserDict:
         assert result is not None
         # Explicit claim is honored (False stays False).
         assert result["email_verified"] is False
-

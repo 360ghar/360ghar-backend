@@ -97,20 +97,6 @@ class TestValidatePhone:
         assert ValidationUtils.validate_phone(None) is None
 
 
-class TestValidateEmail:
-    """Tests for validate_email."""
-
-    def test_normalizes_to_lowercase(self):
-        assert ValidationUtils.validate_email("Test@Example.COM") == "test@example.com"
-
-    def test_strips_whitespace(self):
-        assert ValidationUtils.validate_email("  test@example.com  ") == "test@example.com"
-
-    def test_disposable_email_rejected(self):
-        with pytest.raises(ValidationException, match="Disposable"):
-            ValidationUtils.validate_email("user@tempmail.com")
-
-
 class TestValidatePincode:
     """Tests for validate_pincode."""
 
@@ -133,114 +119,6 @@ class TestValidatePincode:
 
     def test_empty_returns_empty(self):
         assert ValidationUtils.validate_pincode("") == ""
-
-
-class TestValidateCoordinates:
-    """Tests for validate_coordinates."""
-
-    def test_valid_coordinates(self):
-        lat, lon = ValidationUtils.validate_coordinates(19.076, 72.877)
-        assert lat == 19.076
-        assert lon == 72.877
-
-    def test_invalid_latitude(self):
-        with pytest.raises(ValidationException, match="latitude"):
-            ValidationUtils.validate_coordinates(91.0, 0.0)
-
-    def test_invalid_longitude(self):
-        with pytest.raises(ValidationException, match="longitude"):
-            ValidationUtils.validate_coordinates(0.0, 181.0)
-
-    @pytest.mark.parametrize("lat", [-90, 0, 90])
-    def test_latitude_boundary_values(self, lat):
-        result_lat, _ = ValidationUtils.validate_coordinates(lat, 0.0)
-        assert result_lat == lat
-
-    @pytest.mark.parametrize("lon", [-180, 0, 180])
-    def test_longitude_boundary_values(self, lon):
-        _, result_lon = ValidationUtils.validate_coordinates(0.0, lon)
-        assert result_lon == lon
-
-
-class TestValidatePrice:
-    """Tests for validate_price."""
-
-    def test_valid_price(self):
-        assert ValidationUtils.validate_price(50000.0) == 50000.0
-
-    def test_rounds_to_2_decimals(self):
-        assert ValidationUtils.validate_price(50000.123) == 50000.12
-
-    def test_negative_price_rejected(self):
-        with pytest.raises(ValidationException, match="at least"):
-            ValidationUtils.validate_price(-100.0, min_price=0)
-
-    def test_exceeds_max_price_rejected(self):
-        with pytest.raises(ValidationException, match="exceed"):
-            ValidationUtils.validate_price(1e10, max_price=1e9)
-
-    def test_zero_price_with_min(self):
-        with pytest.raises(ValidationException):
-            ValidationUtils.validate_price(0.0, min_price=1)
-
-
-class TestValidateDateRange:
-    """Tests for validate_date_range."""
-
-    def test_valid_range(self):
-        from datetime import date, timedelta
-        start = date.today() + timedelta(days=1)
-        end = start + timedelta(days=5)
-        result = ValidationUtils.validate_date_range(start, end)
-        assert result == (start, end)
-
-    def test_start_after_end_rejected(self):
-        from datetime import date, timedelta
-        start = date.today() + timedelta(days=10)
-        end = date.today() + timedelta(days=5)
-        with pytest.raises(ValidationException, match="before"):
-            ValidationUtils.validate_date_range(start, end)
-
-    def test_past_start_date_rejected(self):
-        from datetime import UTC, datetime, timedelta
-
-        # The validator compares against the UTC date, so the fixture has to as
-        # well. Using the local date made this test fail between local midnight
-        # and the UTC rollover: in IST that is 00:00-05:30 every day, when
-        # "yesterday, local" is still today in UTC and nothing is rejected.
-        today = datetime.now(UTC).date()
-        start = today - timedelta(days=1)
-        end = today + timedelta(days=5)
-        with pytest.raises(ValidationException, match="past"):
-            ValidationUtils.validate_date_range(start, end)
-
-    def test_exceeds_max_days_rejected(self):
-        from datetime import date, timedelta
-        start = date.today() + timedelta(days=1)
-        end = start + timedelta(days=400)
-        with pytest.raises(ValidationException, match="exceed"):
-            ValidationUtils.validate_date_range(start, end, max_days=365)
-
-
-class TestValidatePagination:
-    """Tests for validate_pagination."""
-
-    def test_valid_pagination(self):
-        page, limit = ValidationUtils.validate_pagination(1, 20)
-        assert page == 1
-        assert limit == 20
-
-    def test_page_below_1_rejected(self):
-        with pytest.raises(ValidationException, match="Page"):
-            ValidationUtils.validate_pagination(0, 20)
-
-    def test_limit_below_1_rejected(self):
-        with pytest.raises(ValidationException, match="Limit"):
-            ValidationUtils.validate_pagination(1, 0)
-
-    def test_limit_above_100_rejected(self):
-        with pytest.raises(ValidationException, match="Limit"):
-            ValidationUtils.validate_pagination(1, 101)
 
 
 class TestValidateListInput:
@@ -311,15 +189,3 @@ class TestIsAbsoluteUrl:
             "360ghar/properties/1531/entrance.webp"
         )
         assert ValidationUtils.is_absolute_url(working) is True
-
-
-class TestFilterAbsoluteUrls:
-    def test_keeps_absolute_drops_relative(self):
-        urls = ["https://ok.com/a.jpg", "relative/path.jpg", "https://ok.com/b.jpg"]
-        assert ValidationUtils.filter_absolute_urls(urls) == [
-            "https://ok.com/a.jpg",
-            "https://ok.com/b.jpg",
-        ]
-
-    def test_empty(self):
-        assert ValidationUtils.filter_absolute_urls([]) == []
