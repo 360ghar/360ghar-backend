@@ -2,8 +2,21 @@
 
 from __future__ import annotations
 
+from itertools import product
 from types import SimpleNamespace
 
+from hypothesis import given
+from hypothesis import strategies as st
+
+from app.models.enums import (
+    Cleanliness,
+    FlatmatesDrinkingType,
+    FlatmatesSmokingType,
+    FoodHabits,
+    GuestsPolicy,
+    SleepSchedule,
+    WorkStyle,
+)
 from app.services.flatmates.compatibility import (
     DIMENSION_WEIGHTS,
     calculate_compatibility,
@@ -256,3 +269,47 @@ class TestSmokingDrinkingDimensions:
         assert "Drinking: strong match" in result["summary"]
         assert "Smoking" in result["top_match_chips"]
         assert "Drinking" in result["top_match_chips"]
+
+
+_VALUES = {
+    "sleep_schedule": list(SleepSchedule),
+    "cleanliness": list(Cleanliness),
+    "food_habits": list(FoodHabits),
+    "smoking": list(FlatmatesSmokingType),
+    "drinking": list(FlatmatesDrinkingType),
+    "guests_policy": list(GuestsPolicy),
+    "work_style": list(WorkStyle),
+}
+
+
+def test_each_dimension_is_fair_and_bounded():
+    """Every pair of answers: both people see the same score, and equal answers give 100."""
+    assert _VALUES.keys() == DIMENSION_WEIGHTS.keys()
+    for name, values in _VALUES.items():
+        for mine, theirs in product(values, repeat=2):
+            a, b = (_user(**{f"flatmates_{name}": value}) for value in (mine, theirs))
+            score = calculate_compatibility(a, b)["percentage"]
+            assert score == calculate_compatibility(b, a)["percentage"], (name, mine, theirs)
+            assert 0 <= score <= 100
+            if mine == theirs:
+                assert score == 100, (name, mine)
+
+
+_PROFILES = st.fixed_dictionaries(
+    {f"flatmates_{name}": st.none() | st.sampled_from(v) for name, v in _VALUES.items()}
+)
+
+
+@given(mine=_PROFILES, theirs=_PROFILES)
+def test_the_total_is_fair_and_lies_between_its_answered_parts(mine, theirs):
+    result = calculate_compatibility(_user(**mine), _user(**theirs))
+    assert calculate_compatibility(_user(**theirs), _user(**mine))["percentage"] == (
+        result["percentage"]
+    )
+    answered = [
+        part["score"] for part in result["dimensions"] if part["user_value"] and part["peer_value"]
+    ]
+    if answered:
+        assert min(answered) <= result["percentage"] <= max(answered)
+    else:
+        assert result["percentage"] is None

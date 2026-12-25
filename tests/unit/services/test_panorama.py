@@ -11,6 +11,8 @@ import math
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from app.services.tour_ai import panorama
 
@@ -285,3 +287,18 @@ class TestQuality:
         problems = panorama.validate_equirect(bad_shape, 99.0)
         assert any("2:1" in p for p in problems)
         assert any("coverage" in p for p in panorama.validate_equirect(good, 30.0))
+
+
+_ANGLES = st.integers(-40, 400).map(float) | st.sampled_from([math.nan, math.inf, -math.inf, 0.0, 180.0])
+
+
+@settings(max_examples=40)
+@given(h_fov=_ANGLES, v_fov=_ANGLES)
+def test_a_camera_angle_is_used_only_inside_0_to_180(h_fov: float, v_fov: float) -> None:
+    frame = panorama.FrameSpec(_textured_frame(8, 8), 0.0, 0.0)
+    if 0 < h_fov < 180 and 0 < v_fov < 180:
+        image, _, _ = panorama.blend_equirect([frame], h_fov, v_fov, width=16, height=8)
+        assert image.shape == (8, 16, 3)
+        return
+    with pytest.raises(ValueError, match="camera FOV"):
+        panorama.blend_equirect([frame], h_fov, v_fov, width=16, height=8)
