@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import date, datetime, time, timezone
 from typing import Any
@@ -10,6 +11,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.auth import _is_failure, admin_delete_user
 from app.core.db_resilience import extract_db_error_code
@@ -74,25 +76,33 @@ def _coerce_date_of_birth_for_storage(value: Any) -> Any:
     return value
 
 
-def _normalize_phone(phone: str | None) -> str | None:
-    """Strip international prefixes and keep only digits for comparison.
+def _phone_spellings(phone: str) -> list[str]:
+    """Every way one number is stored, without spaces and dashes.
 
-    Handles formats like '+918178340031', '00918178340031', '918178340031'.
-    Returns the last 10 digits (Indian mobile) or the full digit string.
+    A number is identified with its country code. Only an Indian number (91 and ten digits)
+    can also be stored without it. Matching the last ten digits alone would give the UK
+    number +44 7911 123456 the account of +91 79111 23456.
     """
-    if not phone:
-        return None
-    digits = "".join(ch for ch in phone if ch.isdigit())
-    if len(digits) > 10:
-        digits = digits[-10:]
-    return digits if digits else None
+    digits = re.sub(r"[^0-9]", "", phone).removeprefix("00")
+    if not digits:
+        return []
+    spellings = [f"+{digits}", digits, f"00{digits}"]
+    if len(digits) == 12 and digits.startswith("91"):
+        spellings += [digits[2:], f"0{digits[2:]}"]
+    return spellings
+
+
+def _same_phone(phone: str) -> ColumnElement[bool]:
+    """SQL match of ``users.phone`` against every spelling of ``phone``."""
+    stored = func.replace(func.replace(User.phone, "-", ""), " ", "")
+    return stored.in_(_phone_spellings(phone))
 
 
 async def get_user_by_phone(db: AsyncSession, phone: str) -> User | None:
     """Fetch a user by phone number, if present.
 
     Phone has a unique constraint, so this returns at most one user.
-    Tries exact match first, then normalized (last-10-digits) match.
+    Tries exact match first, then the other spellings of the same number.
     Prioritizes active users over inactive ones if duplicates exist.
     """
     logger.debug("Fetching user by phone: %s", phone)
@@ -107,25 +117,19 @@ async def get_user_by_phone(db: AsyncSession, phone: str) -> User | None:
         if user:
             logger.debug("User found with ID %s for phone %s", user.id, phone)
             return user
-        # Fallback: match on normalized phone (last 10 digits)
-        norm = _normalize_phone(phone)
-        if norm:
-            stmt_norm = (
-                select(User)
-                .where(
-                    func.replace(
-                        func.replace(func.replace(User.phone, "+", ""), "-", ""), " ", ""
-                    ).like(f"%{norm}")
-                )
-                .order_by(User.is_active.desc(), User.created_at.desc())
+        # Fallback: the same number in another spelling
+        stmt_norm = (
+            select(User)
+            .where(_same_phone(phone))
+            .order_by(User.is_active.desc(), User.created_at.desc())
+        )
+        result_norm = await db.execute(stmt_norm)
+        user = result_norm.scalars().first()
+        if user:
+            logger.debug(
+                "User found via normalized phone match: ID %s for phone %s", user.id, phone
             )
-            result_norm = await db.execute(stmt_norm)
-            user = result_norm.scalars().first()
-            if user:
-                logger.debug(
-                    "User found via normalized phone match: ID %s for phone %s", user.id, phone
-                )
-                return user
+            return user
         logger.debug("No user found with phone %s", phone)
         return None
     except Exception as e:
@@ -370,34 +374,26 @@ async def get_or_create_user_from_supabase(
             # normalized phone.  This handles the common case where a duplicate
             # (inactive) row was created with a slightly different phone format.
             if phone:
-                norm = _normalize_phone(phone)
-                if norm:
-                    active_by_phone = await db.execute(
-                        select(User).where(
-                            User.is_active.is_(True),
-                            func.replace(
-                                func.replace(func.replace(User.phone, "+", ""), "-", ""),
-                                " ",
-                                "",
-                            ).like(f"%{norm}"),
-                        )
+                active_by_phone = await db.execute(
+                    select(User).where(User.is_active.is_(True), _same_phone(phone))
+                )
+                active_match = active_by_phone.scalars().first()
+                if active_match:
+                    logger.info(
+                        "Found active user %s via normalized phone match for inactive user %s",
+                        active_match.id,
+                        inactive_user.id,
                     )
-                    active_match = active_by_phone.scalars().first()
-                    if active_match:
-                        logger.info(
-                            "Found active user %s via normalized phone match for inactive user %s",
-                            active_match.id,
-                            inactive_user.id,
-                        )
-                        # Transfer the supabase_user_id from the inactive row
-                        # to the active one so future logins resolve directly.
-                        if active_match.supabase_user_id != supabase_id:
-                            # Release the old claim first to avoid unique violation
-                            inactive_user.supabase_user_id = f"__migrated__{inactive_user.id}"
-                            active_match.supabase_user_id = supabase_id
+                    # Transfer the supabase_user_id from the inactive row
+                    # to the active one so future logins resolve directly.
+                    if active_match.supabase_user_id != supabase_id:
+                        # Release the old claim first to avoid unique violation
+                        inactive_user.supabase_user_id = f"__migrated__{inactive_user.id}"
                         await db.flush()
-                        await db.refresh(active_match)
-                        return active_match
+                        active_match.supabase_user_id = supabase_id
+                    await db.flush()
+                    await db.refresh(active_match)
+                    return active_match
 
         # (2) Fallback dedup: VERIFIED email first, then phone.
         if email and email_confirmed:
@@ -421,6 +417,7 @@ async def get_or_create_user_from_supabase(
                 )
                 if inactive_user and inactive_user.supabase_user_id == supabase_id:
                     inactive_user.supabase_user_id = f"__migrated__{inactive_user.id}"
+                    await db.flush()
                 user.supabase_user_id = supabase_id
             # Backfill missing fields without overwriting existing data.
             # Skip the phone backfill if that phone already belongs to a
