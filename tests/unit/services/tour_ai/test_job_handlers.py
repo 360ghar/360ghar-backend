@@ -39,7 +39,6 @@ FRAME_URLS = ["https://res.cloudinary.com/demo/f1.jpg", "https://res.cloudinary.
 EXPECTED_RUNNERS: dict[AIJobType, tuple[ModuleType, str]] = {
     AIJobType.analyze_scene: (scene_analysis, "_run_scene_analysis"),
     AIJobType.analyze_scenes: (scene_analysis, "_run_tour_analysis"),
-    AIJobType.generate_description: (scene_analysis, "_run_description_generation"),
     AIJobType.generate_descriptions: (scene_analysis, "_run_tour_description_generation"),
     AIJobType.generate_tour: (background, "_run_tour_generation"),
     AIJobType.optimize_tour: (background, "_run_tour_optimization"),
@@ -179,7 +178,6 @@ def _assert_payload_fits_runner(job: AIJob) -> None:
 EnqueueCall = Callable[[Any, Any, Tour, list[Scene]], Awaitable[AIJob]]
 PayloadOf = Callable[[Any, Tour, list[Scene]], dict[str, Any]]
 
-_DESCRIPTION_OPTIONS = {"tone": "luxury", "length": "short"}
 _OPTIMIZE_OPTIONS = {"update_titles": True, "spatial": False}
 
 # (job type, service call, expected payload, expected tour_id column, expected scene_id column)
@@ -201,19 +199,6 @@ ENQUEUE_CASES: list[tuple[AIJobType, EnqueueCall, PayloadOf, bool, bool]] = [
         lambda user, tour, scenes: {"tour_id": tour.id},
         True,
         False,
-    ),
-    (
-        AIJobType.generate_description,
-        lambda db, user, tour, scenes: scene_analysis.generate_scene_description(
-            db, scenes[0].id, user.id, dict(_DESCRIPTION_OPTIONS)
-        ),
-        lambda user, tour, scenes: {
-            "scene_id": scenes[0].id,
-            "image_url": _IMG,
-            "options": _DESCRIPTION_OPTIONS,
-        },
-        False,
-        True,
     ),
     (
         AIJobType.generate_descriptions,

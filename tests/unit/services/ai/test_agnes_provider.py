@@ -18,10 +18,9 @@ def test_endpoint_uses_configured_base_url():
         assert _provider()._get_api_url() == "https://apihub.agnes-ai.com/v1/chat/completions"
 
 
-def test_provider_reports_name_and_vision_support():
+def test_provider_reports_its_name():
     provider = _provider()
     assert provider.name == "Agnes AI"
-    assert provider.supports_vision is True
 
 
 @pytest.mark.asyncio

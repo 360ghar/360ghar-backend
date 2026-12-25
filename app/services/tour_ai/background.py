@@ -37,7 +37,6 @@ from .helpers import (
 from .jobs import (
     AIJobCancelledError,
     enqueue_job,
-    get_ai_job,
     update_job_status,
 )
 from .spatial import analyze_and_build_scenes, graph_summary
@@ -48,63 +47,6 @@ logger = get_logger(__name__)
 # ====================
 # Apply Suggestions
 # ====================
-
-
-async def apply_hotspot_suggestions(
-    db: AsyncSession,
-    scene_id: str,
-    user_id: int,
-    suggestion_ids: list[str],
-    job_id: str | None = None,
-) -> list[Hotspot]:
-    """Apply AI hotspot suggestions by creating hotspots."""
-    from app.services.tour import create_hotspot, get_scene
-
-    scene = await get_scene(db, scene_id, user_id)
-
-    if scene.tour.user_id != user_id:
-        raise ForbiddenException(detail="Access denied")
-
-    # Get suggestions from job result if job_id provided
-    hotspot_suggestions = []
-    if job_id:
-        job = await get_ai_job(db, job_id, user_id)
-        if job.result and "hotspots" in job.result:
-            hotspot_suggestions = job.result["hotspots"]
-
-    # Filter to requested suggestions
-    suggestions_to_apply = [s for s in hotspot_suggestions if s.get("id") in suggestion_ids]
-
-    created_hotspots = []
-
-    for suggestion in suggestions_to_apply:
-        try:
-            from app.models.enums import HotspotType as HT
-            from app.schemas.tour import HotspotCreate, HotspotPosition
-
-            hotspot_type = HT.navigation if suggestion.get("type") == "navigation" else HT.info
-            position = suggestion.get("position", {})
-
-            hotspot_data = HotspotCreate(
-                type=hotspot_type,
-                position=HotspotPosition(
-                    yaw=position.get("yaw", 0), pitch=position.get("pitch", 0)
-                ),
-                target_scene_id=suggestion.get("target_scene_id"),
-                title=suggestion.get("suggested_title"),
-                description=suggestion.get("reasoning"),
-            )
-
-            hotspot = await create_hotspot(
-                db, scene_id, user_id, hotspot_data, auto_source=HotspotAutoSource.llm
-            )
-            created_hotspots.append(hotspot)
-
-        except Exception as e:
-            logger.error("Error creating hotspot from suggestion: %s", e, exc_info=True)
-
-    logger.info("Applied %s hotspot suggestions for scene %s", len(created_hotspots), scene_id)
-    return created_hotspots
 
 
 # ====================

@@ -228,15 +228,6 @@ class DiskCacheBackend:
         logger.info("Disk cache cleared: %s entries", len(keys))
         return True
 
-    def get_stats(self) -> dict[str, Any]:
-        stats = self.stats.to_dict()
-        stats["backend"] = "disk"
-        stats["available"] = self.is_available()
-        stats["size"] = len(self._entries)
-        stats["max_size"] = self._max_size
-        stats["max_entry_bytes"] = self._max_entry_bytes
-        return stats
-
     async def _delete_locked(self, key: str) -> bool:
         entry = self._entries.pop(key, None)
         if entry is None:

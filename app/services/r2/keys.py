@@ -84,12 +84,6 @@ def scene_public_base(prefix: str, scene_id: str, rev: str) -> str:
     return f"{tour_root(prefix)}scenes/{scene_id}/{_checked(_ID_RE, rev, 'revision')}"
 
 
-def world_key(prefix: str, world_id: str, name: str) -> str:
-    """Key of a world file in the public bucket."""
-    world_id = _checked(_ID_RE, world_id, "world id")
-    return f"{tour_root(prefix)}worlds/{world_id}/{_checked(_NAME_RE, name, 'name')}"
-
-
 def parse_tour_key(key: str) -> tuple[str, str] | None:
     """``(prefix, folder)`` of a key under ``t/{prefix}/{folder}/``, or ``None``."""
     match = _TOUR_KEY_RE.fullmatch(key)

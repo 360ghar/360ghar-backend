@@ -191,7 +191,6 @@ async def test_single_scene_job_on_unready_scene_409(db_session, test_user):
 
     for call in (
         lambda: scene_analysis.analyze_scene(db_session, scene_id, test_user.id),
-        lambda: scene_analysis.generate_scene_description(db_session, scene_id, test_user.id),
         lambda: hotspot_suggestions.suggest_scene_hotspots(db_session, scene_id, test_user.id),
     ):
         with pytest.raises(SceneNotReadyError) as exc:
@@ -271,8 +270,6 @@ async def test_locked_origin_analysis_uses_owned_renditions(
     status.return_value.scene_id = last.id
     await scene_analysis._run_scene_analysis("one", last.id, last.image_url)
     assert status.await_args.args[2] == "completed"
-    await scene_analysis._run_description_generation("describe", last.id, last.image_url, {})
-    assert status.await_args.args[2] == "completed"
     await hotspot_suggestions._run_hotspot_suggestions("hotspots", first.id, tour.id)
     assert hotspot_suggestions.update_job_status.await_args.args[2] == "completed"
     # A successful review can legitimately return no hotspot suggestions.
@@ -322,6 +319,6 @@ async def test_scene_job_rejects_replaced_rendition_and_new_owner(db_session, te
     await scene_analysis._run_scene_analysis("changed", first.id, READY_C)
     assert status.await_args.args[2] == "failed"
     status.return_value.user_id = tour.user_id + 1
-    await scene_analysis._run_description_generation("wrong-owner", first.id, READY_A, {})
+    await scene_analysis._run_scene_analysis("wrong-owner", first.id, READY_A)
     assert status.await_args.args[2] == "failed"
     assert not recorder.urls and not recorder.prompts

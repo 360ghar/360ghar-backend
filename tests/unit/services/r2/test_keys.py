@@ -48,7 +48,6 @@ def test_other_keys():
     assert keys.scene_public_base(PREFIX, "scene-1", "abcdef012345") == (
         f"t/{PREFIX}/scenes/scene-1/abcdef012345"
     )
-    assert keys.world_key(PREFIX, "world-1", "scene.sog") == f"t/{PREFIX}/worlds/world-1/scene.sog"
 
 
 @pytest.mark.parametrize("bad", ["", "abc", "0123456789ABCDEF01234567", "../x", PREFIX + "0"])

@@ -14,8 +14,8 @@ import pytest
 from sqlalchemy import select
 
 from app.core.exceptions import TourNotFoundException
-from app.models.enums import AIJobType, HotspotAutoSource, HotspotType
-from app.models.tours import AIJob, Hotspot, Scene, Tour
+from app.models.enums import HotspotAutoSource, HotspotType
+from app.models.tours import Hotspot, Scene, Tour
 from app.schemas.tour import HotspotCreate, HotspotPosition, HotspotPositionUpdate, HotspotUpdate
 from app.services.tour import (
     create_hotspot,
@@ -26,7 +26,6 @@ from app.services.tour import (
 from app.services.tour_ai.background import (
     _apply_spatial_navigation,
     _apply_spatial_tour_plan,
-    apply_hotspot_suggestions,
 )
 from app.services.tour_ai.helpers import _ensure_navigation_hotspots
 
@@ -81,37 +80,6 @@ async def test_rest_create_sets_manual(db_session, test_user) -> None:
         HotspotCreate(position=HotspotPosition(yaw=0, pitch=0), title="Door"),
     )
     assert hotspot.auto_source == HotspotAutoSource.manual
-
-
-@pytest.mark.asyncio
-async def test_apply_suggestions_sets_llm(db_session, test_user) -> None:
-    _, scenes = await _tour_with_scenes(db_session, test_user)
-    job = AIJob(
-        user_id=test_user.id,
-        job_type=AIJobType.suggest_hotspots.value,
-        status="completed",
-        progress=100,
-        result={
-            "hotspots": [
-                {
-                    "id": "sug-1",
-                    "type": "navigation",
-                    "position": {"yaw": 30, "pitch": -5},
-                    "target_scene_id": scenes[1].id,
-                    "suggested_title": "To room 1",
-                },
-                {"id": "sug-2", "type": "info", "position": {"yaw": 90, "pitch": 0}},
-            ]
-        },
-    )
-    db_session.add(job)
-    await db_session.flush()
-
-    created = await apply_hotspot_suggestions(
-        db_session, scenes[0].id, test_user.id, ["sug-1", "sug-2"], job_id=job.id
-    )
-    assert len(created) == 2
-    assert {h.auto_source for h in created} == {HotspotAutoSource.llm}
 
 
 @pytest.mark.asyncio

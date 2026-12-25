@@ -17,7 +17,7 @@ the input.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeVar, cast
 
@@ -107,21 +107,6 @@ def as_viewer(viewer: Viewer | Any | None) -> Viewer:
 def is_owner(viewer: Viewer | Any | None, obj: Any) -> bool:
     uid = as_viewer(viewer).id
     return uid is not None and uid == _get(obj, "owner_id")
-
-
-def is_counterparty(viewer: Viewer | Any | None, obj: Any) -> bool:
-    uid = as_viewer(viewer).id
-    other = _get(obj, "counterparty_user_id")
-    if other is None:
-        other = _get(_get(obj, "counterparty_user"), "id")
-    return uid is not None and uid == other
-
-
-def is_matched(viewer: Viewer | Any | None, matched: bool | Callable[[], bool]) -> bool:
-    """True when the viewer is signed in and the match check passes (a flag or a callable)."""
-    if as_viewer(viewer).user is None:
-        return False
-    return matched if isinstance(matched, bool) else bool(matched())
 
 
 def _replace(obj: T, updates: dict[str, Any]) -> T:

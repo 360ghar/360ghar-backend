@@ -304,26 +304,6 @@ def _convert_to_degrees(value) -> float | None:
         return None
 
 
-def get_image_dimensions(image_bytes: bytes) -> tuple[int, int]:
-    """
-    Get image dimensions (width, height).
-
-    Args:
-        image_bytes: Raw image bytes
-
-    Returns:
-        Tuple of (width, height)
-    """
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(image_bytes)) as img:
-            return img.size
-    except Exception as e:
-        logger.error("Failed to get image dimensions: %s", e, exc_info=True)
-        raise
-
-
 def validate_image_decodes(image_bytes: bytes) -> None:
     """
     Raise if the bytes are not a fully decodable image.

@@ -215,9 +215,6 @@ FIRST_NAMES_M = ["Arjun", "Vikram", "Rohit", "Amit", "Suresh", "Manish", "Deepak
 FIRST_NAMES_F = ["Priya", "Neha", "Anjali", "Pooja", "Shruti", "Swati", "Ritu", "Meera", "Divya", "Kavita", "Suman", "Rekha", "Nisha", "Arti", "Sneha"]
 LAST_NAMES = ["Sharma", "Patel", "Kumar", "Singh", "Gupta", "Agarwal", "Joshi", "Reddy", "Verma", "Mishra", "Tiwari", "Yadav", "Chauhan", "Pandey", "Saxena", "Bhat", "Rao", "Nair", "Menon", "Iyer"]
 
-# ── Professions ────────────────────────────────────────────────
-PROFESSIONS = ["Software Engineer", "Product Manager", "Data Scientist", "Marketing Executive", "CA", "Doctor", "Lawyer", "Teacher", "Consultant", "Freelancer", "Business Owner", "Banker", "Architect", "Designer", "Content Writer"]
-
 # ── Flatmates enums ────────────────────────────────────────────
 FLATMATES_MODES = ["seeker", "room_poster", "co_hunter", "open_to_both"]
 SLEEP_SCHEDULES = ["early_bird", "night_owl", "flexible"]

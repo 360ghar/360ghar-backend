@@ -1015,7 +1015,7 @@
           "users"
         ],
         "summary": "Get current user auth state",
-        "description": "Compute and return the current auth gate stage for the user.\n\nReturns the centralized gate state:\n  ``stage``: one of identifier_verification, password_setup,\n    profile_completion, app_onboarding, active\n  ``next_action``: what the client should route to\n  ``missing_fields``: profile fields still required (if applicable)\n\nThe ``app`` query param selects which app's onboarding check to run\n(defaults to ``flatmates``).  New apps register their check via\n:func:`register_app_onboarding_check` during startup.",
+        "description": "Compute and return the current auth gate stage for the user.\n\nReturns the centralized gate state:\n  ``stage``: one of identifier_verification, password_setup,\n    profile_completion, app_onboarding, active\n  ``next_action``: what the client should route to\n  ``missing_fields``: profile fields still required (if applicable)\n\nThe ``app`` query param selects which app's onboarding check to run\n(defaults to ``flatmates``).",
         "operationId": "get_auth_state_api_v1_users_me_auth_state_get",
         "parameters": [
           {

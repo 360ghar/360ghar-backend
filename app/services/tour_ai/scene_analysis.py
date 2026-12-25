@@ -222,33 +222,6 @@ async def _run_tour_analysis(job_id: str, tour_id: str):
 # ====================
 
 
-async def generate_scene_description(
-    db: AsyncSession, scene_id: str, user_id: int, options: dict[str, Any] | None = None
-) -> AIJob:
-    """Generate AI description for a scene."""
-    from app.services.tour import get_scene
-
-    scene = await get_scene(db, scene_id, user_id)
-
-    if scene.tour.user_id != user_id:
-        raise ForbiddenException(detail="Access denied")
-    if not scene_is_ready(scene):
-        raise SceneNotReadyError()
-
-    # The worker runs _run_description_generation(job.id, **payload).
-    return await enqueue_job(
-        db,
-        user_id=user_id,
-        job_type=AIJobType.generate_description,
-        scene_id=scene_id,
-        payload={
-            "scene_id": scene_id,
-            "image_url": vision_image_url(scene),
-            "options": options or {},
-        },
-    )
-
-
 async def generate_tour_descriptions(
     db: AsyncSession, tour_id: str, user_id: int, options: dict[str, Any] | None = None
 ) -> AIJob:
@@ -271,80 +244,6 @@ async def generate_tour_descriptions(
         tour_id=tour_id,
         payload={"tour_id": tour_id, "options": options or {}},
     )
-
-
-async def _run_description_generation(
-    job_id: str, scene_id: str, image_url: str, options: dict[str, Any]
-):
-    """Generate description for a scene.
-
-    The worker calls it (queue handler). Creates its own database session.
-    """
-    session_factory = get_bg_session_factory()
-    async with session_factory() as db:
-        try:
-            job = await update_job_status(db, job_id, "processing", 10)
-
-            provider = await _get_ai_provider_safe()
-
-            # Download and encode image
-            image_base64, mime_type = await _queued_image(db, job, scene_id, image_url)
-            vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
-            del image_base64
-
-            await update_job_status(db, job_id, "processing", 30)
-
-            # Build prompt based on options
-            tone = options.get("tone", "professional")
-            length = options.get("length", "medium")
-            include_features = options.get("include_features", True)
-            target_audience = options.get("target_audience", "home buyers")
-
-            length_guide = {
-                "short": "1-2 sentences",
-                "medium": "2-4 sentences",
-                "long": "4-6 sentences",
-            }
-
-            system_prompt = f"""You are a professional real estate copywriter.
-Write a compelling description for this room/space in a {tone} tone.
-Target audience: {target_audience}
-Length: {length_guide.get(length, "2-4 sentences")}
-{"Include specific features you observe." if include_features else "Focus on the atmosphere and feel."}
-
-Respond in JSON format:
-{{
-    "description": "your description here"
-}}"""
-
-            messages = [
-                AIMessage(role=AIRole.SYSTEM, content=system_prompt),
-                AIMessage(role=AIRole.USER, content="Write a description for this 360° panorama."),
-            ]
-
-            await update_job_status(db, job_id, "processing", 60)
-
-            result = await _complete_json_with_retry(provider, messages, vision_input)
-            del vision_input
-
-            descriptions = {scene_id: result.get("description", "")}
-
-            if not any(descriptions.values()):
-                raise ValueError("No panorama descriptions could be generated.")
-            await update_job_status(
-                db, job_id, "completed", 100, result={"descriptions": descriptions}
-            )
-            await db.commit()
-            logger.info("Description generated for scene %s", scene_id)
-
-        except AIProviderError as e:
-            logger.error("AI provider error during description generation: %s", e, exc_info=True)
-            await update_job_status(db, job_id, "failed", error_message=str(e))
-            await db.commit()
-        except Exception as e:
-            logger.error("Error during description generation: %s", e, exc_info=True)
-            await update_job_status(db, job_id, "failed", error_message=str(e))
-            await db.commit()
 
 
 async def _run_tour_description_generation(job_id: str, tour_id: str, options: dict[str, Any]):

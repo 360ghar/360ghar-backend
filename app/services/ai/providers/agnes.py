@@ -32,14 +32,6 @@ class AgnesProvider(AIProvider):
     def name(self) -> str:
         return "Agnes AI"
 
-    @property
-    def supports_vision(self) -> bool:
-        return True
-
-    @property
-    def supports_json_mode(self) -> bool:
-        return True
-
     def _get_api_url(self) -> str:
         """Chat completions endpoint under the configured Agnes base URL."""
         return f"{settings.AGNES_API_BASE}/chat/completions"

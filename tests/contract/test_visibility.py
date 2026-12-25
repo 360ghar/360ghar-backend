@@ -11,11 +11,8 @@ from app.config import settings
 from app.models.enums import UserRole
 from app.schemas.base import PublicUserRef
 from app.schemas.property import Property, PropertyAgent
-from app.services import visibility
 from app.services.visibility import (
     Viewer,
-    is_counterparty,
-    is_matched,
     is_owner,
     mask_owner_contact,
     mask_owner_contacts,
@@ -74,16 +71,6 @@ def test_viewer_reads_admin_and_agent_roles_from_user_or_enum():
 def test_role_helpers():
     assert is_owner(_owner_viewer(), {"owner_id": OWNER_ID})
     assert not is_owner(_stranger(), {"owner_id": OWNER_ID})
-    assert is_counterparty(_user(7), SimpleNamespace(counterparty_user_id=7))
-    assert is_counterparty(_user(7), SimpleNamespace(counterparty_user=SimpleNamespace(id=7)))
-    assert not is_counterparty(None, SimpleNamespace(counterparty_user_id=7))
-
-
-def test_is_matched_takes_a_flag_or_a_callable():
-    assert is_matched(_stranger(), True)
-    assert not is_matched(_stranger(), False)
-    assert is_matched(_stranger(), lambda: True)
-    assert not is_matched(None, True)  # anonymous viewers are never matched
 
 
 # --- mask_owner_contact --------------------------------------------------------------
@@ -300,15 +287,3 @@ def test_public_user_ref_keeps_only_id_name_and_avatar():
         "display_name": "Asha",
         "avatar_url": "https://img/a.png",
     }
-
-
-def test_visibility_module_exports_the_public_api():
-    for name in (
-        "Viewer",
-        "mask_owner_contact",
-        "mask_visit_contacts",
-        "is_owner",
-        "is_counterparty",
-        "is_matched",
-    ):
-        assert hasattr(visibility, name)

@@ -283,10 +283,3 @@ class RedisCacheBackend:
         except Exception as e:
             logger.error("Redis clear error: %s", e)
             return False
-
-    def get_stats(self) -> dict:
-        """Get cache statistics."""
-        stats = self.stats.to_dict()
-        stats["backend"] = "redis"
-        stats["available"] = self.is_available()
-        return stats

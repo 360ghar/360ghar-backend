@@ -377,18 +377,6 @@ class AIProvider(ABC):
         """Human-readable name of the provider."""
         pass
 
-    @property
-    @abstractmethod
-    def supports_vision(self) -> bool:
-        """Whether this provider supports vision/image inputs."""
-        pass
-
-    @property
-    @abstractmethod
-    def supports_json_mode(self) -> bool:
-        """Whether this provider supports structured JSON output mode."""
-        pass
-
     @abstractmethod
     async def complete(
         self,

@@ -81,8 +81,7 @@ async def get_auth_state(
       ``missing_fields``: profile fields still required (if applicable)
 
     The ``app`` query param selects which app's onboarding check to run
-    (defaults to ``flatmates``).  New apps register their check via
-    :func:`register_app_onboarding_check` during startup.
+    (defaults to ``flatmates``).
     """
     return await compute_auth_gate_state(db, current_user, app=app.value)
 

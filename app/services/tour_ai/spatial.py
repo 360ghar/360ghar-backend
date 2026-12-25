@@ -14,8 +14,7 @@ Pipeline:
     2. assign_scene_ids()  — derive stable scene ids from detected room types.
     3. build_graph()       — match each opening to the best target scene, enforce
        bidirectional links, dedupe, and repair connectivity.  (deterministic)
-    4. build_spatial_tour() — orchestrates the above into a tour-plan dict whose
-       scene/hotspot shape mirrors the API (Scene/Hotspot) and tour.json.
+    4. analyze_and_build_scenes() — runs the steps above for one tour.
 
 Coordinate convention (see coordinates.ts + PSV v5):
     yaw  = x_fraction * 360 - 180     (0 = image center, + right, - left)
@@ -772,31 +771,6 @@ def graph_summary(scenes: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def scenes_to_tour_plan(title: str, scenes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Serialize graph scenes into the tour.json / API shape."""
-    ordered = sorted(scenes, key=lambda s: (_ORDER_PRIORITY.get(s["room_type"], 50), s["id"]))
-    start = start_scene_id(scenes)
-    out_scenes = []
-    for idx, s in enumerate(ordered):
-        out_scenes.append(
-            {
-                "id": s["id"],
-                "title": s["title"],
-                "description": s.get("description"),
-                "image_url": s.get("image_url"),
-                "order_index": idx,
-                "metadata": {"initial_view": {"yaw": s.get("facing_yaw", 0.0), "pitch": 0, "zoom": 50}},
-                "hotspots": s["hotspots"],
-            }
-        )
-    return {
-        "title": title,
-        "generator": "spatial-ai-v1",
-        "initial_scene_id": start,
-        "scenes": out_scenes,
-    }
-
-
 async def analyze_and_build_scenes(
     panoramas: list[dict[str, Any]],
     provider: Any,
@@ -863,27 +837,12 @@ async def analyze_and_build_scenes(
     return scenes
 
 
-async def build_spatial_tour(
-    panoramas: list[dict[str, Any]],
-    provider: Any,
-    title: str = "Virtual Tour",
-) -> dict[str, Any]:
-    """Build a complete spatial tour plan from panoramas.
-
-    Returns: tour-plan dict (see scenes_to_tour_plan).
-    """
-    scenes = await analyze_and_build_scenes(panoramas, provider)
-    return scenes_to_tour_plan(title, scenes)
-
-
 __all__ = [
     "analyze_panorama",
     "analyze_and_build_scenes",
     "assign_scene_ids",
     "build_graph",
-    "build_spatial_tour",
     "graph_summary",
-    "scenes_to_tour_plan",
     "start_scene_id",
     "SPATIAL_SYSTEM_PROMPT",
 ]

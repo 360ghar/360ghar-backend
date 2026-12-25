@@ -20,7 +20,6 @@ from . import handlers
 from .background import (
     _run_tour_generation,
     _run_tour_optimization,
-    apply_hotspot_suggestions,
     optimize_tour,
     spatial_connect_existing_tour,
 )
@@ -33,9 +32,7 @@ from .helpers import (
     ROOM_TYPES,
     SCENE_ANALYSIS_PROMPT,
     _build_hotspot_suggestion_prompt,
-    _call_ai_with_retry,
     _complete_json_with_retry,
-    _create_retry_decorator,
     _download_image_as_base64,
     _ensure_navigation_hotspots,
     _get_ai_provider_safe,
@@ -61,13 +58,11 @@ from .jobs import (
 
 # ---- scene_analysis (scene analysis & description generation) ----
 from .scene_analysis import (
-    _run_description_generation,
     _run_scene_analysis,
     _run_tour_analysis,
     _run_tour_description_generation,
     analyze_scene,
     analyze_tour_scenes,
-    generate_scene_description,
     generate_tour_descriptions,
 )
 
@@ -85,9 +80,7 @@ __all__ = [
     "ROOM_TYPES",
     "SCENE_ANALYSIS_PROMPT",
     "_build_hotspot_suggestion_prompt",
-    "_call_ai_with_retry",
     "_complete_json_with_retry",
-    "_create_retry_decorator",
     "_download_image_as_base64",
     "_ensure_navigation_hotspots",
     "_get_ai_provider_safe",
@@ -101,11 +94,9 @@ __all__ = [
     # scene_analysis
     "analyze_scene",
     "analyze_tour_scenes",
-    "generate_scene_description",
     "generate_tour_descriptions",
     "_run_scene_analysis",
     "_run_tour_analysis",
-    "_run_description_generation",
     "_run_tour_description_generation",
     # hotspot_suggestions
     "suggest_scene_hotspots",
@@ -113,7 +104,6 @@ __all__ = [
     "_run_hotspot_suggestions",
     "_run_tour_hotspot_suggestions",
     # background
-    "apply_hotspot_suggestions",
     "optimize_tour",
     "_run_tour_generation",
     "_run_tour_optimization",

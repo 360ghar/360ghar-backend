@@ -21,14 +21,6 @@ class _DummyProvider(AIProvider):
     def name(self) -> str:
         return "dummy"
 
-    @property
-    def supports_vision(self) -> bool:
-        return False
-
-    @property
-    def supports_json_mode(self) -> bool:
-        return True
-
     async def complete(self, messages, vision_input=None) -> str:
         raise NotImplementedError
 

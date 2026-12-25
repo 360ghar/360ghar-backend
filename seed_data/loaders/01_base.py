@@ -55,9 +55,6 @@ class IDMap:
     def get(self, entity: str, key: str) -> Any | None:
         return self._maps.get(entity, {}).get(key)
 
-    def get_all(self, entity: str) -> dict[str, Any]:
-        return self._maps.get(entity, {})
-
     def has(self, entity: str, key: str) -> bool:
         return key in self._maps.get(entity, {})
 
@@ -117,18 +114,6 @@ class BaseLoader(ABC):
         stmt = select(self.model_class).where(and_(*conditions))
         result = await session.execute(stmt)
         return result.scalar_one_or_none() is not None
-
-    async def _create_record(
-        self, session: AsyncSession, data: dict[str, Any]
-    ) -> Any | None:
-        """Create a single record if it doesn't exist. Returns the record or None."""
-        clean = self._strip_meta_keys(data)
-        if await self._record_exists(session, clean):
-            return None
-        record = self.model_class(**clean)
-        session.add(record)
-        await session.flush()
-        return record
 
     async def load(
         self,

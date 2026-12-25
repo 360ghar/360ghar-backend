@@ -83,11 +83,6 @@ GPU_JOB_TYPES = (
 RUNNERS: dict[AIJobType, tuple[Any, str, float]] = {
     AIJobType.analyze_scene: (scene_analysis, "_run_scene_analysis", SCENE_TIMEOUT_S),
     AIJobType.analyze_scenes: (scene_analysis, "_run_tour_analysis", TOUR_WIDE_TIMEOUT_S),
-    AIJobType.generate_description: (
-        scene_analysis,
-        "_run_description_generation",
-        SCENE_TIMEOUT_S,
-    ),
     AIJobType.generate_descriptions: (
         scene_analysis,
         "_run_tour_description_generation",

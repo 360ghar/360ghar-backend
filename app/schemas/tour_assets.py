@@ -25,7 +25,6 @@ ALLOWED_FRAME_HOSTS = {"res.cloudinary.com"}
 # capture_meta is a free JSON object of at most 16 KB (compact UTF-8 JSON).
 CAPTURE_META_MAX_BYTES = 16 * 1024
 
-PLAN_MODEL_SCHEMA = "tours360.plan-model/1"
 PLAN_MAX_WALLS = 500
 PLAN_MAX_OPENINGS = 300
 PLAN_MAX_ROOMS = 60
@@ -291,7 +290,6 @@ class PlanModelData(_Shape):
 __all__ = [
     "ALLOWED_FRAME_HOSTS",
     "CAPTURE_META_MAX_BYTES",
-    "PLAN_MODEL_SCHEMA",
     "AssetImage",
     "AssetOriginal",
     "CaptureMeta",

@@ -262,15 +262,3 @@ class InMemoryCacheBackend:
 
         if expired_keys:
             logger.debug("Cleaned up %s expired entries", len(expired_keys))
-
-    def get_size(self) -> int:
-        """Current number of entries (approximate, not locked)."""
-        return len(self._cache)
-
-    def get_stats(self) -> dict:
-        """Get cache statistics including size info."""
-        stats = self.stats.to_dict()
-        stats["size"] = self.get_size()
-        stats["max_size"] = self._max_size
-        stats["max_entry_bytes"] = self._max_entry_bytes
-        return stats

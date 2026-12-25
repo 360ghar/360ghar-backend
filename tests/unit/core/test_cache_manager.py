@@ -306,23 +306,6 @@ class TestCacheManager:
         mock_primary.disconnect.assert_called_once()
         mock_fallback.disconnect.assert_called_once()
 
-    def test_get_stats(self):
-        """Test get_stats returns stats dictionary."""
-        mock_backend = MagicMock()
-        mock_backend.is_available.return_value = True
-        mock_backend.stats = MagicMock()
-        mock_backend.stats.to_dict.return_value = {"hits": 100, "misses": 10}
-
-        manager = CacheManager(backend=mock_backend)
-        manager._use_fallback = False
-
-        stats = manager.get_stats()
-
-        assert stats["available"] is True
-        assert stats["using_fallback"] is False
-        assert "primary" in stats
-
-
 class TestCacheModuleFunctions:
     """Tests for cache module-level functions."""
 

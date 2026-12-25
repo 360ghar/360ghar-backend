@@ -66,15 +66,6 @@ def role_of(deps: list[str]) -> str:
     return "Public"
 
 
-VERB = {
-    "GET": "view",
-    "POST": "create / submit",
-    "PUT": "update",
-    "PATCH": "update",
-    "DELETE": "delete",
-}
-
-
 def humanize(summary: str, doc: str) -> str:
     s = (summary or "").strip()
     if not s:

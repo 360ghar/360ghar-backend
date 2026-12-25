@@ -31,7 +31,6 @@ from app.models.tours import Hotspot, Scene, Tour
 from app.schemas.tour import ai_hotspot_position
 from app.services.ai import (
     AIMessage,
-    AIProvider,
     AIProviderError,
     AIProviderType,
     VisionInput,
@@ -113,34 +112,6 @@ async def _complete_json_with_retry(
         AIProviderError: After all retries are exhausted
     """
     return dict(await ai_provider.complete_json(messages, vision_input))
-
-
-@_create_retry_decorator()
-async def _call_ai_with_retry(
-    ai_provider: AIProvider,
-    messages: list[AIMessage],
-    vision_inputs: list[VisionInput] | None = None,
-) -> str:
-    """
-    Call AI provider with automatic retry on AIProviderError.
-
-    Args:
-        ai_provider: The AI provider instance
-        messages: List of AI messages
-        vision_inputs: Optional vision inputs for image analysis
-
-    Returns:
-        The AI response content
-
-    Raises:
-        AIProviderError: After all retries are exhausted
-    """
-    return str(
-        await ai_provider.complete(
-            messages=messages,
-            vision_input=vision_inputs[0] if vision_inputs else None,
-        )
-    )
 
 
 # Room type mappings for scene analysis

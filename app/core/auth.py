@@ -462,15 +462,6 @@ class SupabaseClientManager:
         client = get_supabase_auth_http_client()
         return await client.get(url, headers=headers)
 
-    async def admin_find_user_by_phone(self, phone: str) -> dict[str, Any] | None:
-        """Lookup a user via Supabase GoTrue Admin by phone.
-
-        Returns the user dict on success, ``None`` on not-found / bad
-        response, or a tagged failure dict when the Supabase host is
-        unreachable.
-        """
-        return await self._admin_find_user_by_field("phone", phone)
-
     async def admin_get_user_by_email(self, email: str) -> dict[str, Any] | None:
         """Lookup a Supabase Auth user by email via GoTrue Admin API."""
         return await self._admin_find_user_by_field("email", email)
@@ -517,30 +508,6 @@ class SupabaseClientManager:
             resp.text[:300],
         )
         return None
-
-    async def admin_link_identity(self, user_id: str, provider: str, id_token: str) -> bool | dict[str, Any]:
-        """Link an OAuth identity to an existing Supabase user via GoTrue Admin API.
-
-        Returns ``True`` on success, ``False`` on a non-retryable
-        failure, or a tagged failure dict on a transient network / DNS
-        error.
-        """
-        url = self._admin_url(f"/admin/users/{user_id}/identities")
-        payload = {"provider": provider, "id_token": id_token}
-        try:
-            resp = await self._post_with_retry(url, json=payload)
-        except _RETRYABLE_NETWORK_ERRORS as exc:
-            logger.warning("Admin link identity unreachable: %s", exc)
-            return _make_failure(AuthFailureReason.PROVIDER_UNREACHABLE, str(exc))
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Admin link identity error: %s", exc)
-            return _make_failure(AuthFailureReason.PROVIDER_ERROR, str(exc))
-
-        if resp.status_code in (200, 201):
-            logger.info("Successfully linked %s identity to user %s", provider, user_id)
-            return True
-        logger.warning("Failed to link identity: %s %s", resp.status_code, resp.text[:200])
-        return False
 
     async def admin_delete_user(self, user_id: str) -> bool | dict[str, Any]:
         """Hard-delete a Supabase Auth user via the GoTrue Admin API.
@@ -620,28 +587,9 @@ async def verify_supabase_token(token: str) -> dict[str, Any] | None:
     return await _manager.verify_token(token)
 
 
-async def admin_find_user_by_phone(phone: str) -> dict[str, Any] | None:
-    """Lookup a user via Supabase GoTrue Admin by phone.
-
-    Requires service role key configured in settings.SUPABASE_SECRET_KEY.
-    Returns a minimal user dict if found, ``None`` if not found / bad
-    response, or a tagged failure dict if the provider is unreachable.
-    """
-    return await _manager.admin_find_user_by_phone(phone)
-
-
 async def admin_get_user_by_email(email: str) -> dict[str, Any] | None:
     """Lookup a Supabase Auth user by email via GoTrue Admin API."""
     return await _manager.admin_get_user_by_email(email)
-
-
-async def admin_link_identity(user_id: str, provider: str, id_token: str) -> bool | dict[str, Any]:
-    """Link an OAuth identity to an existing Supabase Auth user.
-
-    Returns ``True`` on success, ``False`` on a non-retryable failure,
-    or a tagged failure dict on a transient network / DNS error.
-    """
-    return await _manager.admin_link_identity(user_id, provider, id_token)
 
 
 async def admin_create_user(

@@ -277,21 +277,3 @@ class CacheManager:
     def is_available(self) -> bool:
         """Check if cache is available."""
         return self.backend.is_available()
-
-    def get_stats(self) -> dict[str, Any]:
-        """Get cache statistics."""
-        stats: dict[str, Any] = {"backend": "null", "available": False}
-
-        if hasattr(self._primary, "stats"):
-            stats["primary"] = self._primary.stats.to_dict()
-            stats["backend"] = self._primary.__class__.__name__
-
-        if hasattr(self._fallback, "stats") and not isinstance(
-            self._fallback, NullCacheBackend
-        ):
-            stats["fallback"] = self._fallback.stats.to_dict()
-
-        stats["available"] = self.is_available()
-        stats["using_fallback"] = self._use_fallback
-
-        return stats

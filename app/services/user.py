@@ -850,13 +850,8 @@ _APP_PROFILE_FIELDS: dict[str, tuple[str, ...]] = {
 
 
 # ── Multi-app onboarding registry ────────────────────────────────────────────
-# Each app registers a callable that inspects the live User row and returns
-# True when that app's onboarding is complete.  New apps call
-# ``register_app_onboarding_check("stays", fn)`` during startup.
-#
-# All four consumer apps are registered here.  The check is a simple boolean
-# column on the users table; more complex apps can override via
-# ``register_app_onboarding_check`` at startup.
+# Each app has a callable that inspects the live User row and returns True when
+# that app's onboarding is complete: a boolean column on the users table.
 
 _APP_ONBOARDING_CHECKS: dict[str, Callable[[User], bool]] = {
     "flatmates": lambda u: bool(getattr(u, "flatmates_onboarding_completed", False)),
@@ -877,15 +872,6 @@ _APP_ONBOARDING_COLUMNS: dict[str, str] = {
     "stays": "stays_onboarding_completed",
     "estate": "estate_onboarding_completed",
 }
-
-
-def register_app_onboarding_check(app: str, check: Callable[[User], bool]) -> None:
-    """Register an onboarding-completion check for a new app.
-
-    ``check`` receives the live :class:`User` row and must return ``True``
-    when that app's onboarding is complete.
-    """
-    _APP_ONBOARDING_CHECKS[app] = check
 
 
 async def complete_app_onboarding(db: AsyncSession, user: User, *, app: str) -> User:

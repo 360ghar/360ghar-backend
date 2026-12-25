@@ -73,28 +73,3 @@ class CacheStats:
     sets: int = field(default=0)
     deletes: int = field(default=0)
     errors: int = field(default=0)
-
-    @property
-    def hit_rate(self) -> float:
-        """Calculate cache hit rate."""
-        total = self.hits + self.misses
-        return self.hits / total if total > 0 else 0.0
-
-    def to_dict(self) -> dict:
-        """Convert stats to dictionary for serialization."""
-        return {
-            "hits": self.hits,
-            "misses": self.misses,
-            "sets": self.sets,
-            "deletes": self.deletes,
-            "errors": self.errors,
-            "hit_rate": round(self.hit_rate, 4),
-        }
-
-    def reset(self) -> None:
-        """Reset all statistics to zero."""
-        self.hits = 0
-        self.misses = 0
-        self.sets = 0
-        self.deletes = 0
-        self.errors = 0
