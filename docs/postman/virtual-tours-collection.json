@@ -221,7 +221,7 @@
         {
           "name": "Update Tour",
           "request": {
-            "method": "PUT",
+            "method": "PATCH",
             "header": [],
             "body": {
               "mode": "raw",
@@ -558,62 +558,9 @@
           "response": []
         },
         {
-          "name": "Reorder Scenes",
-          "request": {
-            "method": "PUT",
-            "header": [],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"scene_ids\": [\"scene-2\", \"scene-1\", \"scene-3\"]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/tours/{{test_tour_id}}/scenes/reorder",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tours",
-                "{{test_tour_id}}",
-                "scenes",
-                "reorder"
-              ]
-            },
-            "description": "Reorder scenes within a tour. Provide the scene IDs in the desired order."
-          },
-          "response": []
-        },
-        {
-          "name": "Get Scene",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/scenes/{{test_scene_id}}",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "scenes",
-                "{{test_scene_id}}"
-              ]
-            },
-            "description": "Get a scene by ID with all its hotspots."
-          },
-          "response": []
-        },
-        {
           "name": "Update Scene",
           "request": {
-            "method": "PUT",
+            "method": "PATCH",
             "header": [],
             "body": {
               "mode": "raw",
@@ -739,30 +686,9 @@
           "response": []
         },
         {
-          "name": "Get Hotspot",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/hotspots/{{test_hotspot_id}}",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "hotspots",
-                "{{test_hotspot_id}}"
-              ]
-            },
-            "description": "Get a hotspot by ID."
-          },
-          "response": []
-        },
-        {
           "name": "Update Hotspot",
           "request": {
-            "method": "PUT",
+            "method": "PATCH",
             "header": [],
             "body": {
               "mode": "raw",
@@ -974,39 +900,6 @@
           "response": []
         },
         {
-          "name": "Update Floor Plan Markers",
-          "request": {
-            "method": "PUT",
-            "header": [],
-            "body": {
-              "mode": "raw",
-              "raw": "[\n  {\n    \"scene_id\": \"scene-1\",\n    \"x\": 50.0,\n    \"y\": 50.0,\n    \"label\": \"Entry Point\"\n  },\n  {\n    \"scene_id\": \"scene-2\",\n    \"x\": 75.0,\n    \"y\": 25.0,\n    \"label\": \"Master Bedroom\"\n  }\n]",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/tours/{{test_tour_id}}/floor-plans/{{test_floor_plan_id}}/markers",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tours",
-                "{{test_tour_id}}",
-                "floor-plans",
-                "{{test_floor_plan_id}}",
-                "markers"
-              ]
-            },
-            "description": "Update only the markers on a floor plan. This is a convenience endpoint for marker placement in the editor."
-          },
-          "response": []
-        },
-        {
           "name": "Delete Floor Plan",
           "request": {
             "method": "DELETE",
@@ -1110,32 +1003,6 @@
               ]
             },
             "description": "Get a publicly accessible tour by ID. This endpoint is used by the public viewer and embed page. The tour must be published and public."
-          },
-          "response": []
-        },
-        {
-          "name": "Get Public Tour Scenes",
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/public/tours/{{test_tour_id}}/scenes",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "public",
-                "tours",
-                "{{test_tour_id}}",
-                "scenes"
-              ]
-            },
-            "description": "Get all scenes for a publicly accessible tour. Returns scenes ordered by order_index with their hotspots."
           },
           "response": []
         },
@@ -1276,61 +1143,6 @@
           "response": []
         },
         {
-          "name": "Optimize Tour",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"goals\": [\"improve_engagement\", \"better_navigation\"],\n  \"focus_areas\": [\"hotspot_placement\", \"scene_order\"],\n  \"update_titles\": true,\n  \"update_descriptions\": true,\n  \"suggest_hotspots\": true,\n  \"language\": \"en\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/ai/tours/{{test_tour_id}}/optimize",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ai",
-                "tours",
-                "{{test_tour_id}}",
-                "optimize"
-              ]
-            },
-            "description": "Optimize an existing tour using AI suggestions."
-          },
-          "response": []
-        },
-        {
-          "name": "Analyze Scene",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/ai/scenes/{{test_scene_id}}/analyze",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ai",
-                "scenes",
-                "{{test_scene_id}}",
-                "analyze"
-              ]
-            },
-            "description": "Analyze a single scene using AI. Returns room type, suggested title/description, and quality assessment."
-          },
-          "response": []
-        },
-        {
           "name": "Suggest Scene Hotspots",
           "request": {
             "method": "POST",
@@ -1350,61 +1162,6 @@
               ]
             },
             "description": "Get AI-suggested hotspots for a scene. Analyzes the panorama to suggest optimal navigation and info hotspot placements."
-          },
-          "response": []
-        },
-        {
-          "name": "Suggest Tour Hotspots",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/ai/tours/{{test_tour_id}}/hotspots",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ai",
-                "tours",
-                "{{test_tour_id}}",
-                "hotspots"
-              ]
-            },
-            "description": "Get AI-suggested hotspots for all scenes in a tour. Analyzes all panoramas and suggests navigation hotspots to connect scenes."
-          },
-          "response": []
-        },
-        {
-          "name": "Generate Scene Description",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"tone\": \"professional\",\n  \"length\": \"medium\",\n  \"include_features\": true,\n  \"target_audience\": \"home buyers\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/ai/scenes/{{test_scene_id}}/description",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ai",
-                "scenes",
-                "{{test_scene_id}}",
-                "description"
-              ]
-            },
-            "description": "Generate AI description for a scene. Creates a compelling description based on the panorama content. Options: tone (professional/casual/luxury/friendly), length (short/medium/long)."
           },
           "response": []
         },
@@ -1521,77 +1278,6 @@
               ]
             },
             "description": "Cancel a running AI processing job. Only pending or processing jobs can be cancelled."
-          },
-          "response": []
-        },
-        {
-          "name": "Apply Scene Analysis",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"suggestions\": [\n    {\n      \"scene_id\": \"{{test_scene_id}}\",\n      \"title\": \"Modern Living Room\",\n      \"description\": \"Spacious living area with contemporary design\",\n      \"room_type\": \"living_room\"\n    }\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/ai/tours/{{test_tour_id}}/apply-analysis",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ai",
-                "tours",
-                "{{test_tour_id}}",
-                "apply-analysis"
-              ]
-            },
-            "description": "Apply AI scene analysis suggestions to scenes. Updates scene titles and descriptions based on selected suggestions."
-          },
-          "response": []
-        },
-        {
-          "name": "Apply Hotspot Suggestions",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"suggestion_ids\": [\"suggestion-1\", \"suggestion-2\"]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/ai/scenes/{{test_scene_id}}/apply-hotspots?job_id={{test_ai_job_id}}",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "ai",
-                "scenes",
-                "{{test_scene_id}}",
-                "apply-hotspots"
-              ],
-              "query": [
-                {
-                  "key": "job_id",
-                  "value": "{{test_ai_job_id}}",
-                  "description": "Job ID containing suggestions"
-                }
-              ]
-            },
-            "description": "Apply AI hotspot suggestions to a scene. Creates hotspots based on the selected suggestion IDs."
           },
           "response": []
         }

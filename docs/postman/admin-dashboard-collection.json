@@ -2105,114 +2105,6 @@
           "response": []
         },
         {
-          "name": "📨 Send to Token (Admin)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"token\": \"{{notification_token}}\",\n  \"title\": \"Promo\",\n  \"body\": \"Limited-time offer\",\n  \"data\": {\n    \"screen\": \"offers\"\n  },\n  \"deep_link\": \"app://offers\",\n  \"image\": \"https://example.com/banner.jpg\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/notifications/send/token",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "notifications",
-                "send",
-                "token"
-              ]
-            },
-            "description": "Admin-only push to a single device token."
-          },
-          "response": []
-        },
-        {
-          "name": "👤 Send to User (Admin)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"user_id\": \"{{notification_user_supabase_id}}\",\n  \"title\": \"Account Update\",\n  \"body\": \"Your profile was updated\",\n  \"data\": {\n    \"screen\": \"profile\"\n  },\n  \"deep_link\": \"app://profile\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/notifications/send/user",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "notifications",
-                "send",
-                "user"
-              ]
-            },
-            "description": "Admin-only send to a Supabase user_id (UUID)."
-          },
-          "response": []
-        },
-        {
-          "name": "📦 Send Bulk Tokens (Admin)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"tokens\": [\n    \"{{notification_token}}\"\n  ],\n  \"title\": \"Bulk Update\",\n  \"body\": \"Hello users\",\n  \"data\": {\n    \"screen\": \"home\"\n  },\n  \"deep_link\": \"app://home\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/notifications/send/bulk",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "notifications",
-                "send",
-                "bulk"
-              ]
-            },
-            "description": "Admin-only bulk send to device tokens (max 500 per request)."
-          },
-          "response": []
-        },
-        {
           "name": "✅ Mark Delivery Opened",
           "request": {
             "method": "POST",
@@ -2549,27 +2441,6 @@
           "response": []
         },
         {
-          "name": "👁️ Get Bug Report Details",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/bugs/{{target_bug_id}}",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "bugs",
-                "{{target_bug_id}}"
-              ]
-            },
-            "description": "Get specific bug report details"
-          },
-          "response": []
-        },
-        {
           "name": "✏️ Update Bug Report",
           "request": {
             "method": "PUT",
@@ -2684,27 +2555,6 @@
               ]
             },
             "description": "**Admin Only**: List all pages"
-          },
-          "response": []
-        },
-        {
-          "name": "👁️ Get Page Details (Admin)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/pages/{{target_page_name}}",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "pages",
-                "{{target_page_name}}"
-              ]
-            },
-            "description": "**Admin Only**: Get page by unique name"
           },
           "response": []
         },
@@ -2906,27 +2756,6 @@
               ]
             },
             "description": "Public list of active FAQs only."
-          },
-          "response": []
-        },
-        {
-          "name": "📄 Get FAQ (Admin)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{BASE_URL}}/api/v1/faqs/{{target_faq_id}}",
-              "host": [
-                "{{BASE_URL}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "faqs",
-                "{{target_faq_id}}"
-              ]
-            },
-            "description": "Admin-only: get a FAQ by ID."
           },
           "response": []
         },
