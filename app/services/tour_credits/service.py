@@ -31,14 +31,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import QuotaExceededError, UserNotFoundException
 from app.core.logging import get_logger
-from app.models.enums import AIJobType, CreditLedgerReason, TourTier
+from app.models.enums import CreditLedgerReason, TourTier
 from app.models.tour_credits import AICreditLedger, TourEntitlement
 from app.models.tours import AIJob
 from app.models.users import User
 
 from .costs import (
     JOB_CREDIT_COSTS,
-    credit_cost,
     current_period,
     default_tier_for_role,
     period_reset_at,
@@ -197,22 +196,6 @@ def quota_exceeded(job_type: str, cost: int, summary: CreditSummary) -> QuotaExc
             "resets_at": _utc_iso(summary.resets_at),
         },
     )
-
-
-async def assert_can_afford(db: AsyncSession, user_id: int, job_type: AIJobType | str) -> None:
-    """Raise ``QuotaExceededError`` when the balance is below the cost of ``job_type``.
-
-    No row lock: this is an early check (for example before an upload). The
-    reserve in ``enqueue_job`` checks again under the lock. It can write the
-    lazy entitlement and grant rows, but it does not commit them.
-    """
-    job_type_value = AIJobType(job_type).value
-    cost = credit_cost(job_type_value)
-    if cost <= 0:
-        return
-    summary = await _read_summary(db, user_id, lock=False)
-    if summary.balance < cost:
-        raise quota_exceeded(job_type_value, cost, summary)
 
 
 async def reserve_credits(db: AsyncSession, *, user_id: int, job: AIJob, cost: int) -> None:

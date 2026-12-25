@@ -429,24 +429,6 @@ async def _worker_generation(db, job, **options):
     return job.result
 
 
-@pytest.mark.parametrize("suggest", [False, True])
-async def test_v2_form_hotspot_controls_are_atomic(db_session, test_user, media, suggest):
-    tour, rooms = await layout(db_session, test_user, media)
-    job = await assembly.enqueue_assembly(db_session, tour.id, test_user.id, TourAssembleRequest())
-    with patch.object(
-        background, "_ensure_navigation_hotspots", AsyncMock(return_value=[])
-    ) as legacy:
-        result = await _worker_generation(
-            db_session, job, assembly="v2", spatial=False, suggest_hotspots=suggest
-        )
-    legacy.assert_not_awaited()
-    saved = await links(db_session, rooms)
-    expected = {(a.id, b.id) for a, b in zip(rooms, rooms[1:], strict=False)} if suggest else set()
-    assert {(h.scene_id, h.target_scene_id) for h in saved} == expected
-    assert set(result["created_hotspots"]) == {h.id for h in saved}
-    assert result["assembly"]["hotspots"]["created"] == len(expected)
-
-
 @pytest.mark.usefixtures("reviewed_tour")
 async def test_v2_assembly_result_reflects_the_owner_tour(
     db_session, test_user, test_property, media

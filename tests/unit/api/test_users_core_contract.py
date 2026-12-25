@@ -5,10 +5,9 @@ Each test pins one ledger fix. Service tests use the local test database.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.core.exceptions import ConflictException, ForbiddenException, ValidationException
@@ -427,17 +426,6 @@ async def test_app_version_create_without_app_is_422(admin_authenticated_client)
 
 
 # ── Auth: shared dependency ────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_short_session_uses_header_token_only() -> None:
-    from app.api.api_v1.dependencies.auth import get_current_user_short_session
-
-    verify = AsyncMock(side_effect=HTTPException(status_code=401, detail="stop"))
-    with patch("app.api.api_v1.dependencies.auth.verify_supabase_token", verify):
-        with pytest.raises(HTTPException):
-            await get_current_user_short_session(MagicMock(), authorization="Bearer abc")
-    verify.assert_awaited_once_with("abc")
 
 
 def test_deeplink_domain_default_is_production_host() -> None:

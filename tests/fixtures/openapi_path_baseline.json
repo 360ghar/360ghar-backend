@@ -40,7 +40,6 @@
   "/api/v1/ai/legal-draft",
   "/api/v1/ai/listing-draft",
   "/api/v1/ai/scenes/{scene_id}/hotspots",
-  "/api/v1/ai/tours/generate",
   "/api/v1/ai/tours/{tour_id}/analyze",
   "/api/v1/ai/tours/{tour_id}/assemble",
   "/api/v1/ai/tours/{tour_id}/connect-spatial",

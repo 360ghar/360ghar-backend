@@ -9,13 +9,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import select
 
-from app.models.enums import AIJobType, HotspotType, TourStatus, TourVisibility
-from app.models.tours import AIJob, Tour
-from app.schemas.tour import TourGenerationRequest
+from app.models.enums import HotspotType, TourStatus, TourVisibility
+from app.models.tours import Tour
 from app.services.tour.tours import _apply_publish_state
-from app.services.tour_ai.background import generate_tour
 from app.services.tour_ai.helpers import _ensure_navigation_hotspots
 
 _IMG = "https://res.cloudinary.com/demo/image/upload/room.jpg"
@@ -63,36 +60,3 @@ async def test_ai_navigation_hotspot_order_index_follows_the_last_hotspot():
     assert len(created) == 1
     assert created[0].order_index == 4
     assert created[0].target_scene_id == "scene-b"
-
-
-# Review item 9: generate_tour sets is_public from visibility; a disagreeing request is_public is ignored.
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("visibility", "request_is_public", "expected"),
-    [
-        (TourVisibility.public, False, True),
-        (TourVisibility.private, True, False),
-        (TourVisibility.unlisted, True, False),
-    ],
-)
-async def test_generate_tour_is_public_follows_visibility(
-    db_session, test_user, visibility, request_is_public, expected
-):
-    data = TourGenerationRequest(
-        title="Generated",
-        visibility=visibility,
-        is_public=request_is_public,
-        scenes=[{"image_url": _IMG}],
-    )
-
-    # generate_tour only enqueues the AI work; the worker process runs it.
-    job, tour, _scene_ids = await generate_tour(db_session, test_user.id, data)
-
-    assert tour.visibility == visibility
-    assert tour.is_public is expected
-    assert tour.status == TourStatus.draft
-    stored = (await db_session.execute(select(AIJob).where(AIJob.id == job.id))).scalar_one()
-    assert stored.job_type == AIJobType.generate_tour.value
-    assert stored.status == "pending"
-    assert stored.payload["tour_id"] == tour.id
-    assert stored.payload["user_id"] == test_user.id

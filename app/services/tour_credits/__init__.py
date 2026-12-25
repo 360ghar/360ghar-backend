@@ -18,7 +18,6 @@ from .costs import (
 from .service import (
     CreditSummary,
     adjust_credits,
-    assert_can_afford,
     effective_grant,
     ensure_monthly_grant,
     get_credit_summary,
@@ -33,7 +32,6 @@ __all__ = [
     "JOB_CREDIT_COSTS",
     "CreditSummary",
     "adjust_credits",
-    "assert_can_afford",
     "credit_cost",
     "current_period",
     "default_tier_for_role",

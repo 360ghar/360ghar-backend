@@ -15,17 +15,16 @@ reserves the job's credits when it enqueues. Too few credits give 402
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.api_v1.dependencies.auth import (
     get_current_active_user,
-    get_current_active_user_short_session,
 )
 from app.api.api_v1.dependencies.tour_request import TourRequestHeader
-from app.core.database import get_bg_session_factory, get_db
+from app.core.database import get_db
 from app.middleware.ai_limits import ai_limit
 from app.models.enums import AIJobStatus
 from app.schemas.pagination import CursorPage, CursorParams, build_cursor_page
@@ -35,21 +34,17 @@ from app.schemas.tour import (
     AIJobStatusResponse,
     DescriptionOptions,
     TourAssembleRequest,
-    TourGenerationRequest,
-    TourGenerationResponse,
 )
 from app.schemas.user import User as UserSchema
 from app.services import tour_ai
 from app.services.tour.delivery import owner_job_result
 from app.services.tour_ai.assembly import enqueue_assembly
-from app.services.tour_media.form_intake import generate_from_private_images
 
 router = APIRouter()
 
 # Per-IP burst limits of the routes that enqueue a tour AI job.
 _analyze_limit = ai_limit("tours-ai:analyze", per_minute=10)
 _connect_spatial_limit = ai_limit("tours-ai:connect-spatial", per_minute=5)
-_generate_limit = ai_limit("tours-ai:generate", per_minute=3, per_hour=20)
 _scene_hotspots_limit = ai_limit("tours-ai:scene-hotspots", per_minute=10)
 _descriptions_limit = ai_limit("tours-ai:descriptions", per_minute=10)
 
@@ -159,80 +154,6 @@ async def assemble_tour(
         db, tour_id, current_user.id, body, idempotency_key=idempotency_key
     )
     return AIJobResponse(job=AIJobBase.model_validate(job))
-
-
-@router.post(
-    "/tours/generate",
-    response_model=TourGenerationResponse,
-    summary="Generate tour",
-    dependencies=[Depends(_generate_limit)],
-    responses=JOB_ROUTE_RESPONSES,
-)
-async def generate_tour(
-    images: list[UploadFile] = File(..., description="360 panorama images to create tour from"),
-    title: str | None = Form(None, max_length=255, description="Tour title"),
-    description: str | None = Form(None, max_length=5000, description="Tour description"),
-    generate_titles: bool = Form(True, description="Generate scene titles with AI"),
-    generate_descriptions: bool = Form(True, description="Generate AI descriptions for scenes"),
-    suggest_hotspots: bool = Form(
-        False, description="Suggest hotspot placements without spatial detection"
-    ),
-    assembly: Literal["v1", "v2"] = Form("v1", description="Use v2 for estimated plan geometry"),
-    spatial: bool = Form(True, description="Use spatial doorway detection for hotspot placement"),
-    apply_to_scenes: bool = Form(
-        True, description="Apply the generated titles and descriptions to the scenes"
-    ),
-    language: str | None = Form(
-        None, max_length=20, description="Language for generated text, for example en"
-    ),
-    idempotency_key: TourRequestHeader = None,
-    current_user: UserSchema = Depends(get_current_active_user_short_session),
-):
-    """
-    Generate a new tour from uploaded 360 images using AI.
-
-    Accepts multipart/form-data with up to 200 MiB of images. Use presigned
-    uploads for larger sets. Reuse Idempotency-Key on retries of v2 requests.
-    Images are uploaded to storage and then processed by AI to:
-    - Detect room types
-    - Generate scene titles and descriptions
-    - Optionally suggest hotspot placements using spatial doorway detection
-
-    The credits are checked before the upload. Too few credits give 402
-    QUOTA_EXCEEDED and nothing is uploaded. When a parallel request uses the
-    credits first, the 402 comes after the upload and the uploaded files are
-    deleted.
-    """
-    if not images:
-        raise HTTPException(status_code=400, detail="At least one image is required")
-
-    # Assembly selects the worker algorithm only. Every new scene needs a
-    # private original and a checked rendition for release.
-    allowed_types = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
-    for img in images:
-        if img.content_type not in allowed_types:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid file type: {img.content_type}. Allowed: {', '.join(allowed_types)}",
-            )
-
-    tour_title = title if title else f"AI Generated Tour ({len(images)} scenes)"
-    options = TourGenerationRequest(
-        title=tour_title,
-        description=description,
-        generate_titles=generate_titles,
-        generate_descriptions=generate_descriptions,
-        suggest_hotspots=suggest_hotspots and not spatial,
-        spatial=spatial,
-        assembly=assembly,
-        apply_to_scenes=apply_to_scenes,
-        language=language,
-    )
-    session_factory = get_bg_session_factory()
-    async with session_factory() as db:
-        return await generate_from_private_images(
-            db, current_user.id, images, options, idempotency_key=idempotency_key
-        )
 
 
 # ====================

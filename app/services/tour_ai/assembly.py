@@ -121,13 +121,16 @@ async def enqueue_assembly(
             raise TourNotFoundException()
         return previous
     await _inputs(db, tour_id, data.skip_processing_scenes)
-    options: dict[str, Any] = {**data.model_dump(mode="json"), "assembly": "v2"}
     job = await enqueue_job(
         db,
         user_id=user_id,
         tour_id=tour_id,
         job_type=AIJobType.generate_tour,
-        payload={"user_id": user_id, "tour_id": tour_id, "options": options},
+        payload={
+            "user_id": user_id,
+            "tour_id": tour_id,
+            "options": data.model_dump(mode="json"),
+        },
         commit=False,
     )
     identity.bind(db, job.id)
@@ -227,22 +230,9 @@ async def run_assembly_v2(
     tour_id, owner = tour.id, tour.user_id
     scenes, skipped = await _inputs(db, tour_id, options.get("skip_processing_scenes", False))
     snapshot = {scene.id: _media_snapshot(scene) for scene in scenes}
-    checked = options.get("checked_images")
-    if checked is not None and (
-        skipped
-        or list(snapshot) != list(checked)
-        or {sid: fields[:2] for sid, fields in snapshot.items()}
-        != {sid: (url, url) for sid, url in checked.items()}
-    ):
-        raise ConflictException("The uploaded scenes changed. Start assembly again.")
-    apply = options.get("apply_to_scenes", True)
-    # Direct assembly takes hotspots. The compatibility form instead offers
-    # spatial doorway links or the older "next scene" suggestion.
-    spatial = bool(options.get("spatial", True))
-    requested = options.get("hotspots", spatial or options.get("suggest_hotspots", False))
-    do_links = bool(apply and requested and len(scenes) > 1)
-    do_plan = apply and options.get("plan", True)
-    provider_pose = get_pose_provider() if apply and options.get("positions", True) else None
+    do_links = options.get("hotspots", True) and len(scenes) > 1
+    do_plan = options.get("plan", True)
+    provider_pose = get_pose_provider() if options.get("positions", True) else None
     if any((s.assets or {}).get("coverage") for s in scenes):
         # Pose model inputs must span the whole sphere.
         provider_pose = None
@@ -260,7 +250,7 @@ async def run_assembly_v2(
             depths[scene.id] = depth
         if provider_pose:
             images.append(PosePanoInput(scene.id, await asyncio.to_thread(_pose_image, web), depth))
-        elif do_links and spatial:
+        elif do_links:
             openings[scene.id] = await doorway_analysis(
                 provider, web, mime, coverage_of(scene.assets)
             )
@@ -273,7 +263,7 @@ async def run_assembly_v2(
         except ProviderUnavailableError:
             pass
     graph = None
-    if do_links and spatial and not valid_estimate(estimate, list(snapshot)):
+    if do_links and not valid_estimate(estimate, list(snapshot)):
         for scene in scenes:
             if scene.id not in openings:
                 web, mime = await media.vision(snapshot[scene.id][1], _download_image_as_base64)
@@ -285,14 +275,7 @@ async def run_assembly_v2(
 
     if job_id:
         await lock_runner_output(db, job_id, owner, tour_id)
-    if checked is not None:
-        from app.services.tour_media.form_intake import locked_form_tour
-
-        locked, _ = await locked_form_tour(
-            db, tour_id, owner, options["preprocess_ids"], expected=checked
-        )
-    else:
-        locked = await get_owned_live_tour(db, tour_id, owner, lock=True)
+    locked = await get_owned_live_tour(db, tour_id, owner, lock=True)
     if media.generated:
         await db.refresh(locked, attribute_names=["generated_media"])
         current_keys = locked.generated_media or {}
@@ -319,10 +302,9 @@ async def run_assembly_v2(
         raise ConflictException(
             "A scene changed during assembly.", error_code="SCENE_IMAGE_REPLACED"
         )
-    if apply:
-        reserved = {s.room_key for s in rows if s.room_key}
-        for scene in current:
-            _metadata(scene, metadata[scene.id], options, reserved)
+    reserved = {s.room_key for s in rows if s.room_key}
+    for scene in current:
+        _metadata(scene, metadata[scene.id], options, reserved)
     positions = apply_pose(current, estimate, depths)
     hotspots = AssemblyHotspots(source="none")
     if do_links:
@@ -331,7 +313,6 @@ async def run_assembly_v2(
             current,
             graph,
             replace=options.get("replace_ai_hotspots", True),
-            sequential=not spatial,
             created_ids=created_ids if created_ids is not None else [],
         )
     model = (

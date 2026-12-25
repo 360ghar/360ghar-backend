@@ -21,7 +21,6 @@ from .background import (
     _run_tour_generation,
     _run_tour_optimization,
     apply_hotspot_suggestions,
-    generate_tour,
     optimize_tour,
     spatial_connect_existing_tour,
 )
@@ -115,7 +114,6 @@ __all__ = [
     "_run_tour_hotspot_suggestions",
     # background
     "apply_hotspot_suggestions",
-    "generate_tour",
     "optimize_tour",
     "_run_tour_generation",
     "_run_tour_optimization",

@@ -28,7 +28,6 @@ from app.api.api_v1.dependencies.auth import (
     get_current_cached_active_user,
     get_current_user,
     get_current_user_optional,
-    get_current_user_short_session,
 )
 from app.infrastructure.errors import (
     ErrorEnvelope,
@@ -48,13 +47,7 @@ GPU_WEBHOOK_SCHEME = "GpuWebhookSignature"
 GPU_WEBHOOK_PATH_PREFIX = "/api/v1/webhooks/gpu/"
 
 # A dependency that reads the Authorization header and rejects a missing or bad token.
-_REQUIRED_AUTH = frozenset(
-    {
-        get_current_user,
-        get_current_cached_active_user,
-        get_current_user_short_session,
-    }
-)
+_REQUIRED_AUTH = frozenset({get_current_user, get_current_cached_active_user})
 # A dependency that returns None when there is no token.
 _OPTIONAL_AUTH = frozenset({get_current_user_optional})
 

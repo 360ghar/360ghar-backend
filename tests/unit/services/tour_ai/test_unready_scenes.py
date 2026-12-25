@@ -159,25 +159,11 @@ async def test_sandbox_spatial_plan_skips_unready_scenes(
     assert recorder.urls == [READY_A, READY_C]
 
 
-async def test_generate_and_optimize_runners_skip_unready_scenes(db_session, test_user, recorder):
+async def test_optimize_runner_skips_unready_scenes(db_session, test_user, recorder):
     tour, *_ = await _tour(db_session, test_user)
     # The runner expires the session objects: read the ids first.
     tour_id, user_id = tour.id, test_user.id
 
-    # A provider cannot relabel a result as belonging to a different scene.
-    with patch.object(
-        background, "_complete_json_with_retry", AsyncMock(return_value={"scene_id": "wrong"})
-    ):
-        await background._run_tour_generation(
-            "job-7", tour_id, user_id, {"generate_titles": True, "suggest_hotspots": True}
-        )
-    assert recorder.urls == [READY_A, READY_C]
-    result = background.update_job_status.await_args.kwargs["result"]  # type: ignore[attr-defined]
-    assert [g["scene_id"] for g in result["generated"]] == [
-        s["id"] for s in result["scenes"] if s["image_url"]
-    ]
-
-    recorder.urls.clear()
     # An unready scene used to fail the whole job: its "" URL was downloaded outside any try.
     await background._run_tour_optimization("job-8", tour_id, user_id, {})
     assert recorder.urls == [READY_A, READY_C]

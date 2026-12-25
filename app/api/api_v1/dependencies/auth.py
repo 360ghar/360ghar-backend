@@ -10,7 +10,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthFailureReason, _is_failure, verify_supabase_token
-from app.core.database import get_bg_session_factory, get_db
+from app.core.database import get_db
 from app.core.db_resilience import (
     extract_db_error_code,
     is_statement_timeout,
@@ -296,44 +296,6 @@ async def get_current_cached_active_user(
         request.state.supabase_user_data = supabase_user_data
         _set_sentry_user(snapshot)
         return snapshot
-
-
-async def get_current_user_short_session(
-    request: Request,
-    authorization: str | None = Header(None),
-) -> User:
-    """Resolve the current user without holding a request DB session open.
-
-    Uses a short-lived background-pool session that closes before endpoint logic
-    runs, so endpoints that open their own session (e.g. tour generation) do not
-    hold the main connection pool for the whole request. The token is read from the
-    header only, never from a query value.
-    """
-    token = _parse_bearer_token(authorization)
-
-    with _mapped_auth_errors():
-        supabase_user_data = await _verified_claims(token)
-        session_factory = get_bg_session_factory()
-        async with session_factory() as db:
-            try:
-                db_user = await get_or_create_user_from_supabase(db, supabase_user_data)
-                _eager_load_user_columns(db_user)
-                db.expunge(db_user)
-                await db.commit()
-            except Exception:
-                await db.rollback()
-                raise
-        request.state.user_id = getattr(db_user, "id", None)
-        _set_sentry_user(db_user)
-        return db_user
-
-
-async def get_current_active_user_short_session(
-    current_user: User = Depends(get_current_user_short_session),
-) -> User:
-    """Return the current user only if active, without a long request DB session."""
-    _require_active(current_user)
-    return current_user
 
 
 async def get_current_user_optional(

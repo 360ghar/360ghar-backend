@@ -548,21 +548,6 @@ async def claim_next_job(
         .correlate(AIJob)
         .exists()
     )
-    # A form upload waits for its own images only. A missing or failed dependency
-    # releases the generation job so it can refund without sending anything to AI.
-    preparing_images = (
-        select(parent.id)
-        .where(
-            AIJob.job_type == AIJobType.generate_tour.value,
-            parent.tour_id == AIJob.tour_id,
-            parent.user_id == AIJob.user_id,
-            parent.job_type == AIJobType.pano_preprocess.value,
-            parent.status.in_([_PENDING, _PROCESSING]),
-            func.jsonb_exists(AIJob.payload["options"]["preprocess_ids"], parent.id),
-        )
-        .correlate(AIJob)
-        .exists()
-    )
     row = (
         await db.execute(
             select(AIJob, func.now())
@@ -572,7 +557,6 @@ async def claim_next_job(
                 AIJob.queue.in_(list(queues)),
                 AIJob.run_after <= func.now(),
                 ~waiting,
-                ~preparing_images,
             )
             .order_by(AIJob.run_after, AIJob.created_at)
             .limit(1)

@@ -1377,39 +1377,6 @@ class DescriptionOptions(WriteModel):
     target_audience: str | None = Field(default=None, max_length=255)
 
 
-class TourGenerationSceneInput(WriteModel):
-    """Scene input for AI-driven tour generation."""
-
-    image_url: str = Field(..., max_length=500)
-    thumbnail_url: str | None = Field(default=None, max_length=500)
-    title: str | None = Field(default=None, max_length=255)
-    description: str | None = Field(default=None, max_length=2000)
-    scene_metadata: SceneMetadata | None = None
-
-
-class TourGenerationRequest(WriteModel):
-    """Request payload for AI tour generation. The tour is created as a draft."""
-
-    title: str = Field(..., min_length=1, max_length=255)
-    description: str | None = Field(default=None, max_length=5000)
-    is_public: bool | None = False  # Deprecated: Use visibility instead
-    visibility: TourVisibility = TourVisibility.private
-    settings: TourSettings | None = None
-    scenes: list[TourGenerationSceneInput] | None = None
-    image_urls: list[str] | None = None
-    generate_titles: bool | None = True
-    generate_descriptions: bool | None = True
-    suggest_hotspots: bool | None = False
-    apply_to_scenes: bool | None = True
-    language: str | None = Field(default=None, max_length=20)
-    # When true, build Matterport-style spatial navigation: place each navigation
-    # hotspot on the actual doorway leading to the correct adjacent room (vision +
-    # graph), instead of naive consecutive-scene linking. See
-    # app/services/tour_ai/spatial.py.
-    spatial: bool | None = False
-    assembly: Literal["v1", "v2"] = "v1"
-
-
 class TourAssembleRequest(WriteModel):
     """Analyze ready scenes in an existing tour. A person confirms all inferred positions."""
 
@@ -1421,14 +1388,6 @@ class TourAssembleRequest(WriteModel):
     plan: bool = True
     replace_ai_hotspots: bool = True
     skip_processing_scenes: bool = False
-
-
-class TourGenerationResponse(BaseModel):
-    """Response for AI tour generation."""
-
-    job: AIJobBase
-    tour_id: str
-    scene_ids: list[str]
 
 
 # ====================
@@ -1474,7 +1433,7 @@ class TourGenerationResult(BaseModel):
     created_hotspots: list[str] = Field(default_factory=list)
     # Null when the run did no spatial linking, so the wizard shows no report.
     spatial_summary: SpatialGraphSummary | None = None
-    # Assembly v2 report (options.assembly="v2"). Null for a v1 run.
+    # Null in the stored result of an older run without assembly.
     assembly: TourAssemblyReport | None = None
 
 

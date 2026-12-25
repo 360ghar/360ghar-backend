@@ -624,10 +624,9 @@ no ledger row remain.
 
 Every job-creating tour AI route has a per-IP burst limit (`ai_limit`,
 429 when passed): `tours-ai:analyze` 10/min, `tours-ai:connect-spatial`
-5/min, `tours-ai:generate` 3/min and 20/hour, `tours-ai:scene-hotspots`
+5/min, `tours-ai:assemble` 3/min and 20/hour, `tours-ai:scene-hotspots`
 10/min, `tours-ai:descriptions` 10/min, `tours-ai:stitch` 6/min and
-`tours-media:derive-batch` 10/min. `POST /ai/tours/generate` checks the balance
-before it uploads the images.
+`tours-media:derive-batch` 10/min.
 
 ## R2 storage
 
@@ -870,33 +869,9 @@ A scene is ready when `image_url != ""`.
 Send `POST /ai/tours/{tour_id}/assemble` with an empty JSON object for
 default options. The CPU job reserves 10 credits once. Reuse the same
 `Idempotency-Key` and options after response loss. A different request
-with the same key gives 409 `IDEMPOTENCY_KEY_CONFLICT`. The older form
-`POST /ai/tours/generate` still uses v1 unless `assembly=v2` is supplied.
-
-Both algorithms use the same private intake, including requests that omit
-`assembly`. They accept 1 to 50 JPEG, PNG, WebP, HEIC or HEIF panoramas
-up to 200 MiB in total. R2 must be configured. Originals go into the
-private folder of the new tour. Reuse the same `Idempotency-Key` with the
-same ordered files and options on retries.
-The server adds a delayed purge before the first write. If the process
-stops, the purge can remove abandoned uploads after 24 hours. The
-transaction that saves the draft, image jobs and credit reserve also
-removes this purge. A normal upload failure triggers immediate cleanup.
-
-Each image runs the default privacy checks before publication. The
-generation job waits for all of these jobs without spending attempts.
-Both algorithms lock the tour and reload the scenes, original keys and
-processed web URLs before vision starts. They release the locks before
-storage and AI calls, then recheck the same inputs under lock before
-saving output. A failed, added, removed, replaced or reordered input
-stops generation and refunds the 10 credits. The draft stays available
-to the owner for repair.
-Cancelling generation leaves the separate image jobs in the draft.
-Use the presigned uploader for larger batches or resumable transfers.
-On the v2 form, set `spatial=false` to disable doorway detection. Then
-`suggest_hotspots=true` adds links in scene order. With both options off,
-the worker adds no links. The result lists the IDs it saved and includes
-the current owner tour fields, including the listing and share code.
+with the same key gives 409 `IDEMPOTENCY_KEY_CONFLICT`.
+The result lists the IDs it saved and includes the current owner tour
+fields, including the listing and share code.
 
 An empty scene with an open stitch, preprocess or derive job gives
 409 `SCENES_PROCESSING` with `details.scene_ids`. The owner can send

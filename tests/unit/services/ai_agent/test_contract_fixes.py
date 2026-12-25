@@ -181,23 +181,6 @@ async def test_agent_property_list_reports_the_real_total_not_the_page_length():
     assert result["limit"] == 1
 
 
-def test_tour_form_uses_the_request_field_names():
-    import inspect
-
-    from app.api.api_v1.endpoints.ai import generate_tour
-
-    params = set(inspect.signature(generate_tour).parameters)
-    assert {
-        "generate_titles",
-        "generate_descriptions",
-        "suggest_hotspots",
-        "spatial",
-        "apply_to_scenes",
-        "language",
-    } <= params
-    assert not {"auto_detect_rooms", "auto_place_hotspots", "auto_generate_descriptions"} & params
-
-
 async def test_maintenance_status_outside_the_transition_set_is_rejected():
     from app.mcp.tool_ops import update_maintenance_status
 

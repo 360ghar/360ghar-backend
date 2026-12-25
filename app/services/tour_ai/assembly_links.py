@@ -49,15 +49,11 @@ async def replace_links(
     *,
     replace: bool,
     created_ids: list[str],
-    sequential: bool = False,
 ) -> AssemblyHotspots:
     """A manual or legacy link always wins in its direction. Never replace a link to a skipped scene."""
     scenes = {s.id: s for s in rooms}
     source = HotspotAutoSource.llm if graph is not None else HotspotAutoSource.geometry
-    if sequential:
-        candidates = [(a.id, b.id, 0.0, 0.0) for a, b in zip(rooms, rooms[1:], strict=False)]
-    else:
-        candidates = list(_doors(graph) if graph is not None else _geometry(scenes))
+    candidates = list(_doors(graph) if graph is not None else _geometry(scenes))
     report = AssemblyHotspots(source="llm" if graph is not None else "geometry")
     if not candidates and not replace:
         return report
@@ -89,7 +85,7 @@ async def replace_links(
             type=HotspotType.navigation,
             position=visible_marker(coverage_of(scenes[a].assets), yaw, pitch),
             title=scenes[b].title or "Go here",
-            custom_data={"auto_generated": True, "spatial": not sequential},
+            custom_data={"auto_generated": True, "spatial": True},
             is_active=True,
             auto_source=source,
             order_index=order[a],

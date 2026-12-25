@@ -20,8 +20,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.enums import AIJobQueue, AIJobStatus, AIJobType, TourStatus, TourVisibility
-from app.models.tours import AIJob, FloorPlan, Scene, Tour
-from app.schemas.tour import TourGenerationRequest
+from app.models.tours import AIJob, Scene, Tour
 from app.services.tour_ai import background, handlers, hotspot_suggestions, scene_analysis, stitch
 from app.services.tour_ai.job_registry import (
     JobContext,
@@ -177,43 +176,8 @@ def _assert_payload_fits_runner(job: AIJob) -> None:
     inspect.signature(getattr(module, runner_name)).bind(job.id, **job.payload)
 
 
-async def test_generate_tour_enqueues_payload(db_session, test_user):
-    data = TourGenerationRequest(
-        title="Generated",
-        scenes=[{"image_url": _IMG}, {"image_url": _IMG_2}],
-        spatial=True,
-        language="Hindi",
-        generate_titles=False,
-    )
-
-    job, tour, _scene_ids = await background.generate_tour(db_session, test_user.id, data)
-
-    stored = await _stored_job(db_session, job.id)
-    assert stored.job_type == AIJobType.generate_tour.value
-    assert stored.status == AIJobStatus.pending.value
-    assert stored.tour_id == tour.id
-    assert stored.queue == AIJobQueue.cpu
-    spec = get_job_spec(AIJobType.generate_tour)
-    assert spec is not None
-    assert stored.max_attempts == spec.max_attempts
-    assert stored.payload == {
-        "tour_id": tour.id,
-        "user_id": test_user.id,
-        "options": {
-            "generate_titles": False,
-            "generate_descriptions": True,
-            "suggest_hotspots": False,
-            "apply_to_scenes": True,
-            "language": "Hindi",
-            "spatial": True,
-            "assembly": "v1",
-        },
-    }
-    _assert_payload_fits_runner(stored)
-
-
-EnqueueCall = Callable[[Any, Any, Tour, list[Scene], FloorPlan], Awaitable[AIJob]]
-PayloadOf = Callable[[Any, Tour, list[Scene], FloorPlan], dict[str, Any]]
+EnqueueCall = Callable[[Any, Any, Tour, list[Scene]], Awaitable[AIJob]]
+PayloadOf = Callable[[Any, Tour, list[Scene]], dict[str, Any]]
 
 _DESCRIPTION_OPTIONS = {"tone": "luxury", "length": "short"}
 _OPTIMIZE_OPTIONS = {"update_titles": True, "spatial": False}

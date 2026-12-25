@@ -7,8 +7,6 @@ from sqlalchemy import func, select
 
 from app.models.tour_credits import AICreditLedger
 from app.models.tours import AIJob, Scene
-from app.schemas.tour import TourGenerationRequest
-from app.services.tour_ai import background
 from tests.api.test_tour_ai_limits_and_credits import _set_grant, _tour
 
 pytestmark = pytest.mark.asyncio
@@ -50,7 +48,7 @@ async def setup(db, user, *, ready=True, other=None, error=False):
     return tour, scene, f"/api/v1/ai/tours/{tour.id}/assemble"
 
 
-async def test_assemble_enqueues_generate_tour_v2_and_charges_10(
+async def test_assemble_enqueues_generate_tour_and_charges_10(
     user_client, db_session, test_user
 ):
     tour, _, url = await setup(db_session, test_user)
@@ -70,7 +68,7 @@ async def test_assemble_enqueues_generate_tour_v2_and_charges_10(
         )
     ).all() == [-10]
     job = await db_session.get(AIJob, data["id"])
-    assert job.payload["options"]["assembly"] == "v2" and job.payload["options"]["positions"]
+    assert job.payload["options"]["positions"]
     mismatch = await user_client.post(url, json={"positions": False}, headers=header)
     assert (
         mismatch.status_code == 409
@@ -114,11 +112,3 @@ async def test_assemble_checks_ownership_and_quota(user_client, db_session, test
     response = await user_client.post(url, json={})
     assert response.status_code == 402, response.text
     assert response.json()["error"]["details"]["cost"] == 10
-
-
-async def test_generate_accepts_assembly_v2(db_session, test_user):
-    args = TourGenerationRequest(
-        title="House", image_urls=["https://res.cloudinary.com/demo/example.jpg"], assembly="v2"
-    )
-    job, _, _ = await background.generate_tour(db_session, test_user.id, args)
-    assert job.payload["options"]["assembly"] == "v2"

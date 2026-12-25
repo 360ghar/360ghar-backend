@@ -11,13 +11,12 @@ from __future__ import annotations
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from sqlalchemy import func, select, update
 
 from app.models.enums import AIJobQueue, AIJobType
-from app.models.tours import AIJob, Scene
-from app.schemas.tour import TourGenerationRequest
+from app.models.tours import AIJob
 from app.services.tour_ai import background
 from app.services.tour_ai.handlers import runner_handler
 from app.services.tour_ai.job_registry import JobSpec, registry_override
@@ -82,40 +81,6 @@ async def test_handler_calls_runner_with_payload(committed_session_factory, comm
     assert stored.status == "completed"
     assert stored.attempts == 1
     assert stored.lease_until is None and stored.locked_by is None
-
-
-async def test_generate_tour_runs_end_to_end_on_the_worker(
-    committed_session_factory, committed_user
-):
-    """The API service enqueues; the worker runs the real runner with the stored payload."""
-    data = TourGenerationRequest(
-        title="Queued Tour", scenes=[{"image_url": _IMG}, {"image_url": _IMG_2}]
-    )
-    async with committed_session_factory() as db:
-        job, tour, scene_ids = await background.generate_tour(db, committed_user.id, data)
-
-    ai_reply = {"title": "Bright Hall", "description": "A bright hall.", "room_type": "Living Room"}
-    with (
-        patch.object(background, "get_bg_session_factory", return_value=committed_session_factory),
-        patch.object(background, "_get_ai_provider_safe", AsyncMock(return_value=object())),
-        patch.object(
-            background, "_download_image_as_base64", AsyncMock(return_value=("aGk=", "image/jpeg"))
-        ),
-        patch.object(background, "_complete_json_with_retry", AsyncMock(return_value=ai_reply)),
-    ):
-        assert await _worker(committed_session_factory).run_once() is True
-
-    stored = await _read(committed_session_factory, job.id)
-    assert stored.status == "completed", stored.error_message
-    assert stored.progress == 100
-    assert stored.result["tour_id"] == tour.id
-    assert [item["scene_id"] for item in stored.result["generated"]] == scene_ids
-    assert stored.result["generated"][0]["room_type"] == "living_room"
-    async with committed_session_factory() as db:
-        titles = (
-            (await db.execute(select(Scene.title).where(Scene.tour_id == tour.id))).scalars().all()
-        )
-    assert set(titles) == {"Bright Hall"}
 
 
 async def _expire_and_recover(factory, job_id: str) -> None:

@@ -3,23 +3,18 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from io import BytesIO
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.routing import APIRoute
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
-from app.api.api_v1.dependencies.auth import get_current_active_user_short_session
 from app.api.api_v1.endpoints import ai as ai_endpoints
 from app.api.api_v1.endpoints import capture as capture_endpoints
 from app.api.api_v1.endpoints import scenes as scenes_endpoints
 from app.api.api_v1.endpoints import tour_intake as tour_intake_endpoints
 from app.api.api_v1.endpoints import tours as tours_endpoints
-from app.core.exceptions import QuotaExceededError
 from app.middleware.ai_limits import AILimit
 from app.models.enums import AIJobStatus, AIJobType, TourStatus, TourTier, TourVisibility
 from app.models.tour_credits import AICreditLedger, TourEntitlement
@@ -27,15 +22,9 @@ from app.models.tours import AIJob, Tour
 from app.schemas.tour import (
     AIJobBase,
     AIJobResponse,
-    TourGenerationResponse,
 )
 from app.schemas.tour_intake import SceneBatchDeriveResponse
-from app.schemas.user import SelfUser
-from app.services.r2 import InMemoryObjectStore
-from app.services.storage import storage_service
 from app.services.tour_credits import current_period, period_reset_at
-from app.services.tour_media import form_intake
-from tests.fixtures.intake import panorama
 
 pytestmark = pytest.mark.asyncio
 
@@ -63,16 +52,11 @@ EXPECTED_LIMITS = {
     ("tour_intake", "/{tour_id}/scenes/from-uploads"): ("tours-media:derive-batch", {60: 10}),
     ("ai", "/tours/{tour_id}/analyze"): ("tours-ai:analyze", {60: 10}),
     ("ai", "/tours/{tour_id}/connect-spatial"): ("tours-ai:connect-spatial", {60: 5}),
-    ("ai", "/tours/generate"): ("tours-ai:generate", {60: 3, 3600: 20}),
     ("ai", "/scenes/{scene_id}/hotspots"): ("tours-ai:scene-hotspots", {60: 10}),
     ("ai", "/tours/{tour_id}/descriptions"): ("tours-ai:descriptions", {60: 10}),
     ("scenes", "/{scene_id}/stitch"): ("tours-ai:stitch", {60: 6}),
 }
-JOB_RESPONSE_MODELS = (
-    AIJobResponse,
-    TourGenerationResponse,
-    SceneBatchDeriveResponse,
-)
+JOB_RESPONSE_MODELS = (AIJobResponse, SceneBatchDeriveResponse)
 # POST routes of ai.router that do not create a job.
 NON_JOB_POSTS = {"/jobs/{job_id}/cancel"}
 
@@ -220,85 +204,6 @@ async def test_stitch_burst_limit_returns_429(user_client):
 
     assert codes[:6] == [202] * 6
     assert codes[6] == 429
-
-
-@pytest.fixture
-async def generate_client(test_app, test_user):
-    user_schema = SelfUser.model_validate(test_user, from_attributes=True)
-
-    async def _override():
-        return user_schema
-
-    test_app.dependency_overrides[get_current_active_user_short_session] = _override
-    try:
-        async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as c:
-            yield c
-    finally:
-        test_app.dependency_overrides.pop(get_current_active_user_short_session, None)
-
-
-def _factory_for(db_session):
-    """A session factory that hands out the test session and does not close it."""
-
-    @asynccontextmanager
-    async def _session():
-        yield db_session
-
-    return lambda: _session()
-
-
-async def test_generate_checks_quota_before_upload(generate_client, db_session, test_user):
-    user_id = test_user.id
-    await _set_grant(db_session, user_id, 5)
-    upload = AsyncMock()
-
-    with (
-        patch(
-            "app.api.api_v1.endpoints.ai.get_bg_session_factory", lambda: _factory_for(db_session)
-        ),
-        patch.object(storage_service, "upload_batch", upload),
-        patch.object(form_intake, "get_object_store") as get_store,
-    ):
-        response = await generate_client.post(
-            "/api/v1/ai/tours/generate",
-            files=[("images", ("a.jpg", BytesIO(b"\xff\xd8\xff\xe0" + b"0" * 64), "image/jpeg"))],
-        )
-
-    assert response.status_code == 402, response.text
-    error = response.json()["error"]
-    assert error["code"] == "QUOTA_EXCEEDED"
-    assert (error["details"]["job_type"], error["details"]["cost"]) == ("generate_tour", 10)
-    upload.assert_not_awaited()
-    get_store.assert_not_called()
-    jobs = (await db_session.execute(select(AIJob).where(AIJob.user_id == user_id))).scalars()
-    assert list(jobs) == []
-
-
-async def test_generate_deletes_the_uploads_when_the_enqueue_gives_402(
-    generate_client, db_session, test_user
-):
-    """A parallel request can use the credits between the check and the enqueue."""
-    await _set_grant(db_session, test_user.id, 50)
-    store = InMemoryObjectStore()
-    enqueue = AsyncMock(side_effect=QuotaExceededError(detail="Not enough credits"))
-    with (
-        patch(
-            "app.api.api_v1.endpoints.ai.get_bg_session_factory", lambda: _factory_for(db_session)
-        ),
-        patch.object(form_intake, "get_object_store", return_value=store),
-        patch.object(form_intake, "enqueue_job", enqueue),
-        patch.object(store, "delete_prefix", wraps=store.delete_prefix) as delete,
-    ):
-        response = await generate_client.post(
-            "/api/v1/ai/tours/generate",
-            files=[("images", ("a.jpg", panorama(), "image/jpeg"))],
-        )
-
-    assert response.status_code == 402, response.text
-    enqueue.assert_awaited_once()
-    delete.assert_awaited_once()
-    assert delete.await_args.args[0] == store.private_bucket
-    assert not store.objects
 
 
 def test_capture_complete_has_ai_limit():

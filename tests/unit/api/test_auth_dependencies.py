@@ -21,7 +21,6 @@ from app.api.api_v1.dependencies.auth import (
     get_current_cached_active_user,
     get_current_user,
     get_current_user_optional,
-    get_current_user_short_session,
 )
 from app.core.auth import AuthFailureReason, _make_failure
 
@@ -183,92 +182,10 @@ class TestGetCurrentUser503Path:
         db.commit.assert_not_awaited()
 
 
-class TestGetCurrentUserShortSession503Path:
-    """``get_current_user_short_session`` must return 503 when Supabase is unreachable."""
-
-    @pytest.mark.asyncio
-    async def test_provider_unreachable_returns_503_with_retry_after(self):
-        with patch(
-            "app.api.api_v1.dependencies.auth.verify_supabase_token",
-            new=AsyncMock(return_value=_tagged(AuthFailureReason.PROVIDER_UNREACHABLE)),
-        ):
-            with patch(
-                "app.api.api_v1.dependencies.auth.get_or_create_user_from_supabase",
-                new=AsyncMock(),
-            ):
-                with pytest.raises(HTTPException) as exc_info:
-                    await get_current_user_short_session(
-                        request=MagicMock(),
-                        authorization="Bearer any_token_xyz",
-                    )
-
-        assert exc_info.value.status_code == 503
-        assert exc_info.value.headers == {"Retry-After": "5"}
-
-    @pytest.mark.asyncio
-    async def test_invalid_token_returns_401(self):
-        with patch(
-            "app.api.api_v1.dependencies.auth.verify_supabase_token",
-            new=AsyncMock(return_value=None),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await get_current_user_short_session(
-                    request=MagicMock(),
-                    authorization="Bearer bad_token",
-                )
-
-        assert exc_info.value.status_code == 401
-
-    @pytest.mark.asyncio
-    async def test_auth_db_pool_exhaustion_returns_503(self):
-        session = MagicMock()
-        session.rollback = AsyncMock()
-        session.commit = AsyncMock()
-        session.expunge = MagicMock()
-
-        class SessionContext:
-            async def __aenter__(self):
-                return session
-
-            async def __aexit__(self, exc_type, exc, tb):
-                return None
-
-        with patch(
-            "app.api.api_v1.dependencies.auth.verify_supabase_token",
-            new=AsyncMock(return_value=_user_payload()),
-        ), patch(
-            "app.api.api_v1.dependencies.auth.get_bg_session_factory",
-            return_value=MagicMock(return_value=SessionContext()),
-        ), patch(
-            "app.api.api_v1.dependencies.auth.get_or_create_user_from_supabase",
-            new=AsyncMock(
-                side_effect=Exception(
-                    "(psycopg.OperationalError) connection failed: FATAL: "
-                    "(EMAXCONNSESSION) max clients reached in session mode"
-                )
-            ),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await get_current_user_short_session(
-                    request=MagicMock(),
-                    authorization="Bearer valid_jwt_token",
-                )
-
-        assert exc_info.value.status_code == 503
-        assert exc_info.value.detail["code"] == "AUTH_DB_UNAVAILABLE"
-        assert exc_info.value.detail["details"]["error_code"] == "EMAXCONNSESSION"
-        assert exc_info.value.headers == {"Retry-After": "5"}
-        session.rollback.assert_awaited_once()
-        session.commit.assert_not_awaited()
-
-
 class TestRequiredDependenciesAgree:
     """Every dependency that needs a token gives the same answer for the same failure."""
 
-    @pytest.mark.parametrize(
-        "dependency",
-        [get_current_user, get_current_cached_active_user, get_current_user_short_session],
-    )
+    @pytest.mark.parametrize("dependency", [get_current_user, get_current_cached_active_user])
     @pytest.mark.parametrize(
         ("verified", "status_code", "code", "log"),
         [
@@ -283,7 +200,6 @@ class TestRequiredDependenciesAgree:
         ],
     )
     async def test_failure(self, dependency, verified, status_code, code, log):
-        needs_db = dependency is not get_current_user_short_session
         with (
             patch(
                 "app.api.api_v1.dependencies.auth.verify_supabase_token",
@@ -295,7 +211,7 @@ class TestRequiredDependenciesAgree:
             await dependency(
                 request=MagicMock(),
                 authorization="Bearer any_token_xyz",
-                **({"db": AsyncMock()} if needs_db else {}),
+                db=AsyncMock(),
             )
 
         assert exc_info.value.status_code == status_code

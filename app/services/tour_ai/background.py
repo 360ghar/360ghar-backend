@@ -1,7 +1,7 @@
 """
 Queued tour AI jobs and apply-suggestion functions for tour AI operations.
 
-The public functions (``generate_tour``, ``optimize_tour``,
+The public functions (``optimize_tour``,
 ``spatial_connect_existing_tour``) enqueue an ``ai_jobs`` row. The worker
 process runs the matching ``_run_x`` runner (``app/services/tour_ai/handlers.py``)
 with the row payload. The file also has the functions that apply AI suggestions
@@ -10,7 +10,6 @@ to scenes and hotspots.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,23 +18,15 @@ from app.config import settings
 from app.core.database import get_bg_session_factory
 from app.core.exceptions import BadRequestException, ForbiddenException
 from app.core.logging import get_logger
-from app.models.enums import AIJobType, HotspotAutoSource, HotspotType, TourStatus, TourVisibility
-from app.models.tours import AIJob, Hotspot, Scene, Tour
-from app.schemas.tour import (
-    SceneMetadata,
-    TourGenerationRequest,
-    TourGenerationSceneInput,
-    ai_hotspot_position,
-    merge_ai_scene_metadata,
-)
+from app.models.enums import AIJobType, HotspotAutoSource, HotspotType
+from app.models.tours import AIJob, Hotspot, Tour
 from app.schemas.tour import Tour as TourResponse
+from app.schemas.tour import ai_hotspot_position, merge_ai_scene_metadata
 from app.services.ai import AIMessage, AIProviderError, AIRole, VisionInput
-from app.utils.validators import ValidationUtils
 
 from .assembly_media import AssemblyMedia
 from .doorway_angles import coverage_of, visible_marker
 from .helpers import (
-    ROOM_TYPES,
     _complete_json_with_retry,
     _download_image_as_base64,
     _ensure_navigation_hotspots,
@@ -47,7 +38,6 @@ from .jobs import (
     AIJobCancelledError,
     enqueue_job,
     get_ai_job,
-    lock_runner_output,
     update_job_status,
 )
 from .spatial import analyze_and_build_scenes, graph_summary
@@ -122,111 +112,13 @@ async def apply_hotspot_suggestions(
 # ====================
 
 
-async def generate_tour(
-    db: AsyncSession,
-    user_id: int,
-    data: TourGenerationRequest,
-) -> tuple[AIJob, Tour, list[str]]:
-    """Create a new tour from scene inputs and run AI enhancements."""
-    from uuid import uuid4
-
-    scenes_input: list[dict[str, Any] | TourGenerationSceneInput] = list(data.scenes or [])
-    if not scenes_input and data.image_urls:
-        scenes_input = [
-            {
-                "image_url": url,
-                "order_index": index,
-            }
-            for index, url in enumerate(data.image_urls)
-        ]
-
-    if not scenes_input:
-        raise BadRequestException(detail="At least one scene image is required")
-
-    tour = Tour(
-        id=str(uuid4()),
-        user_id=user_id,
-        title=data.title,
-        description=data.description,
-        status=TourStatus.draft,  # generated tours start as drafts; publish is a separate step
-        is_public=data.visibility == TourVisibility.public,
-        visibility=data.visibility,
-        settings=data.settings.model_dump(exclude_none=True) if data.settings else None,
-    )
-    db.add(tour)
-    await db.flush()
-
-    scene_ids: list[str] = []
-    for index, scene_input in enumerate(scenes_input):
-        if isinstance(scene_input, dict):
-            scene_payload = scene_input
-        else:
-            scene_payload = scene_input.model_dump()
-
-        scene_id = str(uuid4())
-        scene_ids.append(scene_id)
-
-        image_url = scene_payload.get("image_url")
-        if not image_url:
-            raise BadRequestException(detail="Scene image_url is required")
-        if not ValidationUtils.is_absolute_url(image_url):
-            logger.warning("Non-absolute image_url for AI tour scene: %s", image_url)
-
-        metadata = scene_payload.get("scene_metadata")
-        if metadata is not None:
-            metadata = SceneMetadata.model_validate(
-                metadata.model_dump() if isinstance(metadata, SceneMetadata) else metadata
-            ).model_dump(exclude_none=True)
-
-        scene = Scene(
-            id=scene_id,
-            tour_id=tour.id,
-            title=scene_payload.get("title"),
-            description=scene_payload.get("description"),
-            image_url=image_url,
-            thumbnail_url=scene_payload.get("thumbnail_url"),
-            order_index=index,  # server-owned: the order of the input list
-            scene_metadata=metadata,
-        )
-        db.add(scene)
-
-    # Flush, not commit: enqueue_job commits the tour, the scenes, the job and
-    # its credit reserve together. When the user has too few credits, it rolls
-    # all of them back (402), so no empty draft tour remains.
-    await db.flush()
-
-    # The worker runs _run_tour_generation(job.id, **payload).
-    job = await enqueue_job(
-        db,
-        user_id=user_id,
-        job_type=AIJobType.generate_tour,
-        tour_id=tour.id,
-        payload={
-            "tour_id": tour.id,
-            "user_id": user_id,
-            "options": {
-                "generate_titles": data.generate_titles,
-                "generate_descriptions": data.generate_descriptions,
-                "suggest_hotspots": data.suggest_hotspots,
-                "apply_to_scenes": data.apply_to_scenes,
-                "language": data.language,
-                "spatial": data.spatial,
-                "assembly": data.assembly,
-            },
-        },
-    )
-    await db.refresh(tour)
-
-    return job, tour, scene_ids
-
-
 async def _run_tour_generation(
     job_id: str,
     tour_id: str,
     user_id: int,
     options: dict[str, Any],
 ) -> None:
-    """Run AI-driven enhancements for a generated tour. The worker calls it (queue handler).
+    """Assemble the ready scenes of a tour. The worker calls it (queue handler).
 
     Creates its own database session.
     """
@@ -234,170 +126,36 @@ async def _run_tour_generation(
     async with session_factory() as db:
         try:
             await update_job_status(db, job_id, "processing", 5, result={"tour_id": tour_id})
-            from app.services.tour import get_tour
+            from app.schemas.tour import TourGenerationResult
+            from app.services.tour import delivery, get_tour
 
-            before_apply: Callable[[], Awaitable[None]] | None = None
-            if "preprocess_ids" in options:
-                from app.services.tour_media.form_intake import locked_form_tour
+            # The assembly worker also uses the scene analysis and media packages.
+            from .assembly import run_assembly_v2
 
-                children = options["preprocess_ids"]
-                tour, checked = await locked_form_tour(db, tour_id, user_id, children)
-                # Preserve the loaded snapshot, but release the locks before I/O.
-                await db.commit()
-                options = {**options, "checked_images": checked}
-
-                async def recheck_form() -> None:
-                    # Reload the same identity-mapped scenes and links before
-                    # applying any AI output. Keep these locks until completion.
-                    await lock_runner_output(db, job_id, user_id, tour_id)
-                    await locked_form_tour(db, tour_id, user_id, children, expected=checked)
-
-                before_apply = recheck_form
-            else:
-                tour = await get_tour(db, tour_id, user_id, include_scenes=True)
-                if tour.user_id != user_id:
-                    raise ForbiddenException(detail="Only the owner can assemble a tour.")
+            tour = await get_tour(db, tour_id, user_id, include_scenes=True)
+            if tour.user_id != user_id:
+                raise ForbiddenException(detail="Only the owner can assemble a tour.")
             provider = await _get_ai_provider_safe()
 
-            # Ready scenes only: a scene without an image waits for its derive job.
-            scenes = ready_scenes(tour.scenes)
-            total_scenes = len(scenes)
-            generated: list[dict[str, Any]] = []
-            apply_to_scenes = bool(options.get("apply_to_scenes", True))
-            generate_titles = bool(options.get("generate_titles", True))
-            generate_descriptions = bool(options.get("generate_descriptions", True))
-            language = options.get("language") or "English"
-
-            # Cache downloaded panoramas so spatial mode can reuse them.
-            downloaded_panoramas: dict[str, tuple[str, str]] = {}
+            async def report_progress(percent: int) -> None:
+                await update_job_status(db, job_id, "processing", percent)
 
             created_hotspots: list[str] = []
-            # Null unless spatial linking runs, so the client can tell "no report"
-            # from "linked nothing".
-            spatial_summary: dict[str, Any] | None = None
-            # A single scene has nothing to link, so it takes the per-scene metadata path.
-            assembly_report = None
-            if options.get("assembly") == "v2":
-                # The assembly worker also uses the scene analysis and media packages.
-                from .assembly import run_assembly_v2
-
-                async def report_progress(percent: int) -> None:
-                    await update_job_status(db, job_id, "processing", percent)
-
-                report = await run_assembly_v2(
-                    db,
-                    tour,
-                    provider,
-                    options,
-                    report_progress,
-                    job_id=job_id,
-                    created_ids=created_hotspots,
-                )
-                assembly_report = report.model_dump(mode="json")
-            elif options.get("spatial") and total_scenes >= 2:
-                if settings.USE_DAYTONA_SANDBOX:
-                    created_hotspots, generated, spatial_summary = await _apply_spatial_tour_plan(
-                        db,
-                        tour,
-                        provider,
-                        apply_to_scenes=apply_to_scenes,
-                        fallback_title=tour.title,
-                        fallback_description=tour.description,
-                        generate_titles=generate_titles,
-                        generate_descriptions=generate_descriptions,
-                        before_apply=before_apply,
-                    )
-                else:
-                    created_hotspots, spatial_summary = await _apply_spatial_navigation(
-                        db,
-                        tour,
-                        provider,
-                        apply_to_scenes=apply_to_scenes,
-                        downloaded_panoramas=downloaded_panoramas,
-                        generate_titles=generate_titles,
-                        generate_descriptions=generate_descriptions,
-                        before_apply=before_apply,
-                    )
-                if before_apply is None:
-                    await update_job_status(db, job_id, "processing", 85)
-            else:
-
-                def apply_metadata(scene: Scene, result: dict[str, Any]) -> None:
-                    if generate_titles and result.get("title") and not scene.title:
-                        scene.title = result["title"]
-                    if (
-                        generate_descriptions
-                        and result.get("description")
-                        and not scene.description
-                    ):
-                        scene.description = result["description"]
-
-                media = await AssemblyMedia.for_tour(db, tour)
-                for index, scene in enumerate(scenes):
-                    progress = int(5 + (70 * (index + 1) / max(total_scenes, 1)))
-
-                    if generate_titles or generate_descriptions:
-                        image_base64, mime_type = await media.vision(
-                            vision_image_url(scene), _download_image_as_base64
-                        )
-                        # Non-spatial generation consumes the image immediately; do not retain
-                        # every panorama in the spatial cache for the lifetime of the job.
-                        vision_input = VisionInput(image_base64=image_base64, mime_type=mime_type)
-                        del image_base64
-
-                        system_prompt = f"""You are a virtual tour creator.
-Generate a concise scene title and description in {language} for the provided panorama.
-Respond in JSON with:
-{{
-  "title": "Scene title",
-  "description": "2-3 sentence description",
-  "room_type": "one of: {", ".join(ROOM_TYPES)}"
-}}"""
-
-                        messages = [
-                            AIMessage(role=AIRole.SYSTEM, content=system_prompt),
-                            AIMessage(
-                                role=AIRole.USER, content="Create a scene title and description."
-                            ),
-                        ]
-
-                        result = await _complete_json_with_retry(provider, messages, vision_input)
-                        del vision_input
-                        if "room_type" in result:
-                            result["room_type"] = (
-                                str(result["room_type"]).strip().lower().replace(" ", "_")
-                            )
-                        generated.append({**result, "scene_id": scene.id})
-                        if apply_to_scenes and before_apply is None:
-                            apply_metadata(scene, result)
-
-                    await update_job_status(db, job_id, "processing", progress)
-
-                if before_apply:
-                    await before_apply()
-                    if apply_to_scenes and generated:
-                        for scene, result in zip(scenes, generated, strict=True):
-                            apply_metadata(scene, result)
-
-            if (
-                assembly_report is None
-                and not options.get("spatial")
-                and options.get("suggest_hotspots")
-            ):
-                created = await _ensure_navigation_hotspots(db, tour, commit=before_apply is None)
-                created_hotspots = [hotspot.id for hotspot in created]
-
-            # Managed form jobs and v2 hold the job lock through result validation.
-            if assembly_report is not None or before_apply:
-                await db.flush()
-            else:
-                await db.commit()
+            report = await run_assembly_v2(
+                db,
+                tour,
+                provider,
+                options,
+                report_progress,
+                job_id=job_id,
+                created_ids=created_hotspots,
+            )
+            # The job lock is held until the result is stored.
+            await db.flush()
             db.expire_all()
 
             # Re-fetch tour so hotspot counts reflect newly created hotspots.
-            from app.services.tour import get_tour as _get_tour
-
-            tour = await _get_tour(db, tour_id, user_id, include_scenes=True)
+            tour = await get_tour(db, tour_id, user_id, include_scenes=True)
             scenes_summary = [
                 {
                     "id": s.id,
@@ -412,18 +170,13 @@ Respond in JSON with:
 
             # Job reads and websocket updates use the same completed result.
             # Store only the protected owner view of private delivery fields.
-            from app.schemas.tour import TourGenerationResult
-            from app.services.tour import delivery
-
             completed = TourGenerationResult.model_validate(
                 {
                     "tour_id": tour_id,
                     "tour": TourResponse.model_validate(tour),
-                    "generated": generated,
                     "created_hotspots": created_hotspots,
-                    "spatial_summary": spatial_summary,
                     "scenes": scenes_summary,
-                    "assembly": assembly_report,
+                    "assembly": report,
                 }
             )
             if tour.generated_media or settings.TOUR_MEDIA_ORIGIN_LOCKED:
@@ -460,10 +213,7 @@ async def _apply_spatial_navigation(
     provider: Any,
     apply_to_scenes: bool = True,
     downloaded_panoramas: dict[str, tuple[str, str]] | None = None,
-    generate_titles: bool = True,
-    generate_descriptions: bool = True,
     relink_job_id: str | None = None,
-    before_apply: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """Build Matterport-style spatial navigation hotspots for a tour.
 
@@ -495,8 +245,6 @@ async def _apply_spatial_navigation(
                     vision_image_url(scene), _download_image_as_base64
                 )
             except Exception as exc:  # noqa: BLE001 - skip unreadable image, keep the rest
-                if before_apply:
-                    raise
                 logger.warning("spatial: could not download %s: %s", scene.image_url, exc)
                 continue
         panoramas.append(
@@ -518,8 +266,6 @@ async def _apply_spatial_navigation(
 
     graph_scenes = await analyze_and_build_scenes(panoramas, provider)
     summary = graph_summary(graph_scenes)
-    if before_apply:
-        await before_apply()
     if relink_job_id and graph_scenes:
         from .assembly_links import prepare_spatial_relink
 
@@ -544,9 +290,9 @@ async def _apply_spatial_navigation(
 
         # Fill title, description, room type, and initial view from the analysis.
         if apply_to_scenes:
-            if generate_titles and gs.get("title"):
+            if gs.get("title"):
                 db_scene.title = gs["title"]
-            if generate_descriptions and gs.get("description"):
+            if gs.get("description"):
                 db_scene.description = gs["description"]
             updates: dict[str, Any] = {"room_type": gs.get("room_type")}
             if "initial_view" not in (db_scene.scene_metadata or {}):
@@ -609,10 +355,7 @@ async def _apply_spatial_tour_plan(
     apply_to_scenes: bool = True,
     fallback_title: str = "Virtual Tour",
     fallback_description: str | None = None,
-    generate_titles: bool = True,
-    generate_descriptions: bool = True,
     relink_job_id: str | None = None,
-    before_apply: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]], dict[str, Any]]:
     """Generate one tour.json-style plan and save it to the current DB tour."""
     from uuid import uuid4
@@ -629,8 +372,6 @@ async def _apply_spatial_tour_plan(
                 vision_image_url(scene), _download_image_as_base64
             )
         except Exception as exc:  # noqa: BLE001 - keep generation resilient
-            if before_apply:
-                raise
             logger.warning("spatial: could not download %s: %s", scene.image_url, exc)
             continue
         panoramas.append(
@@ -698,8 +439,6 @@ async def _apply_spatial_tour_plan(
             provider="gemini",
         )
 
-    if before_apply:
-        await before_apply()
     if relink_job_id:
         from .assembly_links import prepare_spatial_relink
 
@@ -733,9 +472,9 @@ async def _apply_spatial_tour_plan(
             continue
 
         if apply_to_scenes:
-            if generate_titles and planned_scene.get("title"):
+            if planned_scene.get("title"):
                 db_scene.title = planned_scene["title"]
-            if generate_descriptions and planned_scene.get("description"):
+            if planned_scene.get("description"):
                 db_scene.description = planned_scene["description"]
             plan_metadata = planned_scene.get("metadata")
             updates = dict(plan_metadata) if isinstance(plan_metadata, dict) else {}
