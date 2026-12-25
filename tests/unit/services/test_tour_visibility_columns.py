@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.models.enums import TourVisibility
-from app.services.tour import tours
+from app.models.tours import Tour
+from app.schemas.tour import TourCreate, TourUpdate
+from app.services.tour import publication, tours
 
 
 @pytest.mark.parametrize(
@@ -70,3 +72,34 @@ async def test_delete_state_uses_one_archive_timestamp(monkeypatch) -> None:
 
     assert tour.archived_at is tour.deleted_at
     assert len(enqueued) == 1
+
+
+async def test_no_step_leaves_visibility_and_is_public_apart(db_session, test_user) -> None:
+    """Every visibility, then every PATCH of the two fields, publish, unpublish and media change."""
+    changes = [
+        {name: value for name, value in (("visibility", new), ("is_public", flag)) if value != "-"}
+        for new in ("-", *TourVisibility)
+        for flag in ("-", True, False)
+    ]
+    for start in TourVisibility:
+        for step in (*changes, "publish", "unpublish", "media"):
+            made = await tours.create_tour(
+                db_session, test_user.id, TourCreate(title="Flat", visibility=start)
+            )
+            tour = await db_session.get(Tour, made.id)
+            assert tour.is_public == (tour.visibility == TourVisibility.public)
+            if step == "publish":
+                tours._apply_publish_state(tour)
+            elif step == "unpublish":
+                await tours.unpublish_tour(db_session, tour.id, test_user.id)
+            elif step == "media":
+                tour.release_generation = "g1"
+                await db_session.flush()
+                await publication.invalidate_media(db_session, tour.id)
+            else:
+                await tours.update_tour(db_session, tour.id, test_user.id, TourUpdate(**step))
+            await db_session.flush()
+            await db_session.refresh(tour)
+            assert tour.is_public == (tour.visibility == TourVisibility.public), (start, step)
+            if start == TourVisibility.unlisted and isinstance(step, str):
+                assert tour.visibility == TourVisibility.unlisted
