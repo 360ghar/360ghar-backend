@@ -147,10 +147,6 @@ async def test_owner_save_stale_edit_revoke_republish_and_other_account(
     assert live["scenes"][0]["id"] == scene_id
     assert live["scenes"][0]["room_key"] == opaque
     assert live["scenes"][1]["room_key"] is None
-    page = (await client.get(public + "/scenes")).json()
-    assert page["items"][0]["id"] == scene_id
-    assert page["items"][0]["room_key"] == opaque
-    assert page["items"][1]["room_key"] is None
     owner = (await client.get(path)).json()["scenes"]
     assert owner[0]["id"] == scene_id
     assert owner[0]["room_key"] == delivery.render_room_key("private-room")

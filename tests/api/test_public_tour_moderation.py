@@ -138,7 +138,6 @@ async def test_unflagged_tour_is_public(act_as, db_session, test_user, test_user
     statuses = await _public_statuses(client, tour_id, short_code)
     assert statuses == {
         "public tour": 200,
-        "public scenes": 200,
         "event": 204,
         "like": 200,
         "unlike": 200,

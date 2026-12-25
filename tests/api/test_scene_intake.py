@@ -25,13 +25,13 @@ pytestmark = pytest.mark.asyncio
     ],
 )
 async def test_from_upload_probe_error(user_client, db_session, test_user, store, data, code):
-    tour = await _tour(db_session, test_user)
+    tour_id = (await _tour(db_session, test_user)).id  # a failed item rolls back and expires the row
     key = await _original(store, data=data)
     result = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
+        f"/api/v1/tours/{tour_id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
     )
     assert result.json()["items"][0]["error"]["code"] == code
-    assert not (await db_session.scalars(select(Scene).where(Scene.tour_id == tour.id))).all()
+    assert not (await db_session.scalars(select(Scene).where(Scene.tour_id == tour_id))).all()
 
 
 async def test_from_upload_records_exif_location_without_overwriting_owner(
@@ -137,7 +137,7 @@ async def test_abort_cannot_delete_attached_original(user_client, db_session, te
 async def test_abort_between_probe_and_attach_does_not_leave_broken_scene(
     user_client, db_session, test_user, store, monkeypatch
 ):
-    tour = await _tour(db_session, test_user)
+    tour_id = (await _tour(db_session, test_user)).id  # a failed item rolls back and expires the row
     key = await _original(store, data=panorama())
     read = store.get_range
 
@@ -148,10 +148,10 @@ async def test_abort_between_probe_and_attach_does_not_leave_broken_scene(
 
     monkeypatch.setattr(store, "get_range", read_then_abort)
     response = await user_client.post(
-        f"/api/v1/tours/{tour.id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
+        f"/api/v1/tours/{tour_id}/scenes/from-uploads", json={"items": [{"original_key": key}]}
     )
     assert response.json()["items"][0]["error"]["code"] == "UPLOAD_NOT_IN_STORAGE"
-    assert not await db_session.scalar(select(Scene.id).where(Scene.tour_id == tour.id))
+    assert not await db_session.scalar(select(Scene.id).where(Scene.tour_id == tour_id))
 
 
 async def test_abort_protects_stitch_inputs_before_registration(

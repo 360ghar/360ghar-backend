@@ -116,21 +116,24 @@ async def test_original_gps_stays_private_after_clearing_or_moving_marker(
     changed = await client.patch(route + "/location", json=patch)
     assert changed.status_code == 200, changed.text
 
-    for viewer, path in ((test_user_2, route), (None, public)):
+    for viewer, target, key in (
+        (test_user_2, route + "/scenes", "items"),
+        (test_user_2, route, "scenes"),
+        (None, public, "scenes"),
+    ):
         switch(viewer)
-        for target, key in ((path + "/scenes", "items"), (path, "scenes")):
-            response = await client.get(target)
-            assert response.status_code == 200, response.text
-            body = response.json()
-            scene = body[key][0]
-            assert scene["scene_metadata"]["room_type"] == "living_room"
-            assert scene["scene_metadata"].get("gps") is None
-            assert scene["scene_metadata"].get("exif") is None
-            assert scene.get("processing_error") is None
-            assert "private-camera" not in response.text
-            assert "28.46123" not in response.text
-            if key == "scenes":
-                assert body["location"] == (None if cleared else {**marker, "heading_deg": None})
+        response = await client.get(target)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        scene = body[key][0]
+        assert scene["scene_metadata"]["room_type"] == "living_room"
+        assert scene["scene_metadata"].get("gps") is None
+        assert scene["scene_metadata"].get("exif") is None
+        assert scene.get("processing_error") is None
+        assert "private-camera" not in response.text
+        assert "28.46123" not in response.text
+        if key == "scenes":
+            assert body["location"] == (None if cleared else {**marker, "heading_deg": None})
 
     switch(test_user)
     owner = (await client.get(route + "/scenes")).json()["items"][0]

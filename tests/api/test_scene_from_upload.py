@@ -237,11 +237,11 @@ async def test_from_upload_without_provenance_stores_null(
 async def test_from_upload_rejects_keys_that_are_not_originals_of_the_tour(
     user_client, db_session, test_user, store
 ):
-    tour = await _tour(db_session, test_user)
+    tour_id = (await _tour(db_session, test_user)).id  # a failed item rolls back and expires the row
     foreign = await _original(store, prefix=OTHER_PREFIX)
     video = await _original(store, folder="video")
     missing = f"t/{PREFIX}/originals/{uuid.uuid4().hex}.jpg"
-    path = f"/api/v1/tours/{tour.id}/scenes/from-uploads"
+    path = f"/api/v1/tours/{tour_id}/scenes/from-uploads"
 
     for key in (foreign, video, "t/x", f"t/{PREFIX}/originals/../a.jpg"):
         response = await user_client.post(path, json={"items": [{"original_key": key}]})
@@ -254,8 +254,8 @@ async def test_from_upload_rejects_keys_that_are_not_originals_of_the_tour(
     response = await user_client.post(path, json={"items": [{"original_key": pdf}]})
     assert response.json()["items"][0]["error"]["code"] == "UPLOAD_TYPE_NOT_ALLOWED"
 
-    assert (await db_session.execute(select(Scene).where(Scene.tour_id == tour.id))).all() == []
-    jobs = await db_session.execute(select(AIJob).where(AIJob.tour_id == tour.id))
+    assert (await db_session.execute(select(Scene).where(Scene.tour_id == tour_id))).all() == []
+    jobs = await db_session.execute(select(AIJob).where(AIJob.tour_id == tour_id))
     assert jobs.all() == []
 
 
