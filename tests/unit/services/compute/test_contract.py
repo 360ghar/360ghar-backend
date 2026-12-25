@@ -15,6 +15,8 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from app.services.compute import contract
@@ -202,3 +204,16 @@ def test_limits_are_hard_caps_and_a_huge_duration_is_a_violation(worker_contract
     assert violation is not None and violation.limit == "max_video_s"
     with pytest.raises(GpuLimitExceededError):
         check_gpu_limits("video_to_tour", huge, [])
+
+
+@given(body=st.binary(max_size=30), signed_at=st.integers(0, 2**40), age=st.integers(-900, 900))
+def test_a_signature_holds_for_five_minutes_around_its_time(body, signed_at, age) -> None:
+    header = sign_body("k", body, timestamp=signed_at)
+    assert verify_signature("k", body, header, now=signed_at + age) is (abs(age) <= 300)
+    assert not verify_signature("other", body, header, now=signed_at)
+    assert not verify_signature("k", body + b"x", header, now=signed_at)
+
+
+@given(header=st.text(max_size=60) | st.from_regex(r"t=\S{0,9},v1=\S{0,70}", fullmatch=True))
+def test_no_made_up_signature_header_passes_or_raises(header) -> None:
+    assert verify_signature("k", b"body", header, now=1000) is False

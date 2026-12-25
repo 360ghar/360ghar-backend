@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from app.services.content import dedupe, validator
-from app.services.content.facts import MIN_FACTS_FOR_INDEX, Fact, FactSheet
+from app.services.content.facts import MIN_FACTS_FOR_INDEX, Fact, FactSheet, inr
 from app.services.content.numbers import allowed_numbers, extract_amounts, matches
 
 
@@ -339,3 +341,29 @@ def test_plural_is_for_label_words_only_not_for_names():
     out = good_locality()
     out["meta_description"] = "Sector 56, Gurugrams metro."
     assert any("'Gurugrams'" in e for e in validator.validate(out, sheet, "en").errors)
+
+
+@given(value=st.floats(1, 10**11))
+def test_a_displayed_price_supports_itself_and_the_exact_price(value):
+    """The runner shows a rounded price. The writer may copy it or write the exact amount."""
+    shown = inr(value)
+    (amount,) = extract_amounts(shown)
+    assert amount.kind == "money"
+    assert matches(amount, allowed_numbers([shown]))
+    exact = f"₹{value:,.0f}"
+    if value >= 10_000:
+        assert matches(extract_amounts(exact)[0], allowed_numbers([shown])), (exact, shown)
+    assert not matches(extract_amounts(f"₹{value * 1.02 + 1:,.0f}")[0], allowed_numbers([shown]))
+
+
+@given(
+    number=st.integers(2, 9_999),
+    first=st.sampled_from(["", "₹", " km", " sq ft", "%"]),
+    second=st.sampled_from(["", "₹", " km", " sq ft", "%"]),
+)
+def test_a_number_supports_only_its_own_kind(number, first, second):
+    def write(unit):
+        return f"₹{number}" if unit == "₹" else f"{number}{unit}"
+
+    supported = matches(extract_amounts(write(second))[0], allowed_numbers([write(first)]))
+    assert supported is (first == second)

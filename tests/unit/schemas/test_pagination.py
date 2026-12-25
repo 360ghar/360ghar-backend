@@ -3,9 +3,11 @@ from __future__ import annotations
 import datetime
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.exceptions import BadRequestException
+from app.core.exceptions import BadRequestException, ValidationException
 from app.schemas.pagination import (
     CURSOR_VERSION,
     build_cursor_page,
@@ -188,3 +190,46 @@ def test_keyset_filter_with_cursor_returns_expression():
     result = keyset_filter(Lease.created_at, Lease.id, payload, descending=True)
     assert result is not None
     assert isinstance(result, ColumnElement)
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=5),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=3), inner),
+    max_leaves=6,
+)
+FILTERS = st.dictionaries(
+    st.sampled_from("abc"),
+    st.none() | st.booleans() | st.integers(0, 2) | st.sampled_from(["0", "x"]),
+)
+
+
+@given(cursor=st.text(max_size=40) | JSON.map(lambda key: encode_cursor({"v": 1, "k": key})))
+@example(cursor=encode_cursor({"v": 1, "k": [10**400, 1]}))
+def test_a_made_up_cursor_is_refused_and_never_crashes(cursor):
+    for sort_kind in ("int8", "number", "datetime", "bool", "text", "scalar"):
+        try:
+            read_keyset(decode_cursor(cursor), sort_kind, "int8")
+        except BadRequestException:
+            continue
+
+
+@given(
+    when=st.datetimes(timezones=st.just(datetime.UTC)),
+    item_id=st.integers(1, 2**63 - 1),
+    filters=FILTERS,
+    others=FILTERS,
+)
+def test_a_cursor_returns_its_place_and_only_for_its_own_filters(when, item_id, filters, others):
+    token = encode_cursor(keyset_payload(keyset_sort_value(when), item_id), filters)
+    reordered = dict(reversed(filters.items()))
+    assert read_keyset(decode_cursor(token, reordered), "datetime", "int8") == (
+        when.isoformat(),
+        item_id,
+    )
+
+    def meaning(values):
+        return {(k, type(v), v) for k, v in values.items() if v is not None}
+
+    if meaning(filters) != meaning(others):
+        with pytest.raises(ValidationException):
+            decode_cursor(token, others)

@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from pathlib import Path
 from unittest.mock import MagicMock
+from urllib.parse import quote, unquote, urlparse
 
 import psycopg
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from scripts import run_supabase_migrations as runner
+from scripts.import_localities import parse_url
 from scripts.run_supabase_migrations import (
     _ensure_safe_migration_start,
     _normalise_database_url,
@@ -126,3 +130,18 @@ def test_preview_is_read_only_even_without_history(monkeypatch, capsys, history,
         assert pending.name in display
         assert (baseline.name in display) is not history
     conn.commit.assert_not_called()
+
+
+@given(password=st.text(st.characters(min_codepoint=33, max_codepoint=126), min_size=1, max_size=20))
+@example(password="p@ss")
+def test_any_password_reaches_the_database_unchanged(password: str) -> None:
+    """Both scripts, with the password encoded and, where a URL can hold it, as typed."""
+    encoded = f"postgresql://user.ref:{quote(password, safe='')}@db.example.com:6543/postgres"
+    normal = _normalise_database_url(encoded)
+    assert unquote(urlparse(normal).password or "") == password
+    assert _normalise_database_url(normal) == normal
+    assert parse_url(encoded).password == password
+    if not set(password) & set("%/?#[]"):
+        typed = f"postgresql://user.ref:{password}@db.example.com:6543/postgres"
+        assert _normalise_database_url(typed) == encoded
+        assert parse_url(typed).password == password

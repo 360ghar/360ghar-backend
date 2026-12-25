@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.aggregator_eauctions import AggregatorEauctionsScraper
-from app.services.data_hub.utils import _detect_city, _parse_area_sqft, _parse_date
+from app.services.data_hub.utils import _CITY_NAMES, _detect_city, _parse_area_sqft, _parse_date
 from app.services.data_hub.yeida_auctions import YeidaAuctionScraper
 
 SQFT_PER_UNIT = {
@@ -164,3 +164,13 @@ def test_date_text(text: str) -> None:
 @pytest.mark.parametrize("text", ["", "30/02/2026", "To be announced"])
 def test_a_date_that_cannot_be_read_is_none(text: str) -> None:
     assert _parse_date(text) is None
+
+
+@given(
+    city=st.sampled_from(sorted(_CITY_NAMES)),
+    sector=st.integers(1, 140),
+    write=st.sampled_from([str.title, str.upper, str.lower]),
+    text=st.sampled_from(["Plot 4, Sector {s}, {c}", "Sector-{s} {c} 122001", "{c} Sec {s}"]),
+)
+def test_the_only_city_in_a_text_is_found_whatever_the_sector(city, sector, write, text) -> None:
+    assert _detect_city(text.format(s=sector, c=write(city))) == _CITY_NAMES[city]

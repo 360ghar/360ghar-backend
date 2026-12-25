@@ -6,6 +6,8 @@ import re
 import uuid
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from sqlalchemy import select
 
 from app.models.enums import TourStatus, TourUploadKind, TourVisibility
@@ -130,3 +132,13 @@ async def test_prefix_is_not_replaced_when_another_writer_set_it(db_session, tes
 
     assert tour.storage_prefix is None  # the object does not know
     assert await keys.ensure_tour_storage_prefix(db_session, tour) == PREFIX
+
+
+@given(
+    prefix=st.from_regex(r"[0-9a-f]{24}", fullmatch=True),
+    kind=st.sampled_from(TourUploadKind),
+    upload_id=st.from_regex(r"[0-9a-f]{32}", fullmatch=True),
+    ext=st.sampled_from(["jpg", "png", "zip", "mp4", "spz"]),
+)
+def test_an_upload_key_reads_back_as_its_tour_and_kind(prefix, kind, upload_id, ext) -> None:
+    assert keys.parse_upload_key(keys.upload_key(prefix, kind, upload_id, ext)) == (prefix, kind)

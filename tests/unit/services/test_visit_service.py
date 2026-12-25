@@ -374,3 +374,47 @@ async def test_every_operation_on_every_status(db_session: AsyncSession, test_vi
             await db_session.refresh(test_visit)
             assert accepted == (status not in finished), (status, target)
             assert test_visit.status == (target if accepted else status), (status, target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("descending", [True, False])
+async def test_keyset_pages_with_equal_dates_are_the_whole_list(
+    db_session: AsyncSession, test_user, test_property, descending
+):
+    """list_keyset serves most lists. Here nearly every page breaks between equal sort values."""
+    from sqlalchemy import select
+
+    from app.models.properties import Visit
+    from app.repositories.base import list_keyset
+    from app.schemas.pagination import decode_cursor, encode_cursor
+
+    day = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    visits = [
+        Visit(
+            user_id=test_user.id,
+            property_id=test_property.id,
+            scheduled_date=day + timedelta(microseconds=n * 7 % 3),
+        )
+        for n in range(11)
+    ]
+    db_session.add_all(visits)
+    await db_session.flush()
+    ordered = sorted(visits, key=lambda v: (v.scheduled_date, v.id), reverse=descending)
+    for limit in range(1, 13):
+        ids, cursor = [], {}
+        while cursor is not None and len(ids) <= len(visits):
+            rows, cursor, total = await list_keyset(
+                db_session,
+                select(Visit).where(Visit.user_id == test_user.id),
+                sort_col=Visit.scheduled_date,
+                id_col=Visit.id,
+                cursor_payload=cursor,
+                limit=limit,
+                operation_name="test",
+                with_total=True,
+                descending=descending,
+            )
+            assert total == len(visits)
+            ids += [row.id for row in rows]
+            cursor = cursor and decode_cursor(encode_cursor(cursor))
+        assert ids == [visit.id for visit in ordered], limit

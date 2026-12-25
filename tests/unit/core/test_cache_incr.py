@@ -1,8 +1,12 @@
 """CacheManager.incr counts atomically in a fixed window."""
 
 import asyncio
+from fnmatch import fnmatch
+from tempfile import TemporaryDirectory
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from app.core.cache.backends.disk import DiskCacheBackend
 from app.core.cache.backends.memory import InMemoryCacheBackend
@@ -75,3 +79,72 @@ async def test_memory_counter_survives_lru_eviction():
     for i in range(10):
         await cache.set(f"other{i}", i)
     assert await cache.incr("limit", ttl=60) == 2
+
+
+KEYS = ["rl:a", "rl:b", "page:a", "page:b"]
+STEPS = st.lists(
+    st.tuples(
+        st.sampled_from(["set", "delete", "incr", "decr", "delete_pattern"]),
+        st.sampled_from(KEYS),
+        st.sampled_from(["rl:*", "page:*", "*:a", "*", "none:*"]),
+    ),
+    max_size=30,
+)
+
+
+async def _run(backend, steps) -> list:
+    """Counters and entries use different names, as in the app. Returns every answer."""
+    cache = CacheManager(backend=backend)
+    await cache.connect()
+    answers = []
+    for step, key, pattern in steps:
+        if step == "delete_pattern":
+            answers.append(await cache.delete_pattern(pattern))
+        elif step in ("incr", "decr"):
+            answers.append(await getattr(backend, step)(f"n:{key}"))
+        elif step == "set":
+            await cache.set(key, key)
+        else:
+            await cache.delete(key)
+        answers.append([await cache.get(name) for name in KEYS])
+        answers.append([await backend.get_counter(f"n:{name}") for name in KEYS])
+    await cache.disconnect()
+    return answers
+
+
+def _expected(steps) -> list:
+    entries: dict[str, str] = {}
+    counters: dict[str, int] = {}
+    answers = []
+    for step, key, pattern in steps:
+        if step == "delete_pattern":
+            gone = 0
+            for store in (entries, counters):
+                for name in [name for name in store if fnmatch(name, pattern)]:
+                    del store[name]
+                    gone += 1
+            answers.append(gone)
+        elif step == "incr":
+            counters[f"n:{key}"] = counters.get(f"n:{key}", 0) + 1
+            answers.append(counters[f"n:{key}"])
+        elif step == "decr":
+            if f"n:{key}" in counters:
+                counters[f"n:{key}"] = max(0, counters[f"n:{key}"] - 1)
+            answers.append(counters.get(f"n:{key}", 0))
+        elif step == "set":
+            entries[key] = key
+        else:
+            entries.pop(key, None)
+        answers.append([entries.get(name) for name in KEYS])
+        answers.append([counters.get(f"n:{name}", 0) for name in KEYS])
+    return answers
+
+
+@settings(max_examples=40)
+@given(steps=STEPS)
+def test_memory_and_disk_answer_like_a_plain_dictionary(steps) -> None:
+    """The number delete_pattern returns counts entries and counters on both."""
+    expected = _expected(steps)
+    assert asyncio.run(_run(InMemoryCacheBackend(max_size=99, default_ttl=60), steps)) == expected
+    with TemporaryDirectory() as directory:
+        assert asyncio.run(_run(DiskCacheBackend(directory=directory), steps)) == expected
