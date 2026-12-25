@@ -36,7 +36,6 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 - `supabase>=2.29.0` - Supabase Auth and REST client
 - `cloudinary>=1.44.2` - media storage
 - `boto3>=1.45.2` - S3 API client for Cloudflare R2 (tour originals, tiles, GPU job files; `app/services/r2/`)
-- `razorpay>=1.4.2` - payments
 - `google-auth>=2.50.0` - Google auth (FCM service account)
 - `daytona` - Daytona sandbox SDK (isolated virtual tour generation) (Splat Lab removed 2026-08-08)
 
@@ -77,16 +76,13 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 Declared under `[project.optional-dependencies].dev`. Install with `uv sync --extra dev`.
 
 - `pytest>=9.0.3`, `pytest-asyncio`, `pytest-cov`, `pytest-xdist`, `pytest-timeout` - test runner and plugins
-- `respx>=0.23.1` - httpx mocking
 - `freezegun>=1.5.5` - time mocking
+- `moto[s3]`, `flask-cors` - local S3 server for the R2 object store tests
 - `ruff>=0.15.12` - linter and formatter
 - `mypy>=1.20.2` - type checker
 - `playwright>=1.59.0` - browser automation for e2e tests
-- `fastapi-debug-toolbar>=0.6.3` - debug toolbar
 - `watchfiles` - hot reload for dev server
-- `aiosqlite` - SQLite async driver for tests (with GeoAlchemy2 compile shims)
 - `fastapi-cli>=0.0.24` - `fastapi dev` command
-- `hypercorn>=0.18.0` - alternative ASGI server
 
 ## JavaScript dependencies
 

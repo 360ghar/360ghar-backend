@@ -309,7 +309,7 @@ when `app.services.tour_ai` is imported, so the API reads the queue and
 | Job types | Queue | Attempts | Handler timeout |
 |---|---|---|---|
 | `analyze_scenes`, `generate_descriptions`, `generate_tour`, `optimize_tour`, `spatial_connect`, `suggest_tour_hotspots` | cpu | 3 | 3600 s |
-| `analyze_scene`, `generate_description`, `suggest_hotspots` | cpu | 3 | 600 s |
+| `analyze_scene`, `suggest_hotspots` | cpu | 3 | 600 s |
 | `panorama_stitch` | cpu | 3 | 900 s |
 | `pano_derive` | cpu | 3 | 1800 s |
 | `pano_preprocess` | cpu | 3 | 2400 s |
@@ -860,7 +860,7 @@ A scene is ready when `image_url != ""`.
 - Public views, the non-owner scenes page and its `total`, the property tour
   cover, and share previews skip scenes that are not ready.
 - Tour-wide AI jobs use ready scenes only.
-- `analyze_scene`, `generate_description` and `suggest_hotspots` on a scene
+- `analyze_scene` and `suggest_hotspots` on a scene
   that is not ready give 409 `SCENE_NOT_READY` before the enqueue, so no
   credits are reserved.
 
@@ -1341,8 +1341,7 @@ placeholder. Secrets (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
 
 - Queue tests that need two real transactions use `committed_session_factory`
   in `tests/integration/tour_queue/conftest.py`.
-- R2 integration tests run against a local moto S3 server and skip without
-  `TOURS_S3_TEST_ENDPOINT` (for example `http://127.0.0.1:59000`).
+- R2 integration tests start a local moto S3 server in the test process.
 - GPU worker tests: `cd workers/gpu && uv run --python 3.13 python -m pytest -q`.
 
 See [testing-contract.md](testing-contract.md).

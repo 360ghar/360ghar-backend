@@ -48,7 +48,7 @@ app/models/
 
 Models inherit from `Base` (a `DeclarativeBase` in `app/core/database.py`) and use SQLAlchemy 2.0 typed columns (`Mapped[T]` + `mapped_column`). Every model file starts with `from __future__ import annotations` and imports related models under `TYPE_CHECKING` to avoid circular imports at runtime. Relationships are declared with `relationship(...)` and eager-loaded via `selectinload` in repositories and services.
 
-The `properties.py` file demonstrates the geospatial pattern: a `Geography` column stores `Point` geometries in SRID 4326. Because GeoAlchemy2's `Geography` type is not supported by SQLite (used in tests), the file registers `@compiles(Geography, "sqlite")` and `@compiles(ST_GeogFromText, "sqlite")` shims so `Base.metadata.create_all` works in the test runner.
+The `properties.py` file demonstrates the geospatial pattern: a `Geography` column stores `Point` geometries in SRID 4326.
 
 The `User` model anchors identity: `supabase_user_id` is unique, `email` has a partial unique index (`postgresql_where=email IS NOT NULL`), and `phone` is the primary identifier. The `Tour` model (`tours.py`, 544 lines) owns scenes, hotspots, floor plans, analytics events, AI jobs, media files, branding, custom domains, and search index entries. `Tour.short_code` (nullable `VARCHAR(12)`, partial unique index) holds the short share-link code assigned on first publish and never cleared on unpublish.
 
@@ -86,7 +86,7 @@ RERA project intelligence adds twelve filing detail tables hanging off `rera_pro
 | `app/models/__init__.py` | Re-exports all models and enums |
 | `app/models/enums.py` | 100 string enums + `PG_FLATMATE_TYPES` |
 | `app/models/users.py` | User identity, partial unique email index |
-| `app/models/properties.py` | Property with PostGIS geography, FTS vector, SQLite compile shims |
+| `app/models/properties.py` | Property with PostGIS geography, FTS vector |
 | `app/models/tours.py` | Tour scene graph (544 lines), with the tours v2 columns and the `ai_jobs` queue columns |
 | `app/models/tour_v2.py` | Tours v2 `TourWorld` and `PlanModel`; no ORM link from `Tour` |
 | `app/models/tour_credits.py` | Tours v2 `TourEntitlement` and the monthly `AICreditLedger` |

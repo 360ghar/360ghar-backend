@@ -1,29 +1,22 @@
-"""S3ObjectStore against a local S3 server (moto).
+"""S3ObjectStore against a local S3 server (moto), started in this process.
 
-Set ``TOURS_S3_TEST_ENDPOINT`` (for example ``http://127.0.0.1:59000``) to run these
-tests. Without it they skip. Real Cloudflare R2 is not tested here.
+Real Cloudflare R2 is not tested here.
 """
 
 from __future__ import annotations
 
-import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 import pytest_asyncio
+from moto.server import ThreadedMotoServer
 
 from app.services.r2 import MultipartUploadError, S3ObjectStore
 
-ENDPOINT = os.environ.get("TOURS_S3_TEST_ENDPOINT", "")
-
-pytestmark = [
-    pytest.mark.asyncio,
-    pytest.mark.integration,
-    pytest.mark.skipif(not ENDPOINT, reason="TOURS_S3_TEST_ENDPOINT is not set"),
-]
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 MIB = 1024 * 1024
 
@@ -45,11 +38,20 @@ def _drop_bucket(store: S3ObjectStore, bucket: str) -> None:
     client.delete_bucket(Bucket=bucket)
 
 
+@pytest.fixture(scope="module")
+def endpoint() -> Iterator[str]:
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
+    server.start()
+    host, port = server.get_host_and_port()
+    yield f"http://{host}:{port}"
+    server.stop()
+
+
 @pytest_asyncio.fixture
-async def store() -> AsyncIterator[S3ObjectStore]:
+async def store(endpoint: str) -> AsyncIterator[S3ObjectStore]:
     run = uuid.uuid4().hex[:10]
     s3 = S3ObjectStore(
-        endpoint_url=ENDPOINT,
+        endpoint_url=endpoint,
         access_key_id="test",
         secret_access_key="test",
         private_bucket=f"tours-private-{run}",

@@ -22,7 +22,7 @@ cd 360ghar-backend
 # install dependencies (reads pyproject.toml + uv.lock)
 uv sync
 
-# dev tooling (pytest, ruff, mypy, playwright, fastapi-cli, hypercorn)
+# dev tooling (pytest, ruff, mypy, playwright, fastapi-cli)
 uv sync --extra dev
 ```
 

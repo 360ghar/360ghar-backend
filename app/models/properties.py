@@ -4,7 +4,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from geoalchemy2 import Geography
-from geoalchemy2.functions import ST_AsBinary, ST_GeogFromText
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -20,7 +19,6 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
-from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
@@ -47,28 +45,6 @@ if TYPE_CHECKING:
     from app.models.pm_maintenance import MaintenanceRequest
     from app.models.users import User, UserSwipe
 
-
-# GeoAlchemy2's Geography type isn't supported by SQLite (used in tests).
-# Compile it as TEXT for the SQLite dialect so Base.metadata.create_all works.
-@compiles(Geography, "sqlite")
-def _compile_geography_sqlite(_type, _compiler, **_kw):  # noqa: ANN001
-    return "TEXT"
-
-
-@compiles(ST_GeogFromText, "sqlite")
-def _compile_st_geog_from_text_sqlite(element, compiler, **kw):  # noqa: ANN001
-    clauses = list(element.clauses)
-    if not clauses:
-        return "NULL"
-    return compiler.process(clauses[0], **kw)
-
-
-@compiles(ST_AsBinary, "sqlite")
-def _compile_st_as_binary_sqlite(element, compiler, **kw):  # noqa: ANN001
-    clauses = list(element.clauses)
-    if not clauses:
-        return "NULL"
-    return compiler.process(clauses[0], **kw)
 
 class Property(Base):
     __tablename__ = "properties"

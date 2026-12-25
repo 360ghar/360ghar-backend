@@ -15,7 +15,7 @@ Key columns:
 - `property_type` - `PropertyType` enum. Includes `house`, `apartment`, `builder_floor`, `villa`, `plot`, `pg`, `flatmate`, `office`, `shop`, and others. The `PG_FLATMATE_TYPES` constant `{PropertyType.pg, PropertyType.flatmate}` marks types routed through the Flatmates module.
 - `purpose` - `PropertyPurpose` enum (`buy`, `rent`, `short_stay`). Drives whether a listing shows up in the marketplace, rental search, or 360 Stays.
 - `status` / `is_available` - `PropertyStatus` enum plus a denormalized boolean for fast filtering.
-- Geospatial: a `Geography(Point, 4326)` column backed by PostGIS. The model ships with SQLite compile shims so `Base.metadata.create_all` works in tests.
+- Geospatial: a `Geography(Point, 4326)` column backed by PostGIS.
 - `__ts_vector__` - PostgreSQL `tsvector` column for full-text search.
 - `base_price`, `monthly_rent`, `daily_rate`, `security_deposit`, `maintenance_charges`, `setup_cost`, `other_charges`, `price_per_sqft` - money columns, `NUMERIC(12,2)` (migration 20261014001000). The price field depends on purpose: `rent` uses `monthly_rent`, `short_stay` uses `daily_rate`, `buy` uses `base_price`.
 - `latitude`, `longitude` - `DOUBLE PRECISION`. `location` is the PostGIS point built from them. Clearing either coordinate clears `location`.

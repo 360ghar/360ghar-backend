@@ -49,7 +49,7 @@ uv run pytest tests/ --cov=app --cov-report=html
 
 Coverage must stay at or above 90%; CI enforces `--cov-fail-under=90`. Pick the narrowest layer that proves the behavior: `tests/unit/` for isolated logic, `tests/api/` for REST behavior, `tests/integration/` for database semantics, `tests/e2e/` for cross-layer flows, `tests/mcp/` for MCP tools, `tests/pm/` for property management, `tests/middleware/` for request pipeline. See [testing.md](testing.md) for the full breakdown.
 
-External network calls must be mocked with `respx`, `AsyncMock`, or local fakes. Default test runs never hit live third parties.
+External network calls must be mocked with `httpx.MockTransport`, `AsyncMock`, or local fakes. Default test runs never hit live third parties.
 
 ## Seed data
 

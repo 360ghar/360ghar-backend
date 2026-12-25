@@ -30,7 +30,7 @@ uv run pytest tests/test_file.py::test_func -v       # Single test
 uv run pytest tests/ --cov=app --cov-report=html     # With coverage
 ```
 
-Dev dependencies (pytest, ruff, mypy, respx) live in the `dev` optional group. Install with `uv sync --extra dev`.
+Dev dependencies (pytest, ruff, mypy) live in the `dev` optional group. Install with `uv sync --extra dev`.
 
 ## Coverage
 
@@ -60,16 +60,15 @@ Tests run with `TEST_DATABASE_URL`, `DATABASE_URL`, and `ASYNC_DATABASE_URL` all
 Shared fixture groups in `tests/fixtures/`:
 
 - `auth` — authenticated client helpers and fake JWTs.
-- `common` — shared domain objects and request bodies.
 - `data` — seeded test data.
 - `factories` — builders for model instances.
-- `mocks` — respx routers and AsyncMock factories for external services.
+- `mocks` — the MCP request context.
 
 ## Mock patterns
 
 External network calls must be mocked. The patterns in use:
 
-- **`respx`** for HTTP mocking of outbound calls to Supabase, Cloudinary, AI providers, and scraper targets.
+- **`httpx.MockTransport`** for HTTP mocking of outbound calls to Supabase, Cloudinary, AI providers, and scraper targets.
 - **`AsyncMock`** for service-layer dependencies injected into endpoints or MCP tools.
 - **Local fakes** for the cache backend when a test needs deterministic cache behavior without Redis.
 
