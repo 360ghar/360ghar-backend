@@ -11,7 +11,7 @@ verify that each function:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import product
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -281,31 +281,52 @@ async def test_each_request_is_in_the_one_filter_its_label_names(
 async def test_a_status_change_shows_the_new_label_or_changes_nothing(
     db_session, test_maintenance_request, test_user
 ) -> None:
-    """Every request status, work order status and new label. A closed request never moves."""
+    """Every request status, work order status, new label, and date present or absent: the visit
+    date and the completion time in the row, and the visit date in the call. A closed request
+    never moves."""
     row = test_maintenance_request
     now = datetime.now(UTC)
     state = ("request_status", "work_order_status", "scheduled_for", "completed_at")
-    for request, work, label in product(
-        MaintenanceRequestStatus, (None, *WorkOrderStatus), maint_tool_ops._STATUS_LABEL_STATES
+    accepted = set()
+    for *before, label, sent in product(
+        MaintenanceRequestStatus,
+        (None, *WorkOrderStatus),
+        (None, now),
+        (None, now),
+        maint_tool_ops._STATUS_LABEL_STATES,
+        (None, now + timedelta(days=1)),
     ):
-        before = (request, work, now, now)
         for name, value in zip(state, before, strict=True):
             setattr(row, name, value)
         await db_session.flush()
+        case = (before, label, sent)
         try:
             await maint_tool_ops.update_maintenance_status(
                 db_session,
                 actor=test_user,
                 request_id=row.id,
                 status=label,
-                scheduled_date=now if label == "scheduled" else None,
+                scheduled_date=sent,
             )
         except BadRequestException:
-            assert tuple(getattr(row, name) for name in state) == before
+            assert [getattr(row, name) for name in state] == before, case
             continue
-        assert request != MaintenanceRequestStatus.closed or label == "cancelled"
+        request, _, visit_date, _ = before
+        accepted.add((label, visit_date is not None, sent is not None))
+        assert request != MaintenanceRequestStatus.closed or label == "cancelled", case
+        assert row.scheduled_for == (None if label == "open" else sent or visit_date), case
         # A visit date outranks work in progress in the label.
-        shown = "scheduled" if label == "in_progress" else label
-        assert serialize_maintenance_request(row)["status"] == shown, before
+        shown = "scheduled" if label == "in_progress" and row.scheduled_for else label
+        assert serialize_maintenance_request(row)["status"] == shown, case
         if label == "open":
-            assert (row.work_order_status, row.scheduled_for, row.completed_at) == (None,) * 3
+            assert (row.work_order_status, row.completed_at) == (None, None), case
+    # Only two kinds of call are refused for their date: scheduled with no date at all, and
+    # open with a date.
+    assert accepted == {
+        (label, visit_date, sent)
+        for label, visit_date, sent in product(
+            maint_tool_ops._STATUS_LABEL_STATES, (False, True), (False, True)
+        )
+        if not (label == "scheduled" and not visit_date and not sent)
+        and not (label == "open" and sent)
+    }

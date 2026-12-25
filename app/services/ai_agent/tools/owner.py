@@ -558,6 +558,9 @@ async def agent_maintenance_update_status(
 ) -> dict[str, Any]:
     """Update the status of a maintenance request in the caller's scope.
 
+    Status scheduled needs a scheduled_date, unless the request already has one. Status open
+    does not accept one.
+
     Goes through the PM maintenance service: the same access and status transition rules
     as the REST route.
     """

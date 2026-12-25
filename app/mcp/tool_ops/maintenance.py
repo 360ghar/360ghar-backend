@@ -145,13 +145,15 @@ async def update_maintenance_status(
     Every MCP and agent caller shares this function. It builds the same PATCH body as
     ``PATCH /pm/maintenance/requests/{id}`` and calls
     ``services.pm_maintenance.update_maintenance_request``, so the caller's rights and the
-    request and work order transition rules are the REST rules. ``open`` clears the
-    schedule. ``completed`` sets the completion time once; ``open``, ``scheduled`` and
-    ``in_progress`` clear it. Notes are appended. Flushes only; the caller commits.
+    request and work order transition rules are the REST rules. ``scheduled`` needs a visit
+    date, from this call or already on the request. ``open`` clears the visit date and
+    refuses a new one. ``completed`` sets the completion time once; ``open``, ``scheduled``
+    and ``in_progress`` clear it. Notes are appended. Flushes only; the caller commits.
 
     Raises ValueError for an unknown label or a bad ``scheduled_date``, NotFoundException
     for an unknown request, InsufficientPermissionsError when the caller may not update it,
-    and BadRequestException for a refused transition or a bad cost.
+    and BadRequestException for a refused transition, a visit date that does not fit the
+    label, or a bad cost.
     """
     status_norm = status.lower().strip()
     states = _STATUS_LABEL_STATES.get(status_norm)
@@ -172,7 +174,13 @@ async def update_maintenance_status(
         fields["completed_at"] = utc_now()
     scheduled_for = _parse_scheduled(scheduled_date)
     if scheduled_for is not None:
+        if status_norm == "open":
+            raise BadRequestException(
+                detail="An open request has no visit date. Use status 'scheduled' to set one"
+            )
         fields["scheduled_for"] = scheduled_for
+    elif status_norm == "scheduled" and request.scheduled_for is None:
+        raise BadRequestException(detail="Status 'scheduled' needs a scheduled_date")
     if notes:
         existing = request.completion_notes or ""
         fields["completion_notes"] = f"{existing}\n{notes}".strip() if existing else notes

@@ -193,6 +193,9 @@ async def owner_maintenance_update(
 ) -> dict[str, Any]:
     """Update maintenance status, schedule, costs, or resolution notes.
 
+    Status scheduled needs a scheduled_date, unless the request already has one. Status open
+    does not accept one.
+
     The update goes through the PM maintenance service, so the caller's rights and the
     status transition rules are the same as for the REST route.
     """

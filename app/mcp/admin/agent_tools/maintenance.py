@@ -149,7 +149,8 @@ async def agent_maintenance_update_status(
         request_id: ID of the maintenance request
         status: New status (open, in_progress, scheduled, completed, cancelled)
         notes: Status update notes
-        scheduled_date: Date scheduled for work (ISO-8601)
+        scheduled_date: Date scheduled for work (ISO-8601). Status scheduled needs one, unless
+            the request already has it. Not allowed with status open
         vendor_name: Name of assigned vendor
         vendor_contact: Vendor contact info
         estimated_cost: Estimated cost
