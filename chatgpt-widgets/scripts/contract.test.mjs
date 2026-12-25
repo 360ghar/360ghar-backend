@@ -97,6 +97,33 @@ test('money and ordinals format', () => {
   assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22].map(m.ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd']);
 });
 
+test('every lakh and crore amount rounds half up to two decimals', () => {
+  const text = (n) => `${Math.floor(n / 100)}.${String(n % 100).padStart(2, '0')}`;
+  // n is hundredths of the unit; a step is one hundredth of it in rupees.
+  for (const [unit, step, from] of [['L', 1000, 100], ['Cr', 100000, 100]]) {
+    for (let n = from; n < 10000; n += 1) {
+      const next = unit === 'L' && n === 9999 ? '₹1.00 Cr' : `₹${text(n + 1)} ${unit}`;
+      assert.equal(m.formatRupeesCompact(n * step), `₹${text(n)} ${unit}`);
+      assert.equal(m.formatRupeesCompact(n * step + step / 2 - 0.01), `₹${text(n)} ${unit}`);
+      assert.equal(m.formatRupeesCompact(n * step + step / 2), next);
+    }
+  }
+});
+
+test('a date-only value parses exactly when the calendar has that day', () => {
+  const pad = (n) => String(n).padStart(2, '0');
+  for (const [year, february] of [[2026, 28], [2028, 29], [2100, 28]]) {
+    const days = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    for (let month = 0; month <= 13; month += 1) {
+      for (let day = 0; day <= 32; day += 1) {
+        const value = `${year}-${pad(month)}-${pad(day)}`;
+        const real = day >= 1 && day <= (days[month - 1] ?? 0);
+        assert.equal(m.parseDateOnly(value)?.toISOString().slice(0, 10) ?? null, real ? value : null);
+      }
+    }
+  }
+});
+
 test('paging merges the returned page and keeps the filters of the first call', () => {
   assert.deepEqual(m.readPage({ next_cursor: 'abc', has_more: true }), { next_cursor: 'abc', has_more: true });
   assert.deepEqual(m.readPage({ next_cursor: null, has_more: true }), { next_cursor: null, has_more: false });
