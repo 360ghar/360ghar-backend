@@ -208,14 +208,14 @@ async def test_anonymous_recommendations_cache_hit_masks_owner_contact(
 
 
 @pytest.mark.parametrize("path", ["", "/recommendations"])
-@pytest.mark.parametrize("limit", [1, 2, 3, 6])
 async def test_a_cached_page_is_the_page_and_still_leads_to_the_next(
-    client, db_session, test_user, connected_cache, path, limit
+    client, db_session, test_user, connected_cache, path
 ):
+    """Page sizes share one cache: a page of one size never answers for another size."""
     for _ in range(6):
         await PropertyFactory.create(db_session, owner=test_user, purpose=PropertyPurpose.buy)
 
-    async def walk():
+    async def walk(limit):
         pages, cursor = [], None
         while len(pages) < 8:
             params = {"limit": limit, **({"cursor": cursor} if cursor else {})}
@@ -226,11 +226,17 @@ async def test_a_cached_page_is_the_page_and_still_leads_to_the_next(
                 break
         return pages
 
-    fresh = await walk()
-    ids = [item["id"] for page in fresh for item in page["items"]]
-    assert len(ids) == len(set(ids)) == 6
-    assert all(len(page["items"]) == limit for page in fresh[:-1])
-    assert await walk() == fresh
+    sizes = (6, 1, 3, 2, 8)
+    fresh = {}
+    for limit in sizes:
+        await connected_cache.clear()
+        fresh[limit] = await walk(limit)
+        ids = [item["id"] for page in fresh[limit] for item in page["items"]]
+        assert len(ids) == len(set(ids)) == 6, limit
+        assert all(len(page["items"]) == limit for page in fresh[limit][:-1])
+    await connected_cache.clear()
+    for limit in sizes * 2:
+        assert await walk(limit) == fresh[limit], limit
 
 
 # --- Finding 6: write responses show the assigned agent's number --------------------
