@@ -1,6 +1,7 @@
 """CacheManager.incr counts atomically in a fixed window."""
 
 import asyncio
+import os
 from fnmatch import fnmatch
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,7 @@ from hypothesis import strategies as st
 
 from app.core.cache.backends.disk import DiskCacheBackend
 from app.core.cache.backends.memory import InMemoryCacheBackend
+from app.core.cache.backends.redis import RedisCacheBackend
 from app.core.cache.manager import CacheManager
 
 
@@ -68,6 +70,28 @@ async def test_disk_incr_keeps_a_fixed_window(tmp_path):
     assert await cache.incr("k", ttl=1) == 2
     await asyncio.sleep(0.6)  # 1.2 s after the first hit: the window has ended
     assert await cache.incr("k", ttl=1) == 1
+    await cache.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["memory", "disk", "redis"])
+async def test_a_value_taken_by_many_at_once_goes_to_one_caller(name, tmp_path):
+    """An OAuth code is read with get_and_delete, so two requests must never both get it."""
+    backends = {
+        "memory": lambda: InMemoryCacheBackend(max_size=10, default_ttl=60),
+        "disk": lambda: DiskCacheBackend(directory=str(tmp_path)),
+        "redis": lambda: RedisCacheBackend(
+            os.environ.get("REDIS_URL", "redis://localhost:6379/0"), key_prefix=f"{tmp_path}:"
+        ),
+    }
+    cache = CacheManager(backend=backends[name]())
+    await cache.connect()
+    if not cache.is_available():
+        pytest.skip("no Redis here")
+    for turn in range(20):
+        await cache.set("code", {"turn": turn}, ttl=60)
+        taken = await asyncio.gather(*(cache.get_and_delete("code") for _ in range(8)))
+        assert [value for value in taken if value is not None] == [{"turn": turn}]
     await cache.disconnect()
 
 
