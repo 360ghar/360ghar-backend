@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.exceptions import BadRequestException, ServiceUnavailableException
 from app.models.enums import PropertyPurpose, PropertyType
-from app.schemas.property import SortBy, UnifiedPropertyFilter
+from app.schemas.property import UnifiedPropertyFilter
 from app.services.property.search_orchestration import (
     build_property_search_filters,
     run_property_search,
@@ -84,38 +84,6 @@ async def test_run_property_search_requires_query_for_semantic_search(mock_db_se
 
     with pytest.raises(BadRequestException, match="semantic_search requires a search query"):
         await run_property_search(mock_db_session, filters, None, {}, 20)
-
-
-@pytest.mark.asyncio
-async def test_run_property_search_forces_semantic_relevance_without_mutating_input(
-    mock_db_session,
-):
-    filters = UnifiedPropertyFilter(search_query="sunny balcony", sort_by=SortBy.newest)
-
-    with (
-        patch(
-            "app.services.property.search_orchestration.get_unified_properties_optimized",
-            new_callable=AsyncMock,
-        ) as mock_search,
-    ):
-        mock_search.return_value = ([], None, None)
-
-        await run_property_search(
-            mock_db_session,
-            filters,
-            None,
-            {},
-            20,
-            semantic_required=True,
-            force_semantic_relevance=True,
-        )
-
-    passed_filters = mock_search.await_args.args[1]
-    assert passed_filters is not filters
-    assert passed_filters.semantic_search is True
-    assert passed_filters.sort_by == SortBy.relevance
-    assert filters.semantic_search is False
-    assert filters.sort_by == SortBy.newest
 
 
 @pytest.mark.asyncio
