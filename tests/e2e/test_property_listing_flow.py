@@ -223,27 +223,6 @@ class TestPropertyViewFlow:
     """Tests for viewing property details."""
 
     @pytest.mark.asyncio
-    async def test_view_property_details(self, client: AsyncClient, test_property):
-        """Test viewing property details."""
-        with patch(
-            "app.api.api_v1.endpoints.properties.get_property", new_callable=AsyncMock
-        ) as mock_get:
-            mock_get.return_value = Property.model_validate(
-                create_mock_property_dict(
-                    property_id=test_property.id,
-                    title=test_property.title,
-                )
-            )
-
-            with patch(
-                "app.api.api_v1.endpoints.properties.increment_property_view_count",
-                new_callable=AsyncMock,
-            ):
-                response = await client.get(f"/api/v1/properties/{test_property.id}")
-
-                assert response.status_code == 200
-
-    @pytest.mark.asyncio
     async def test_view_increments_counter(self, client: AsyncClient, test_property):
         """Test that viewing property increments view counter."""
         with patch(
@@ -259,10 +238,11 @@ class TestPropertyViewFlow:
             with patch(
                 "app.api.api_v1.endpoints.properties.increment_property_view_count",
                 new_callable=AsyncMock,
-            ):
+            ) as mock_increment:
                 response = await client.get(f"/api/v1/properties/{test_property.id}")
 
                 assert response.status_code == 200
+                mock_increment.assert_awaited_once()
 
 
 class TestPropertySwipeFlow:

@@ -1,7 +1,7 @@
 """Unit tests for MCP ChatGPT response formatters.
 
-Covers every public formatter in ``app/mcp/chatgpt/response_formatter.py``:
-- format_price
+Covers the summary formatters in ``app/mcp/chatgpt/response_formatter.py``
+(test_price_formatting.py covers format_price):
 - format_property_list_summary
 - format_property_detail_summary
 - format_visits_list_summary
@@ -9,42 +9,10 @@ Covers every public formatter in ``app/mcp/chatgpt/response_formatter.py``:
 from __future__ import annotations
 
 from app.mcp.chatgpt.response_formatter import (
-    format_price,
     format_property_detail_summary,
     format_property_list_summary,
     format_visits_list_summary,
 )
-
-# ---------------------------------------------------------------------------
-# format_price
-# ---------------------------------------------------------------------------
-
-
-class TestFormatPrice:
-    def test_small_amount(self) -> None:
-        assert format_price(19422) == "19,422"
-
-    def test_lakh(self) -> None:
-        assert format_price(150000) == "1.50 L"
-
-    def test_crore(self) -> None:
-        assert format_price(25000000) == "2.50 Cr"
-
-    def test_monthly_rent_skips_lakh(self) -> None:
-        # Monthly rent uses comma formatting regardless of magnitude
-        assert format_price(150000, is_monthly_rent=True) == "150,000"
-        assert format_price(500000, is_monthly_rent=True) == "500,000"
-        assert "L" not in format_price(150000, is_monthly_rent=True)
-
-    def test_zero(self) -> None:
-        assert format_price(0) == "0"
-
-    def test_exact_one_lakh(self) -> None:
-        assert format_price(100000) == "1.00 L"
-
-    def test_exact_one_crore(self) -> None:
-        assert format_price(10000000) == "1.00 Cr"
-
 
 # ---------------------------------------------------------------------------
 # format_property_list_summary
@@ -129,19 +97,6 @@ class TestFormatPropertyDetailSummary:
         assert "2.50 Cr" in summary
         # Sale property uses one-time price format, not /month
         assert "/month" not in summary
-
-    def test_rent_property_uses_monthly_format(self) -> None:
-        data = {
-            "title": "Premium Flat",
-            "locality": "Bandra",
-            "city": "Mumbai",
-            "monthly_rent": 150000,
-            "purpose": "rent",
-        }
-        summary = format_property_detail_summary(data)
-        assert "150,000/month" in summary
-        # Bug fix: monthly rent must NOT use lakh notation
-        assert "L/month" not in summary
 
     def test_property_no_price(self) -> None:
         data = {

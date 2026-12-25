@@ -133,11 +133,6 @@ def test_link_rejects_alias_keys():
         content_to_storage(HotspotType.link, {"link_url": "https://example.com"})
 
 
-def test_audio_rejects_url_alias():
-    with pytest.raises(ValidationError):
-        content_to_storage(HotspotType.audio, {"url": "https://example.com/a.mp3"})
-
-
 def test_content_must_match_hotspot_type():
     with pytest.raises(ValidationError):
         content_to_storage(HotspotType.audio, {"url": "https://example.com/a.mp3"})

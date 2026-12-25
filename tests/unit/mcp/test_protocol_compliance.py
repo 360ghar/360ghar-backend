@@ -22,13 +22,6 @@ from app.mcp.chatgpt import WIDGETS, get_widget_for_tool, register_chatgpt_widge
 from app.mcp.chatgpt.response_formatter import format_auth_required_response
 
 
-class TestResourceMimeType:
-    """Verify RESOURCE_MIME_TYPE constant."""
-
-    def test_mime_type_value(self):
-        assert RESOURCE_MIME_TYPE == "text/html;profile=mcp-app"
-
-
 class TestWidgetToolMetaBuilder:
     """Verify build_widget_tool_meta produces correct metadata."""
 

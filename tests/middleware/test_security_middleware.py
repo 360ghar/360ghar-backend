@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-# Import the actual class name
+from app.config import settings
 from app.middleware.security import SecurityHeadersMiddleware
 
 
@@ -127,14 +127,13 @@ class TestFrameOptions:
             assert response.headers.get("X-Frame-Options") == "DENY"
 
 
-class TestContentSecurityPolicy:
-    """Tests for content security policy header."""
+class TestProductionHeaders:
+    """HSTS and the content security policy are sent in production only."""
 
     @pytest.mark.asyncio
-    async def test_csp_header(self):
-        """Test Content-Security-Policy header is set in production."""
-        # CSP header is only set in production environment
-        # In test environment, this header may not be present
+    @pytest.mark.parametrize("environment", ["production", "development"])
+    async def test_hsts_and_csp(self, monkeypatch, environment):
+        monkeypatch.setattr(settings, "ENVIRONMENT", environment)
         app = FastAPI()
 
         @app.get("/test")
@@ -147,29 +146,6 @@ class TestContentSecurityPolicy:
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get("/test")
 
-            # CSP may or may not be set depending on ENVIRONMENT setting
-            assert response.status_code == 200
-
-
-class TestHSTS:
-    """Tests for HSTS header."""
-
-    @pytest.mark.asyncio
-    async def test_hsts_header_in_production(self):
-        """Test HSTS header is set in production."""
-        # HSTS is only set in production environment
-        # In test environment, this header may not be present
-        app = FastAPI()
-
-        @app.get("/test")
-        async def test_endpoint():
-            return {"message": "ok"}
-
-        app.add_middleware(SecurityHeadersMiddleware)
-
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.get("/test")
-
-            # HSTS may or may not be set depending on ENVIRONMENT setting
-            assert response.status_code == 200
+        production = environment == "production"
+        assert ("strict-transport-security" in response.headers) is production
+        assert ("content-security-policy" in response.headers) is production
