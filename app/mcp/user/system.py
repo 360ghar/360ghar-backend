@@ -16,7 +16,7 @@ from app.mcp.apps_sdk import (
 )
 from app.mcp.errors import (
     MCPResponse,
-    internal_error_response,
+    mcp_exception_response,
 )
 
 # Import the user MCP server instance to register tools
@@ -91,5 +91,9 @@ async def user_system_status() -> dict[str, Any]:
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in user.system.status: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to get system status: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="user_system_status",
+            fallback_message="Failed to get system status.",
+        )

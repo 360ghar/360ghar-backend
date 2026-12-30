@@ -15,7 +15,7 @@ import logging
 from typing import Any, NoReturn
 
 from fastmcp import FastMCP
-from fastmcp.exceptions import NotFoundError, ToolError
+from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.tools import ToolResult
 from fastmcp.utilities.versions import VersionSpec
@@ -223,10 +223,14 @@ class AppsSDKFastMCP(FastMCP):
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        # Advertise MCP Apps UI extension so Claude, VS Code, MCPJam, etc.
-        # know this server can return interactive HTML resources.
         super().__init__(
-            *args, experimental_capabilities={"io.modelcontextprotocol/ui": {}}, **kwargs
+            *args,
+            # Advertise MCP Apps UI extension so Claude, VS Code, MCPJam, etc.
+            # know this server can return interactive HTML resources.
+            experimental_capabilities={"io.modelcontextprotocol/ui": {}},
+            # Only a raised ToolError keeps its text; any other exception stays in the log.
+            mask_error_details=True,
+            **kwargs,
         )
 
     def tool(self, *args: Any, annotations: Any = None, **kwargs: Any) -> Any:
@@ -271,7 +275,8 @@ class AppsSDKFastMCP(FastMCP):
                 result_meta={"mcp/www_authenticate": [exc.www_authenticate]},
                 is_error=True,
             )
-        except (NotFoundError, ToolError):
+        except (NotFoundError, ToolError, ValidationError):
+            # Tool errors and wrong arguments: the caller reads the text and corrects the call.
             raise
         except Exception as exc:  # pragma: no cover - defensive fallback
             payload = mcp_exception_payload(exc, logger=logger, tool_name=name)

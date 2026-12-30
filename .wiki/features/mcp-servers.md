@@ -70,6 +70,7 @@ chatgpt-widgets/
 | `get_user_from_mcp_context` | `app/mcp/utils.py` | Resolves current user from MCP access token using background pool |
 | `get_db` | `app/mcp/utils.py` | Background-pool session generator for long-lived tool calls |
 | `MCPResponse` / `MCPError` | `app/mcp/errors.py` | Standardised `{ok, data, error}` envelope for non-ChatGPT callers |
+| `mcp_exception_response` / `format_unexpected_error_response` | `app/mcp/errors.py`, `app/mcp/chatgpt/response_formatter.py` | What a tool returns from its last `except Exception`: logs the exception, shows the text of a domain error (`BaseAPIException`), and shows only a fixed sentence for anything else. `mask_error_details=True` does the same for an exception that leaves a tool |
 | `WIDGETS` | `app/mcp/chatgpt/__init__.py` | Maps widget name → tool list, title, description; used for resource registration |
 | `get_widget_for_tool` | `app/mcp/chatgpt/__init__.py` | Reverse lookup: tool name → cache-busted widget URI |
 | `format_chatgpt_response` | `app/mcp/chatgpt/response_formatter.py` | Wraps data + summary + meta into `AppsSDKToolResult` |

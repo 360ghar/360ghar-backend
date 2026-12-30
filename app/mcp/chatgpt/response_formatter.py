@@ -11,8 +11,13 @@ from __future__ import annotations
 
 from typing import Any, NoReturn
 
+from app.core.logging import get_logger
 from app.mcp.apps_sdk import AppsSDKToolResult
+from app.mcp.chatgpt import get_widget_for_tool
 from app.mcp.chatgpt.widget_payloads import widget_payload
+from app.mcp.errors import mcp_exception_payload
+
+logger = get_logger(__name__)
 
 
 def _widget_name_for_uri(widget_uri: str) -> str | None:
@@ -59,6 +64,27 @@ def format_chatgpt_response(
         structured_content=data,
         result_meta=meta,
         is_error=is_error,
+    )
+
+
+def format_unexpected_error_response(
+    *,
+    exc: Exception,
+    tool_name: str,
+    fallback_message: str,
+) -> AppsSDKToolResult:
+    """Log a failed tool and answer without the text of the exception."""
+    payload = mcp_exception_payload(
+        exc,
+        logger=logger,
+        tool_name=tool_name,
+        fallback_message=fallback_message,
+    )
+    return format_chatgpt_response(
+        data=payload,
+        content_summary=payload["message"],
+        is_error=True,
+        widget_uri=get_widget_for_tool(tool_name),
     )
 
 

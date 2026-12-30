@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -432,7 +432,6 @@ class TestEnumCoercion:
             patch("app.mcp.chatgpt.discovery_tools.AsyncSessionLocal", return_value=_SessionContext(db)),
             patch("app.mcp.chatgpt.discovery_tools._get_optional_user", new=AsyncMock(return_value=None)),
             patch("app.services.property.search_orchestration.get_unified_properties_optimized", new=unified_mock),
-            patch("app.mcp.chatgpt.discovery_tools.logger", new=MagicMock()),
         ):
             from app.mcp.chatgpt.discovery_tools import discovery_search
 

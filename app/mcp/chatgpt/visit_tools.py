@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.core.database import AsyncSessionLocal
-from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
     AppsSDKToolResult,
@@ -25,6 +24,7 @@ from app.mcp.chatgpt import get_widget_for_tool
 from app.mcp.chatgpt.response_formatter import (
     format_auth_required_response,
     format_chatgpt_response,
+    format_unexpected_error_response,
     format_visit_summary,
     format_visits_list_summary,
 )
@@ -36,8 +36,6 @@ from app.models.enums import VisitStatus
 from app.schemas.pagination import decode_cursor, encode_cursor
 from app.schemas.visit import VisitCreate
 from app.services.visit import get_user_visits
-
-logger = get_logger(__name__)
 
 # ChatGPT tool metadata for widget linkage
 VISIT_SCHEDULER_META = build_widget_tool_meta(
@@ -243,11 +241,10 @@ async def visits_schedule(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in visits.schedule: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error scheduling the visit: {str(e)}",
-            widget_uri=get_widget_for_tool("visits_schedule"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="visits_schedule",
+            fallback_message="Sorry, there was an error scheduling the visit. Please try again.",
         )
 
 
@@ -343,11 +340,10 @@ async def visits_list(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in visits.list: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading your visits: {str(e)}",
-            widget_uri=get_widget_for_tool("visits_list"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="visits_list",
+            fallback_message="Sorry, there was an error loading your visits. Please try again.",
         )
 
 
@@ -418,11 +414,10 @@ async def visits_get(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in visits.get: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading the visit: {str(e)}",
-            widget_uri=get_widget_for_tool("visits_get"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="visits_get",
+            fallback_message="Sorry, there was an error loading the visit. Please try again.",
         )
 
 
@@ -509,9 +504,8 @@ async def visits_cancel(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in visits.cancel: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error cancelling the visit: {str(e)}",
-            widget_uri=get_widget_for_tool("visits_cancel"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="visits_cancel",
+            fallback_message="Sorry, there was an error cancelling the visit. Please try again.",
         )

@@ -19,9 +19,9 @@ from app.mcp.admin.agent_tools.common import (
     admin_mcp,
     get_db,
     get_user_role,
-    internal_error_response,
     invalid_input_response,
     logger,
+    mcp_exception_response,
     not_found_response,
 )
 from app.mcp.apps_sdk import build_widget_tool_meta
@@ -137,8 +137,12 @@ async def agent_rent_list_due(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.rent.list_due: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to list due rent: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_rent_list_due",
+            fallback_message="Failed to list due rent.",
+        )
     return {}
 
 
@@ -218,6 +222,10 @@ async def agent_rent_record_payment(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.rent.record_payment: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to record payment: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_rent_record_payment",
+            fallback_message="Failed to record payment.",
+        )
     return {}

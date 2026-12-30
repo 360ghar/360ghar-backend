@@ -29,6 +29,7 @@ from app.mcp.errors import (
     MCPResponse,
     internal_error_response,
     invalid_input_response,
+    mcp_exception_response,
     not_found_response,
 )
 from app.mcp.tool_ops import (
@@ -133,8 +134,12 @@ async def owner_properties_list(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.properties.list: %s", e, exc_info=True)
-        return internal_error_response("Failed to list properties.")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="owner_properties_list",
+            fallback_message="Failed to list properties.",
+        )
     return {}
 
 
@@ -255,8 +260,12 @@ async def owner_properties_create(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.properties.create: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to create property: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="owner_properties_create",
+            fallback_message="Failed to create property.",
+        )
     return {}
 
 
@@ -310,8 +319,12 @@ async def owner_properties_get(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.properties.get: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to get property: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="owner_properties_get",
+            fallback_message="Failed to get property.",
+        )
     return {}
 
 
@@ -405,8 +418,12 @@ async def owner_properties_update(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.properties.update: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to update property: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="owner_properties_update",
+            fallback_message="Failed to update property.",
+        )
     return {}
 
 
@@ -458,8 +475,12 @@ async def owner_properties_toggle_availability(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.properties.toggle_availability: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to toggle availability: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="owner_properties_toggle_availability",
+            fallback_message="Failed to toggle availability.",
+        )
     return {}
 
 
@@ -496,6 +517,6 @@ async def get_property_tours(property_id: int) -> dict[str, Any]:
             return MCPResponse.success(data).model_dump()
     except AuthRequiredError:
         raise
-    except Exception:
-        logger.exception("Public property tour lookup failed")
-    return internal_error_response()
+    except Exception as e:
+        return mcp_exception_response(e, logger=logger, tool_name="get_property_tours")
+    return {}

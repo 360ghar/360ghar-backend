@@ -9,7 +9,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import BadRequestException, ConflictException, InsufficientPermissionsError
+from app.core.exceptions import (
+    BadRequestException,
+    BaseAPIException,
+    ConflictException,
+    InsufficientPermissionsError,
+)
 from app.core.logging import get_logger
 from app.mcp.tool_ops.scope import _user_schema
 from app.mcp.utils import serialize_lease
@@ -200,8 +205,8 @@ async def create_lease(
     # Verify property access
     try:
         prop = await assert_can_access_property(db, actor=actor_schema, property_id=property_id)
-    except Exception as e:
-        return {"error": True, "message": str(e)}
+    except BaseAPIException as e:
+        return {"error": True, "message": str(e.detail)}
 
     # Verify tenant exists
     tenant = await get_user_by_id(db, tenant_user_id)

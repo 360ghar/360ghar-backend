@@ -13,8 +13,8 @@ from app.mcp.admin.agent_tools.common import (
     admin_mcp,
     get_db,
     get_user_role,
-    internal_error_response,
     logger,
+    mcp_exception_response,
     utc_now,
 )
 from app.mcp.apps_sdk import build_widget_tool_meta
@@ -153,6 +153,10 @@ async def agent_dashboard_overview(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in agent.dashboard.overview: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to get dashboard: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_dashboard_overview",
+            fallback_message="Failed to get dashboard.",
+        )
     return {}

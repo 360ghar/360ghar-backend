@@ -23,6 +23,7 @@ from app.mcp.errors import (
     MCPResponse,
     internal_error_response,
     invalid_input_response,
+    mcp_exception_response,
 )
 from app.mcp.tool_ops import (
     TOOL_OPS_FORBIDDEN,
@@ -100,8 +101,12 @@ async def tenant_lease_current() -> dict[str, Any]:
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in tenant.lease.current: %s", e, exc_info=True)
-        return internal_error_response("Failed to get current lease.")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="tenant_lease_current",
+            fallback_message="Failed to get current lease.",
+        )
     return {}
 
 
@@ -154,8 +159,12 @@ async def tenant_rent_history(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in tenant.rent.history: %s", e, exc_info=True)
-        return internal_error_response("Failed to get rent history.")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="tenant_rent_history",
+            fallback_message="Failed to get rent history.",
+        )
     return {}
 
 
@@ -236,8 +245,12 @@ async def tenant_maintenance_create(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in tenant.maintenance.create: %s", e, exc_info=True)
-        return internal_error_response("Failed to create maintenance request.")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="tenant_maintenance_create",
+            fallback_message="Failed to create maintenance request.",
+        )
     return {}
 
 
@@ -302,6 +315,10 @@ async def tenant_maintenance_list(
             return invalid_input_response(
                 "Invalid cursor for this filter. Start again without a cursor."
             )
-        logger.error("Error in tenant.maintenance.list: %s", e, exc_info=True)
-        return internal_error_response("Failed to list maintenance requests.")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="tenant_maintenance_list",
+            fallback_message="Failed to list maintenance requests.",
+        )
     return {}

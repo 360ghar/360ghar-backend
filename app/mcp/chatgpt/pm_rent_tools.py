@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, time
 
 from app.core.database import AsyncSessionLocal
-from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
     AppsSDKToolResult,
@@ -20,6 +19,7 @@ from app.mcp.chatgpt.pm_shared import (
 from app.mcp.chatgpt.response_formatter import (
     format_auth_required_response,
     format_chatgpt_response,
+    format_unexpected_error_response,
 )
 
 # Import the user MCP server to register tools
@@ -27,8 +27,6 @@ from app.mcp.user.server import user_mcp
 from app.mcp.utils import serialize_rent_payment
 from app.models.enums import PaymentMethod
 from app.schemas.pagination import decode_cursor, encode_cursor
-
-logger = get_logger(__name__)
 
 # ChatGPT tool metadata for widget linkage
 RENT_COLLECTION_META = build_widget_tool_meta(
@@ -98,11 +96,10 @@ async def owner_rent_status(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.rent.status: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading rent status: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_rent_status"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_rent_status",
+            fallback_message="Sorry, there was an error loading rent status. Please try again.",
         )
 
 
@@ -195,11 +192,10 @@ async def owner_rent_record_payment(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.rent.record_payment: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error recording the payment: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_rent_record_payment"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_rent_record_payment",
+            fallback_message="Sorry, there was an error recording the payment. Please try again.",
         )
 
 
@@ -265,9 +261,8 @@ async def owner_rent_history(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.rent.history: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading payment history: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_rent_history"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_rent_history",
+            fallback_message="Sorry, there was an error loading payment history. Please try again.",
         )

@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 
 from app.core.database import AsyncSessionLocal
-from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
     AppsSDKToolResult,
@@ -17,14 +16,13 @@ from app.mcp.chatgpt.pm_shared import _format_lease_summary, _get_optional_user,
 from app.mcp.chatgpt.response_formatter import (
     format_auth_required_response,
     format_chatgpt_response,
+    format_unexpected_error_response,
 )
 
 # Import the user MCP server to register tools
 from app.mcp.user.server import user_mcp
 from app.models.enums import LeaseStatus
 from app.schemas.pagination import decode_cursor, encode_cursor
-
-logger = get_logger(__name__)
 
 # ChatGPT tool metadata for widget linkage
 LEASE_MANAGEMENT_META = build_widget_tool_meta(
@@ -109,11 +107,10 @@ async def owner_leases_list(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.leases.list: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading your leases: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_leases_list"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_leases_list",
+            fallback_message="Sorry, there was an error loading your leases. Please try again.",
         )
 
 
@@ -166,11 +163,10 @@ async def owner_leases_get(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.leases.get: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading the lease: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_leases_get"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_leases_get",
+            fallback_message="Sorry, there was an error loading the lease. Please try again.",
         )
 
 
@@ -247,9 +243,8 @@ async def owner_leases_terminate(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.leases.terminate: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error terminating the lease: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_leases_terminate"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_leases_terminate",
+            fallback_message="Sorry, there was an error terminating the lease. Please try again.",
         )

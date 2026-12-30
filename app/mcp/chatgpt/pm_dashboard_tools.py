@@ -8,7 +8,6 @@ Tools:
 from __future__ import annotations
 
 from app.core.database import AsyncSessionLocal
-from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
     AppsSDKToolResult,
@@ -20,13 +19,12 @@ from app.mcp.chatgpt.pm_shared import _get_optional_user
 from app.mcp.chatgpt.response_formatter import (
     format_auth_required_response,
     format_chatgpt_response,
+    format_unexpected_error_response,
 )
 
 # Import the user MCP server to register tools
 from app.mcp.user.server import user_mcp
 from app.schemas.pm_dashboard import DashboardOverview
-
-logger = get_logger(__name__)
 
 # ChatGPT tool metadata for widget linkage
 OWNER_DASHBOARD_META = build_widget_tool_meta(
@@ -92,9 +90,8 @@ async def owner_dashboard_overview() -> AppsSDKToolResult:
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.dashboard.overview: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading your dashboard: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_dashboard_overview"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_dashboard_overview",
+            fallback_message="Sorry, there was an error loading your dashboard. Please try again.",
         )

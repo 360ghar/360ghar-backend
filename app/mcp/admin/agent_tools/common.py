@@ -14,8 +14,8 @@ from app.mcp.apps_sdk import MCP_SECURITY_SCHEMES_OAUTH2_ONLY, AuthRequiredError
 from app.mcp.errors import (
     MCPErrorCode,
     MCPResponse,
-    internal_error_response,
     invalid_input_response,
+    mcp_exception_response,
     not_found_response,
 )
 from app.mcp.utils import (
@@ -39,10 +39,10 @@ __all__ = [
     "admin_mcp",
     "get_db",
     "get_user_role",
-    "internal_error_response",
     "invalid_input_response",
     "logger",
     "make_tz_aware",
+    "mcp_exception_response",
     "not_found_response",
     "serialize_booking",
     "serialize_lease",

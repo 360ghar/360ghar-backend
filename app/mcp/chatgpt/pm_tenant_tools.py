@@ -8,7 +8,6 @@ Tools:
 from __future__ import annotations
 
 from app.core.database import AsyncSessionLocal
-from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
     AppsSDKToolResult,
@@ -20,12 +19,11 @@ from app.mcp.chatgpt.pm_shared import _get_optional_user, _serialize_rent_charge
 from app.mcp.chatgpt.response_formatter import (
     format_auth_required_response,
     format_chatgpt_response,
+    format_unexpected_error_response,
 )
 
 # Import the user MCP server to register tools
 from app.mcp.user.server import user_mcp
-
-logger = get_logger(__name__)
 
 # ChatGPT tool metadata for widget linkage
 TENANT_RENT_META = build_widget_tool_meta(
@@ -159,9 +157,8 @@ async def tenant_rent_dues() -> AppsSDKToolResult:
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in tenant.rent.dues: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading your rent dues: {str(e)}",
-            widget_uri=get_widget_for_tool("tenant_rent_dues"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="tenant_rent_dues",
+            fallback_message="Sorry, there was an error loading your rent dues. Please try again.",
         )

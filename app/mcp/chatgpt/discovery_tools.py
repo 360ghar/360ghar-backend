@@ -17,7 +17,6 @@ from typing import Any
 
 from app.core.database import AsyncSessionLocal
 from app.core.exceptions import PropertyNotFoundException
-from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_MIXED,
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
@@ -31,8 +30,8 @@ from app.mcp.chatgpt.response_formatter import (
     format_chatgpt_response,
     format_property_detail_summary,
     format_property_list_summary,
+    format_unexpected_error_response,
 )
-from app.mcp.errors import mcp_exception_payload
 from app.mcp.tool_ops.search_ops import (
     build_empty_result_message,
     normalize_city,
@@ -56,8 +55,6 @@ from app.services.property.search_orchestration import (
     run_property_search,
 )
 from app.services.visibility import mask_owner_contact
-
-logger = get_logger(__name__)
 
 # ChatGPT tool metadata for widget linkage
 DISCOVERY_SEARCH_META = build_widget_tool_meta(
@@ -88,27 +85,6 @@ SHORTLIST_META = build_widget_tool_meta(
 async def _get_optional_user(db):
     """Get user if authenticated, None for guests."""
     return await get_user_from_mcp_context(db)
-
-
-def _safe_discovery_error_response(
-    *,
-    exc: Exception,
-    tool_name: str,
-    fallback_message: str,
-) -> AppsSDKToolResult:
-    """Return a safe ChatGPT Apps error response for unexpected failures."""
-    payload = mcp_exception_payload(
-        exc,
-        logger=logger,
-        tool_name=tool_name,
-        fallback_message=fallback_message,
-    )
-    return format_chatgpt_response(
-        data=payload,
-        content_summary=payload["message"],
-        is_error=True,
-        widget_uri=get_widget_for_tool(tool_name),
-    )
 
 
 # ============================================================================
@@ -374,7 +350,7 @@ async def discovery_search(
             )
 
     except Exception as e:
-        return _safe_discovery_error_response(
+        return format_unexpected_error_response(
             exc=e,
             tool_name="discovery_search",
             fallback_message=("Sorry, there was an error searching properties. Please try again."),
@@ -442,7 +418,7 @@ async def discovery_property_get(
             widget_uri=get_widget_for_tool("discovery_property_get"),
         )
     except Exception as e:
-        return _safe_discovery_error_response(
+        return format_unexpected_error_response(
             exc=e,
             tool_name="discovery_property_get",
             fallback_message=(
@@ -539,7 +515,7 @@ async def discovery_feed(
             )
 
     except Exception as e:
-        return _safe_discovery_error_response(
+        return format_unexpected_error_response(
             exc=e,
             tool_name="discovery_feed",
             fallback_message=(
@@ -587,7 +563,7 @@ async def discovery_amenities() -> AppsSDKToolResult:
             )
 
     except Exception as e:
-        return _safe_discovery_error_response(
+        return format_unexpected_error_response(
             exc=e,
             tool_name="discovery_amenities",
             fallback_message=("Sorry, there was an error loading amenities. Please try again."),
@@ -677,7 +653,7 @@ async def discovery_swipe(
     except AuthRequiredError:
         raise
     except Exception as e:
-        return _safe_discovery_error_response(
+        return format_unexpected_error_response(
             exc=e,
             tool_name="discovery_swipe",
             fallback_message=("Sorry, there was an error recording your swipe. Please try again."),
@@ -764,7 +740,7 @@ async def discovery_shortlist(
     except AuthRequiredError:
         raise
     except Exception as e:
-        return _safe_discovery_error_response(
+        return format_unexpected_error_response(
             exc=e,
             tool_name="discovery_shortlist",
             fallback_message=(
@@ -845,7 +821,7 @@ async def discovery_recommendations(
     except AuthRequiredError:
         raise
     except Exception as e:
-        return _safe_discovery_error_response(
+        return format_unexpected_error_response(
             exc=e,
             tool_name="discovery_recommendations",
             fallback_message=(

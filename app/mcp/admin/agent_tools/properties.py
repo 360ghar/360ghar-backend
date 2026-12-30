@@ -17,9 +17,9 @@ from app.mcp.admin.agent_tools.common import (
     _require_auth,
     admin_mcp,
     get_db,
-    internal_error_response,
     invalid_input_response,
     logger,
+    mcp_exception_response,
     not_found_response,
     serialize_lease,
     serialize_property_basic,
@@ -141,8 +141,12 @@ async def agent_properties_list(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.properties.list: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to list properties: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_properties_list",
+            fallback_message="Failed to list properties.",
+        )
     return {}
 
 
@@ -236,8 +240,12 @@ async def agent_properties_get(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.properties.get: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to get property: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_properties_get",
+            fallback_message="Failed to get property.",
+        )
     return {}
 
 
@@ -366,8 +374,12 @@ async def agent_properties_create_for_owner(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.properties.create_for_owner: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to create property: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_properties_create_for_owner",
+            fallback_message="Failed to create property.",
+        )
     return {}
 
 
@@ -452,6 +464,10 @@ async def agent_properties_verify(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.properties.verify: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to verify property: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_properties_verify",
+            fallback_message="Failed to verify property.",
+        )
     return {}

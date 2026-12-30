@@ -20,9 +20,9 @@ from app.mcp.admin.agent_tools.common import (
     _require_auth,
     admin_mcp,
     get_db,
-    internal_error_response,
     invalid_input_response,
     logger,
+    mcp_exception_response,
     not_found_response,
     serialize_lease,
     utc_now,
@@ -121,8 +121,12 @@ async def agent_leases_list(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.leases.list: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to list leases: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_leases_list",
+            fallback_message="Failed to list leases.",
+        )
     return {}
 
 
@@ -251,8 +255,12 @@ async def agent_leases_create(
     except ConflictException as e:
         return MCPResponse.failure(MCPErrorCode.CONFLICT, str(e.detail)).model_dump()
     except Exception as e:
-        logger.error("Error in agent.leases.create: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to create lease: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_leases_create",
+            fallback_message="Failed to create lease.",
+        )
     return {}
 
 
@@ -340,6 +348,10 @@ async def agent_leases_terminate(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.leases.terminate: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to terminate lease: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_leases_terminate",
+            fallback_message="Failed to terminate lease.",
+        )
     return {}

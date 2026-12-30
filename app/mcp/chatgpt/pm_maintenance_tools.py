@@ -6,7 +6,6 @@ from typing import Any
 
 from app.core.database import AsyncSessionLocal
 from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
-from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
     AppsSDKToolResult,
@@ -17,6 +16,7 @@ from app.mcp.chatgpt.pm_shared import _get_optional_user
 from app.mcp.chatgpt.response_formatter import (
     format_auth_required_response,
     format_chatgpt_response,
+    format_unexpected_error_response,
 )
 from app.mcp.tool_ops.maintenance import (
     MAINTENANCE_STATUS_VALUES,
@@ -36,8 +36,6 @@ from app.schemas.pagination import (
     read_offset,
     trim_offset_lookahead,
 )
-
-logger = get_logger(__name__)
 
 
 @user_mcp.tool(
@@ -166,11 +164,10 @@ async def owner_maintenance_list(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.maintenance.list: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error loading maintenance requests: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_maintenance_list"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_maintenance_list",
+            fallback_message="Sorry, there was an error loading maintenance requests. Please try again.",
         )
 
 
@@ -254,9 +251,8 @@ async def owner_maintenance_update(
     except AuthRequiredError:
         raise
     except Exception as e:
-        logger.error("Error in owner.maintenance.update: %s", e, exc_info=True)
-        return format_chatgpt_response(
-            data={"error": True, "message": str(e)},
-            content_summary=f"Sorry, there was an error updating the maintenance request: {str(e)}",
-            widget_uri=get_widget_for_tool("owner_maintenance_update"),
+        return format_unexpected_error_response(
+            exc=e,
+            tool_name="owner_maintenance_update",
+            fallback_message="Sorry, there was an error updating the maintenance request. Please try again.",
         )

@@ -18,10 +18,10 @@ from app.mcp.admin.agent_tools.common import (
     _require_auth,
     admin_mcp,
     get_db,
-    internal_error_response,
     invalid_input_response,
     logger,
     make_tz_aware,
+    mcp_exception_response,
     not_found_response,
     serialize_maintenance_request,
 )
@@ -118,8 +118,12 @@ async def agent_maintenance_list(
     except BadRequestException as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.maintenance.list: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to list maintenance requests: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_maintenance_list",
+            fallback_message="Failed to list maintenance requests.",
+        )
     return {}
 
 
@@ -210,6 +214,10 @@ async def agent_maintenance_update_status(
     except ValueError as e:
         return invalid_input_response(str(e))
     except Exception as e:
-        logger.error("Error in agent.maintenance.update_status: %s", e, exc_info=True)
-        return internal_error_response(f"Failed to update maintenance request: {str(e)}")
+        return mcp_exception_response(
+            e,
+            logger=logger,
+            tool_name="agent_maintenance_update_status",
+            fallback_message="Failed to update maintenance request.",
+        )
     return {}
