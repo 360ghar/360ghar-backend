@@ -3,8 +3,12 @@
 import pytest
 from sqlalchemy import select, update
 
+from app.api.api_v1.dependencies import auth
 from app.api.api_v1.dependencies.auth import get_current_user_optional
+from app.models.agents import Agent
+from app.models.enums import AgentType, ExperienceLevel
 from app.models.properties import Property
+from app.schemas.user import SelfUser
 
 _URL = "/api/v1/properties/"
 _ANSWERS = {
@@ -95,6 +99,52 @@ async def test_other_people_do_not_get_the_owner_answers(
     for listing in (signed_in, await read()):
         assert listing["listing_preferences"]["gender_preference"] == "any"
         assert _answers(listing) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "method"), [(_URL, "PUT"), ("/api/v1/pm/properties/", "PATCH")], ids=["core", "pm"]
+)
+async def test_an_agent_who_sends_the_preferences_back_keeps_the_owner_answers(
+    db_session, test_app, user_client, test_user, test_agent_user, url, method
+):
+    created = await _create(user_client, **_ANSWERS, pets="no_pets")
+    agent = Agent(
+        name="Manager",
+        agent_type=AgentType.general,
+        experience_level=ExperienceLevel.intermediate,
+    )
+    db_session.add(agent)
+    await db_session.flush()
+    test_user.agent_id = test_agent_user.agent_id = agent.id
+    await db_session.commit()
+    await db_session.refresh(test_agent_user)
+    viewer = SelfUser.model_validate(test_agent_user, from_attributes=True)
+    for dependency in (
+        auth.get_current_user,
+        auth.get_current_active_user,
+        auth.get_current_cached_active_user,
+        auth.get_current_user_optional,
+    ):
+        test_app.dependency_overrides[dependency] = lambda: viewer
+
+    read = await user_client.get(f"/api/v1/pm/properties/{created['id']}")
+    assert read.status_code == 200, read.text
+    listing = read.json().get("property") or read.json()
+    assert _answers(listing) == {}
+
+    # The dashboard edits the preferences as one JSON object and sends all of it.
+    preferences = {**listing["listing_preferences"], "pets": "pets_ok"}
+    saved = await user_client.request(
+        method, f"{url}{created['id']}", json={"listing_preferences": preferences}
+    )
+    assert saved.status_code == 200, saved.text
+    db_session.expire_all()
+    stored = await db_session.scalar(
+        select(Property.listing_preferences).where(Property.id == created["id"])
+    )
+    assert _answers({"listing_preferences": stored}) == _ANSWERS
+    assert stored["pets"] == "pets_ok"
 
 
 @pytest.mark.asyncio

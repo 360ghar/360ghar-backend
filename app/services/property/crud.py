@@ -64,6 +64,7 @@ from app.services.property.keyset import KeySpec, keyset_after
 from app.services.tour.moderation import publicly_visible_clause
 from app.services.visibility import (
     OWNER_LISTING_PREFERENCE_KEYS,
+    PUBLIC_LISTING_PREFERENCE_KEYS,
     Viewer,
     as_viewer,
     public_listing_preferences,
@@ -747,13 +748,20 @@ async def update_property(
             if pref_key in update_data:
                 top_level_prefs[pref_key] = update_data.pop(pref_key)
 
-        # Owners write the owner's listing keys only. Moderator keys stay as stored, and a null
-        # value keeps the stored preferences (it must not replace the JSONB with null).
+        # Owners write the owner's listing keys only, and the owner's agent the public ones: the
+        # agent reads the owner's own answers as null, so sending the object back would clear them.
+        # Moderator keys stay as stored, and a null value keeps the stored preferences (it must
+        # not replace the JSONB with null).
         if (
             actor_role != UserRole.admin
             and owner_status_toggle is None
             and "listing_preferences" in update_data
         ):
+            writable_keys = (
+                OWNER_LISTING_PREFERENCE_KEYS
+                if property_obj.owner_id == actor.id
+                else PUBLIC_LISTING_PREFERENCE_KEYS
+            )
             incoming_preferences = update_data["listing_preferences"]
             merged_preferences = (
                 dict(property_obj.listing_preferences)
@@ -762,10 +770,7 @@ async def update_property(
             )
             if isinstance(incoming_preferences, dict):
                 for pref_key, pref_value in incoming_preferences.items():
-                    if (
-                        pref_key in OWNER_LISTING_PREFERENCE_KEYS
-                        and pref_key != "moderation_status"
-                    ):
+                    if pref_key in writable_keys and pref_key != "moderation_status":
                         merged_preferences[pref_key] = pref_value
             update_data["listing_preferences"] = merged_preferences
 
