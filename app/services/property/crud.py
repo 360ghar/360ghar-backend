@@ -63,7 +63,7 @@ from app.services.property.helpers import (
 from app.services.property.keyset import KeySpec, keyset_after
 from app.services.tour.moderation import publicly_visible_clause
 from app.services.visibility import (
-    PUBLIC_LISTING_PREFERENCE_KEYS,
+    OWNER_LISTING_PREFERENCE_KEYS,
     Viewer,
     as_viewer,
     public_listing_preferences,
@@ -328,9 +328,9 @@ async def create_property(
             prefs.update(top_level_prefs)
             property_dict["listing_preferences"] = prefs
         if actor_role != UserRole.admin and property_dict.get("listing_preferences") is not None:
-            # Owners write public listing keys only. Moderator and boost keys are server-owned.
+            # Owners write the owner's listing keys only. Moderator and boost keys are server-owned.
             property_dict["listing_preferences"] = public_listing_preferences(
-                property_dict["listing_preferences"]
+                property_dict["listing_preferences"], OWNER_LISTING_PREFERENCE_KEYS
             )
         if image_urls and not property_dict.get("main_image_url"):
             property_dict["main_image_url"] = image_urls[0]
@@ -747,7 +747,7 @@ async def update_property(
             if pref_key in update_data:
                 top_level_prefs[pref_key] = update_data.pop(pref_key)
 
-        # Owners write public listing keys only. Moderator keys stay as stored, and a null
+        # Owners write the owner's listing keys only. Moderator keys stay as stored, and a null
         # value keeps the stored preferences (it must not replace the JSONB with null).
         if (
             actor_role != UserRole.admin
@@ -763,7 +763,7 @@ async def update_property(
             if isinstance(incoming_preferences, dict):
                 for pref_key, pref_value in incoming_preferences.items():
                     if (
-                        pref_key in PUBLIC_LISTING_PREFERENCE_KEYS
+                        pref_key in OWNER_LISTING_PREFERENCE_KEYS
                         and pref_key != "moderation_status"
                     ):
                         merged_preferences[pref_key] = pref_value

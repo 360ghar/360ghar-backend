@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from enum import Enum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
+    ValidationError,
     ValidationInfo,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
@@ -36,6 +38,10 @@ from app.utils.validators import ValidationUtils
 # One cap for every money field on create and update. 9999999999.99 is the largest
 # value NUMERIC(12,2) holds, so the database and the API agree.
 BASE_PRICE_MAX = 9_999_999_999.99
+
+# Money input: NUMERIC(12,2) on the database side. Negative values and values above
+# BASE_PRICE_MAX fail with 422.
+MoneyInput = Annotated[Money, Field(ge=0, le=BASE_PRICE_MAX)]
 
 
 def _normalize_furnishing_level(v: object) -> object:
@@ -75,12 +81,11 @@ def _date_only(value: object) -> object:
     return value
 
 
-class ListingPreferences(BaseModel):
-    """Listing preferences stored in properties.listing_preferences (JSONB).
+class ListingPreferencesInput(BaseModel):
+    """Listing preferences as written, stored in properties.listing_preferences (JSONB).
 
-    Moderator keys (moderated_by, moderation_reason, ai_prescreen_*, auto_paused_*)
-    are not declared here. They are kept in the stored dict and returned to admins
-    only. See ``app.services.visibility.mask_listing_preferences``.
+    An owner's write keeps ``app.services.visibility.OWNER_LISTING_PREFERENCE_KEYS`` and
+    drops every other key.
     """
 
     gender_preference: ListingGenderPreference | None = None
@@ -94,7 +99,46 @@ class ListingPreferences(BaseModel):
     pets: str | None = None
     parties_at_home: str | None = None
 
+    # The owner's own form answers. Only the owner and admins get them back.
+    electricity_included: Literal["included", "separate"] | None = None
+    electricity_est: MoneyInput | None = None
+    cook_cost: MoneyInput | None = None
+    maid_cost: MoneyInput | None = None
+    preferred_age_min: int | None = Field(default=None, ge=18, le=100)
+    preferred_age_max: int | None = Field(default=None, ge=18, le=100)
+    # Ids of the flatmates_non_negotiables catalog.
+    non_negotiables: list[Annotated[str, Field(max_length=64)]] | None = Field(
+        default=None, max_length=20
+    )
+
     model_config = ConfigDict(from_attributes=True, extra="allow")
+
+
+class ListingPreferences(ListingPreferencesInput):
+    """Listing preferences as returned.
+
+    Moderator keys (moderated_by, moderation_reason, ai_prescreen_*, auto_paused_*)
+    are not declared here. They are kept in the stored dict and returned to admins
+    only. See ``app.services.visibility.mask_listing_preferences``.
+    """
+
+    @field_validator(
+        "electricity_included",
+        "electricity_est",
+        "cook_cost",
+        "maid_cost",
+        "preferred_age_min",
+        "preferred_age_max",
+        "non_negotiables",
+        mode="wrap",
+    )
+    @classmethod
+    def drop_bad_stored_value(cls, v: object, handler: ValidatorFunctionWrapHandler) -> object:
+        """Rows written before these keys had a type can hold anything. One must not fail a page."""
+        try:
+            return handler(v)
+        except ValidationError:
+            return None
 
 
 class PropertyImageBase(BaseModel):
@@ -110,11 +154,6 @@ class PropertyImage(PropertyImageBase):
     property_id: int
 
     model_config = ConfigDict(from_attributes=True)
-
-
-# Money input: NUMERIC(12,2) on the database side. Negative values and values above
-# BASE_PRICE_MAX fail with 422.
-MoneyInput = Annotated[Money, Field(ge=0, le=BASE_PRICE_MAX)]
 
 
 class PropertyFields(PatchModel):
@@ -204,7 +243,7 @@ class PropertyFields(PatchModel):
     # Features and media
     features: list[str] | None = None
     amenity_ids: list[int] | None = None
-    listing_preferences: ListingPreferences | None = None
+    listing_preferences: ListingPreferencesInput | None = None
     calendar_data: dict[str, Any] | None = None
     main_image_url: str | None = None
     image_urls: list[str] | None = None
@@ -737,7 +776,9 @@ class UnifiedPropertyFilter(BaseModel):
 class NLSearchRequest(WriteModel):
     """Body of POST /properties/nl-search."""
 
-    q: str = Field(..., min_length=1, max_length=300, description="The search, in the visitor's own words")
+    q: str = Field(
+        ..., min_length=1, max_length=300, description="The search, in the visitor's own words"
+    )
 
     @field_validator("q")
     @classmethod

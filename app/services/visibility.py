@@ -8,8 +8,8 @@
 - A user embedded in another record (the tenant or owner of a lease, an applicant) is a
   PublicUserRef. phone and email go to the record's owner, admins and the user themself.
 - A listing's moderation fields (moderated_by, moderation_reason, ai_prescreen_*,
-  auto_paused_*, ...) go to admins only. Everyone else gets the allowlist
-  PUBLIC_LISTING_PREFERENCE_KEYS.
+  auto_paused_*, ...) go to admins only. The owner also gets, and writes,
+  OWNER_LISTING_PREFERENCE_KEYS. Everyone else gets PUBLIC_LISTING_PREFERENCE_KEYS.
 
 Masking functions accept ORM objects, Pydantic models and dicts, and never change
 the input.
@@ -31,8 +31,8 @@ T = TypeVar("T")
 
 _COUNTERPARTY_CONTACT_FIELDS = ("email", "phone", "current_latitude", "current_longitude")
 
-# Keys of properties.listing_preferences that non-admin viewers may see. Any other key,
-# including every moderator key, is removed for them.
+# Keys of properties.listing_preferences that every viewer may see. Any other key,
+# including every moderator key, is removed.
 PUBLIC_LISTING_PREFERENCE_KEYS = frozenset(
     {
         "gender_preference",
@@ -53,6 +53,18 @@ PUBLIC_LISTING_PREFERENCE_KEYS = frozenset(
         "rooms",
     }
 )
+
+# What the owner may write and read back. The added keys are form answers that no client
+# shows to other people.
+OWNER_LISTING_PREFERENCE_KEYS = PUBLIC_LISTING_PREFERENCE_KEYS | {
+    "electricity_included",
+    "electricity_est",
+    "cook_cost",
+    "maid_cost",
+    "preferred_age_min",
+    "preferred_age_max",
+    "non_negotiables",
+}
 
 
 def _get(obj: Any, name: str, default: Any = None) -> Any:
@@ -135,16 +147,19 @@ def _agent_contact(prop: Any) -> str | None:
     return _get(agent, "contact_number") if agent is not None else None
 
 
-def public_listing_preferences(prefs: Any) -> dict[str, Any]:
-    """The allowlisted keys of a listing_preferences value (model, dict or None)."""
+def public_listing_preferences(
+    prefs: Any, keys: frozenset[str] = PUBLIC_LISTING_PREFERENCE_KEYS
+) -> dict[str, Any]:
+    """The allowlisted ``keys`` of a listing_preferences value (model, dict or None)."""
     if prefs is None:
         return {}
     raw = prefs.model_dump(exclude_none=True) if isinstance(prefs, BaseModel) else dict(prefs)
-    return {k: v for k, v in raw.items() if k in PUBLIC_LISTING_PREFERENCE_KEYS}
+    return {k: v for k, v in raw.items() if k in keys}
 
 
 def mask_listing_preferences(prop: T, viewer: Viewer | Any | None) -> T:
-    """Remove moderator keys from listing_preferences unless the viewer is an admin.
+    """Remove moderator keys from listing_preferences unless the viewer is an admin, and the
+    owner's own form answers unless the viewer is the owner.
 
     Use this for every listing read, including peer payloads of other users.
     """
@@ -154,7 +169,10 @@ def mask_listing_preferences(prop: T, viewer: Viewer | Any | None) -> T:
     prefs = _get(prop, "listing_preferences")
     if prefs is None:
         return prop
-    filtered = public_listing_preferences(prefs)
+    filtered = public_listing_preferences(
+        prefs,
+        OWNER_LISTING_PREFERENCE_KEYS if is_owner(v, prop) else PUBLIC_LISTING_PREFERENCE_KEYS,
+    )
     # Keep the model type for pydantic objects, so the response shape does not change.
     value: Any = type(prefs).model_validate(filtered) if isinstance(prefs, BaseModel) else filtered
     return _replace(prop, {"listing_preferences": value})

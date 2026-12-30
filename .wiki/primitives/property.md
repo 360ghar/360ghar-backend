@@ -19,7 +19,7 @@ Key columns:
 - `__ts_vector__` - PostgreSQL `tsvector` column for full-text search.
 - `base_price`, `monthly_rent`, `daily_rate`, `security_deposit`, `maintenance_charges`, `setup_cost`, `other_charges`, `price_per_sqft` - money columns, `NUMERIC(12,2)` (migration 20261014001000). The price field depends on purpose: `rent` uses `monthly_rent`, `short_stay` uses `daily_rate`, `buy` uses `base_price`.
 - `latitude`, `longitude` - `DOUBLE PRECISION`. `location` is the PostGIS point built from them. Clearing either coordinate clears `location`.
-- `listing_preferences` - JSONB. Public keys and moderator keys share the column. Only admins get the moderator keys (see Wire contract).
+- `listing_preferences` - JSONB. Public keys, the owner's own form answers and moderator keys share the column. Only the owner and admins get the form answers, only admins the moderator keys (see Wire contract).
 - `is_seed_data` - marks seed/demo listings. The `02_clear_data.py` script uses this to scope deletions.
 
 ## Relationships
