@@ -9,14 +9,23 @@ from datetime import date
 import pytest
 from sqlalchemy import event, select
 
+from app.models.conversations import Conversation, ConversationParticipant
+from app.models.enums import LeaseStatus
 from app.models.pm_finance import RentCharge
-from app.models.properties import Property
+from app.models.pm_leases import Lease
+from app.models.properties import Property, PropertyAmenity, PropertyImage
 from app.models.tours import Scene, Tour
-from app.models.users import UserSwipe
+from app.models.users import User, UserSwipe
 from app.services.pm_rent import generate_rent_charges
 from app.services.swipe import batch_unswipe
 from app.services.tour.scenes import reorder_scenes
-from tests.fixtures.factories import PropertyFactory, SwipeFactory
+from tests.fixtures.factories import (
+    AmenityFactory,
+    BookingFactory,
+    PropertyFactory,
+    SwipeFactory,
+    VisitFactory,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -103,3 +112,72 @@ async def test_scenes_are_reordered_together(db_session, test_user):
             (scene_id, index) for index, scene_id in enumerate(wanted)
         ]
     assert counts[12] == counts[2]
+
+
+async def _add_activity(db_session, me: User, number: int) -> None:
+    """One more row for each list, every row with an owner, a listing and a peer of its own."""
+    peer = User(
+        supabase_user_id=f"peer-{number}",
+        phone=f"+9198000000{number:02d}",
+        full_name=f"Peer {number}",
+        role="user",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add(peer)
+    amenity = await AmenityFactory.create(db_session, title=f"Amenity {number}")
+    theirs = await PropertyFactory.create(db_session, owner=peer)
+    mine = await PropertyFactory.create(db_session, owner=me, is_managed=True)
+    conversation = Conversation(
+        app="flatmates", created_by_user_id=me.id, status="active", source="listing_interest"
+    )
+    db_session.add(conversation)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            PropertyImage(property_id=theirs.id, image_url="https://x/1.jpg"),
+            PropertyAmenity(property_id=theirs.id, amenity_id=amenity.id),
+            ConversationParticipant(conversation_id=conversation.id, user_id=me.id),
+            ConversationParticipant(conversation_id=conversation.id, user_id=peer.id),
+            Lease(
+                property_id=mine.id,
+                owner_id=me.id,
+                tenant_user_id=peer.id,
+                status=LeaseStatus.active,
+                start_date=date(2025, 1, 1),
+                end_date=date(2085, 12, 31),
+                monthly_rent=30000,
+                security_deposit=60000,
+            ),
+        ]
+    )
+    await SwipeFactory.create(db_session, me, theirs)
+    await VisitFactory.create(db_session, me, theirs)
+    await BookingFactory.create(db_session, me, theirs)
+
+
+async def test_a_longer_list_needs_no_more_statements(authenticated_client, db_session, test_user):
+    paths = (
+        "/api/v1/properties/me",
+        "/api/v1/properties/recommendations",
+        "/api/v1/visits",
+        "/api/v1/bookings",
+        "/api/v1/swipes",
+        "/api/v1/flatmates/conversations",
+        "/api/v1/pm/properties",
+        "/api/v1/pm/leases",
+    )
+    counts: dict[int, dict[str, int]] = {}
+    for size, numbers in ((1, [0]), (4, [1, 2, 3])):
+        for number in numbers:
+            await _add_activity(db_session, test_user, number)
+        await db_session.commit()
+        counts[size] = {}
+        for path in paths:
+            db_session.expunge_all()
+            with recorded_statements(db_session) as statements:
+                response = await authenticated_client.get(path)
+            assert response.status_code == 200, response.text
+            assert len(response.json()["items"]) >= size, path
+            counts[size][path] = len(statements)
+    assert counts[4] == counts[1]
