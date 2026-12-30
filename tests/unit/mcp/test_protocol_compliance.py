@@ -7,6 +7,8 @@ and MCP protocol requirements without requiring a running server.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from app.mcp.apps_sdk import (
@@ -152,6 +154,12 @@ class TestAuthRequiredResponse:
         assert "resource_metadata=" in exc_info.value.www_authenticate
         assert exc_info.value.structured_content["requires_auth"] is True
         assert exc_info.value.structured_content["action"] == "swipe"
+
+    def test_is_not_logged_as_an_error(self):
+        """FastMCP logs a raised ToolError at its ``log_level``; the default is ERROR."""
+        from app.mcp.apps_sdk import AuthRequiredError
+
+        assert AuthRequiredError("sign in", "Bearer").log_level == logging.INFO
 
     def test_custom_message(self):
         from app.mcp.apps_sdk import AuthRequiredError

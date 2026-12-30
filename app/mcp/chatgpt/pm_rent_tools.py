@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, time
-from typing import Any
 
 from app.core.database import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
+    AppsSDKToolResult,
     AuthRequiredError,
     build_widget_tool_meta,
 )
@@ -54,7 +54,7 @@ async def owner_rent_status(
     include_paid: bool = False,
     cursor: str | None = None,
     limit: int = 20,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """View rent charges and collection totals for the authenticated owner."""
     try:
         from app.services.pm.rent_due import list_rent_charge_page
@@ -124,7 +124,7 @@ async def owner_rent_record_payment(
     payment_method: PaymentMethod,
     transaction_id: str | None = None,
     notes: str | None = None,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """Record a rent payment against an outstanding charge."""
     try:
         from app.models.enums import PaymentMethod
@@ -220,7 +220,7 @@ async def owner_rent_history(
     cursor: str | None = None,
     limit: int = 20,
     include_total: bool = False,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """View rent payment history for the authenticated owner's properties."""
     try:
         from app.services.pm_rent import list_rent_payments

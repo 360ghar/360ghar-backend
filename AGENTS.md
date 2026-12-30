@@ -692,13 +692,13 @@ first, then wire it through both surfaces.
 | `/mcp` | User MCP (`ghar360-user`) | End-user tools for owners, tenants, property seekers, and guests |
 | `/mcp-admin` | Admin MCP (`ghar360-admin`) | Administrative tools for agents and platform admins |
 
-Both servers use `AppsSDKFastMCP` (extends FastMCP 3.2.4) with OAuth 2.1 + PKCE and share authorization endpoints at `/mcp/oauth/*`.
+Both servers use `AppsSDKFastMCP` (extends FastMCP 4) with OAuth 2.1 + PKCE and share authorization endpoints at `/mcp/oauth/*`.
 
 ### Protocol and Transport
 
 - **MCP protocol version**: `2025-11-25`
 - **Transport**: Streamable HTTP (stateless, binary JSON-RPC over HTTP) — not SSE
-- **Framework**: FastMCP 3.2.4 via `AppsSDKFastMCP` (`app/mcp/apps_sdk.py`)
+- **Framework**: FastMCP 4 via `AppsSDKFastMCP` (`app/mcp/apps_sdk.py`)
 - **Experimental capability**: `io.modelcontextprotocol/ui` advertised in initialization options — signals support for interactive HTML widget resources to all MCP hosts
 
 ### Universal Client Support
@@ -871,7 +871,7 @@ All clients connect to the same server URL. Configuration format varies by clien
 | Resources (Widgets) | Supported | 11 HTML widget resources via `io.modelcontextprotocol/ui` |
 | OAuth 2.1 + PKCE | Supported | Full RFC 6749/7636/7591/8414/8707/9728 |
 | Generative UI | Supported | Interactive HTML widgets on all MCP hosts |
-| Tool annotations | Supported | `readOnlyHint`, `openWorldHint`, `destructiveHint`, `securitySchemes` |
+| Tool annotations | Supported | `readOnlyHint`, `openWorldHint`, `destructiveHint`; `securitySchemes` goes out in `_meta` |
 | Structured output | Supported | `structuredContent` in all tool results |
 | Elicitation | Not yet | Mid-tool user questions (MCP protocol feature) |
 | Sampling | Not yet | LLM callbacks to client |
@@ -884,7 +884,7 @@ The MCP servers are compatible with the OpenAI Apps SDK and the MCP Apps standar
 
 - **Widget MIME type**: Use `RESOURCE_MIME_TYPE` from `app/mcp/apps_sdk.py` (`text/html;profile=mcp-app`) when registering widget resources
 - **Tool annotations**: Every tool must include `readOnlyHint`, `openWorldHint`, and `destructiveHint` in its `annotations` dict
-- **Security schemes**: Every tool must include `securitySchemes` (use `MCP_SECURITY_SCHEMES_MIXED` for guest-accessible tools, `MCP_SECURITY_SCHEMES_OAUTH2_ONLY` for auth-required tools)
+- **Security schemes**: Every tool must include `securitySchemes` in its `annotations` dict; `AppsSDKFastMCP.tool` sends it in the tool's `_meta` (use `MCP_SECURITY_SCHEMES_MIXED` for guest-accessible tools, `MCP_SECURITY_SCHEMES_OAUTH2_ONLY` for auth-required tools)
 - **Dual metadata**: Use `build_widget_tool_meta()` to emit both standard `ui.*` keys and OpenAI `openai/*` alias keys — ensures widgets render on all MCP hosts
 - **Widget URI in responses**: Pass `widget_uri=get_widget_for_tool("tool_name")` to `format_chatgpt_response()` for widget-linked tools
 - **Response format**: Return `AppsSDKToolResult` with `content` (text summary), `structuredContent` (JSON data), and `_meta` (widget metadata) — compatible with all MCP hosts

@@ -9,6 +9,7 @@ from app.core.exceptions import BadRequestException, ForbiddenException, NotFoun
 from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
+    AppsSDKToolResult,
     AuthRequiredError,
 )
 from app.mcp.chatgpt import get_widget_for_tool
@@ -56,7 +57,7 @@ async def owner_maintenance_list(
     cursor: str | None = None,
     limit: int = 20,
     include_total: bool = False,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """List maintenance requests for the authenticated owner's properties.
 
     ``stats`` counts every matching request, not only the page. ``total`` is the count
@@ -190,7 +191,7 @@ async def owner_maintenance_update(
     estimated_cost: float | None = None,
     actual_cost: float | None = None,
     resolution_notes: str | None = None,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """Update maintenance status, schedule, costs, or resolution notes.
 
     Status scheduled needs a scheduled_date, unless the request already has one. Status open

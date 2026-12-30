@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from app.core.database import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
+    AppsSDKToolResult,
     AuthRequiredError,
     build_widget_tool_meta,
 )
@@ -50,7 +50,7 @@ async def owner_leases_list(
     status: LeaseStatus | None = None,
     cursor: str | None = None,
     limit: int = 20,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """List leases for the authenticated owner's properties."""
     try:
         from app.services.pm_leases import list_leases
@@ -130,7 +130,7 @@ async def owner_leases_list(
 )
 async def owner_leases_get(
     lease_id: int,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """Get lease details for an authenticated owner or tenant."""
     try:
         from app.services.pm_leases import get_lease
@@ -192,7 +192,7 @@ async def owner_leases_terminate(
     lease_id: int,
     termination_date: str,
     reason: str | None = None,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """Terminate an active lease early."""
     try:
         from app.services.pm_leases import terminate_lease

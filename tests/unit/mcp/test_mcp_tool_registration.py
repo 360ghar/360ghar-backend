@@ -181,23 +181,20 @@ class TestToolAnnotations:
         for tool in tools:
             if tool.name in read_only_tools:
                 ann = tool.annotations
-                read_only = getattr(ann, "readOnlyHint", None)
+                read_only = getattr(ann, "read_only_hint", None)
                 assert read_only is True, f"{tool.name} should be readOnly, got {read_only}"
 
     @pytest.mark.asyncio
     async def test_all_tools_have_security_schemes(self):
         tools = await user_mcp.list_tools()
         for tool in tools:
-            ann = tool.annotations
-            schemes = getattr(ann, "securitySchemes", None)
-            assert schemes is not None, f"{tool.name} missing securitySchemes"
+            assert (tool.meta or {}).get("securitySchemes"), f"{tool.name} missing securitySchemes"
 
     @pytest.mark.asyncio
     async def test_user_tool_security_schemes_match_auth_boundary(self):
         tools = await user_mcp.list_tools()
         for tool in tools:
-            ann = tool.annotations
-            schemes = getattr(ann, "securitySchemes", [])
+            schemes = (tool.meta or {}).get("securitySchemes", [])
             scheme_types = [scheme["type"] for scheme in schemes]
             expected = (
                 ["noauth", "oauth2"]
@@ -210,8 +207,7 @@ class TestToolAnnotations:
     async def test_admin_tools_are_oauth_only(self):
         tools = await admin_mcp.list_tools()
         for tool in tools:
-            ann = tool.annotations
-            schemes = getattr(ann, "securitySchemes", [])
+            schemes = (tool.meta or {}).get("securitySchemes", [])
             scheme_types = [scheme["type"] for scheme in schemes]
             assert scheme_types == ["oauth2"], f"{tool.name} should require OAuth"
 

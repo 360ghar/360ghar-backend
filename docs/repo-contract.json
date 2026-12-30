@@ -450,7 +450,6 @@
     "chatgpt/widget_payloads.py",
     "chatgpt/visit_tools.py",
     "errors.py",
-    "logging_filters.py",
     "tool_ops/bookings.py",
     "tool_ops/dashboard.py",
     "tool_ops/leases.py",

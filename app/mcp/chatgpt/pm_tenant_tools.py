@@ -7,12 +7,11 @@ Tools:
 
 from __future__ import annotations
 
-from typing import Any
-
 from app.core.database import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
+    AppsSDKToolResult,
     AuthRequiredError,
     build_widget_tool_meta,
 )
@@ -47,7 +46,7 @@ TENANT_RENT_META = build_widget_tool_meta(
     },
     meta=TENANT_RENT_META,
 )
-async def tenant_rent_dues() -> dict[str, Any]:
+async def tenant_rent_dues() -> AppsSDKToolResult:
     """View current rent dues for the tenant.
 
     Shows outstanding rent charges and payment due dates.

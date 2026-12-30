@@ -17,6 +17,7 @@ from app.core.database import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
+    AppsSDKToolResult,
     AuthRequiredError,
     build_widget_tool_meta,
 )
@@ -153,7 +154,7 @@ async def visits_schedule(
     property_id: int,
     scheduled_date: str,
     notes: str | None = None,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """Schedule a property visit.
 
     Schedule a visit to view a property. The scheduled date must be in the future.
@@ -265,7 +266,7 @@ async def visits_list(
     status: VisitStatusFilter | None = None,
     cursor: str | None = None,
     limit: int = 20,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """List the user's property visits.
 
     Retrieves all visits scheduled by the user, with optional status filtering.
@@ -363,7 +364,7 @@ async def visits_list(
 )
 async def visits_get(
     visit_id: int,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """Get details of a specific visit.
 
     Retrieves full details of a property visit including property information.
@@ -442,7 +443,7 @@ async def visits_get(
 async def visits_cancel(
     visit_id: int,
     reason: str | None = None,
-) -> dict[str, Any]:
+) -> AppsSDKToolResult:
     """Cancel a scheduled property visit.
 
     Cancels a visit that has not yet been completed. Only upcoming visits can be cancelled.

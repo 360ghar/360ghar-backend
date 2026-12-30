@@ -60,30 +60,26 @@ class TestOwnerPropertyTools:
             with patch("app.mcp.user.owner.get_db") as mock_db:
                 mock_db.return_value = AsyncIteratorMock([MagicMock()])
 
-                result = await user_mcp._call_tool_mcp("owner_properties_list", {})
+                result = await user_mcp.call_tool("owner_properties_list", {})
 
-                assert result.isError is True
+                assert result.is_error is True
                 assert result.meta is not None
                 assert "mcp/www_authenticate" in result.meta
-                assert result.structuredContent is not None
-                assert result.structuredContent.get("requires_auth") is True
+                assert result.structured_content is not None
+                assert result.structured_content.get("requires_auth") is True
 
     @pytest.mark.asyncio
     async def test_tools_list_includes_security_schemes_and_template(self, mock_mcp_context):
         """Apps SDK expects tool security schemes + output template metadata."""
-        import mcp.types as mcp_types
-
         from app.mcp.user.server import user_mcp
 
-        request = mcp_types.ListToolsRequest(method="tools/list", params={})
-        tools_result = await user_mcp._list_tools_mcp(request)
         owner_tool = next(
-            tool for tool in tools_result.tools if tool.name == "owner_properties_list"
+            tool for tool in await user_mcp.list_tools() if tool.name == "owner_properties_list"
         )
 
         assert owner_tool.annotations is not None
-        assert getattr(owner_tool.annotations, "securitySchemes", None) is not None
         assert owner_tool.meta is not None
+        assert owner_tool.meta.get("securitySchemes")
         assert owner_tool.meta.get("openai/outputTemplate") == "ui://widget/ownerdashboardwidget.html"
 
 

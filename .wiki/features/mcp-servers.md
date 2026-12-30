@@ -59,8 +59,8 @@ chatgpt-widgets/
 
 | Abstraction | File | Role |
 |---|---|---|
-| `AppsSDKFastMCP` | `app/mcp/apps_sdk.py` | FastMCP 3.2.4 subclass advertising `io.modelcontextprotocol/ui` capability and mapping `AuthRequiredError` to OAuth challenge |
-| `AppsSDKToolResult` | `app/mcp/apps_sdk.py` | ToolResult subclass propagating `isError` and `_meta` to wire format |
+| `AppsSDKFastMCP` | `app/mcp/apps_sdk.py` | FastMCP 4 subclass advertising `io.modelcontextprotocol/ui` capability, sending `securitySchemes` in `_meta` and mapping `AuthRequiredError` to OAuth challenge |
+| `AppsSDKToolResult` | `app/mcp/apps_sdk.py` | ToolResult subclass that takes the result-level `_meta` as `result_meta` |
 | `build_widget_tool_meta` | `app/mcp/apps_sdk.py` | Emits both `ui.*` (standard) and `openai/*` (alias) keys per tool |
 | `raise_auth_required` | `app/mcp/apps_sdk.py` | Raises `AuthRequiredError` with `WWW-Authenticate` challenge including `resource_metadata` URL |
 | `MCP_SECURITY_SCHEMES_MIXED` | `app/mcp/apps_sdk.py` | `[noauth, oauth2]` for guest-accessible tools |
@@ -80,16 +80,16 @@ chatgpt-widgets/
 
 Two `AppsSDKFastMCP` instances are created in `app/mcp/user/server.py` (`user_mcp = AppsSDKFastMCP("ghar360-user")`) and `app/mcp/admin/server.py` (`admin_mcp = AppsSDKFastMCP("ghar360-admin")`). Importing the submodules triggers `@user_mcp.tool()` / `@admin_mcp.tool()` decorators that register each tool. Both servers are mounted by `app/infrastructure/mcp.py` at `/mcp` and `/mcp-admin` and share OAuth endpoints at `/mcp/oauth/*`.
 
-Each tool registration carries an `annotations` dict with `readOnlyHint`, `openWorldHint`, `destructiveHint`, and `securitySchemes`. Guest-accessible tools (discovery, public property details) use `MCP_SECURITY_SCHEMES_MIXED = [noauth, oauth2]`; auth-required tools use `MCP_SECURITY_SCHEMES_OAUTH2_ONLY`. Widget-linked tools additionally pass `build_widget_tool_meta(widget_uri=..., invoking=..., invoked=...)` which emits both standard MCP keys (`ui.resourceUri`, `ui/visibility`) and OpenAI aliases (`openai/outputTemplate`, `openai/widgetAccessible`, `openai/toolInvocation/*`).
+Each tool registration carries an `annotations` dict with `readOnlyHint`, `openWorldHint`, `destructiveHint`, and `securitySchemes`. `AppsSDKFastMCP.tool` sends `securitySchemes` in the tool's `_meta`, because MCP SDK 2 drops annotation keys that the protocol does not define. Guest-accessible tools (discovery, public property details) use `MCP_SECURITY_SCHEMES_MIXED = [noauth, oauth2]`; auth-required tools use `MCP_SECURITY_SCHEMES_OAUTH2_ONLY`. Widget-linked tools additionally pass `build_widget_tool_meta(widget_uri=..., invoking=..., invoked=...)` which emits both standard MCP keys (`ui.resourceUri`, `ui/visibility`) and OpenAI aliases (`openai/outputTemplate`, `openai/widgetAccessible`, `openai/toolInvocation/*`).
 
 ```mermaid
 graph TD
     Host[MCP Host: ChatGPT / Claude / Cursor / VS Code] -->|Streamable HTTP| Mount[/mcp or /mcp-admin]
     Mount --> SDK[AppsSDKFastMCP]
     SDK -->|init| CAP[io.modelcontextprotocol/ui capability]
-    SDK -->|tool call| _call_tool_mcp
-    _call_tool_mcp -->|AuthRequiredError| Chall[CallToolResult isError + mcp/www_authenticate]
-    _call_tool_mcp -->|ok| Tool[user/admin tool function]
+    SDK -->|tool call| call_tool
+    call_tool -->|AuthRequiredError| Chall[CallToolResult isError + mcp/www_authenticate]
+    call_tool -->|ok| Tool[user/admin tool function]
     Tool --> DB[get_db background pool]
     Tool --> OPS[app/mcp/tool_ops shared logic]
     OPS --> SVC[app/services/* business layer]
@@ -107,7 +107,7 @@ graph TD
     Verifier --> SDK
 ```
 
-Auth uses OAuth 2.1 with PKCE. `SupabaseTokenVerifier` in `auth_provider.py` accepts only first-party OAuth access tokens issued by `app/services/oauth_token_store.py` (long random strings without dots, validated against the cache-backed store). Supabase JWTs are no longer accepted on MCP endpoints. When a tool requires auth and the caller is unauthenticated, it calls `raise_auth_required()` which raises `AuthRequiredError` with a `WWW-Authenticate: Bearer resource_metadata="...", error="insufficient_scope", ...` challenge. `AppsSDKFastMCP._call_tool_mcp` catches this and returns a `CallToolResult` with `isError=true` and `_meta["mcp/www_authenticate"]`, triggering the host's OAuth UI. RFC 9728 / RFC 8414 well-known metadata at `/.well-known/oauth-protected-resource/{mcp,mcp-admin}` and `/.well-known/oauth-authorization-server` enables any OAuth 2.1 client to discover endpoints and register dynamically via `/mcp/oauth/register`.
+Auth uses OAuth 2.1 with PKCE. `SupabaseTokenVerifier` in `auth_provider.py` accepts only first-party OAuth access tokens issued by `app/services/oauth_token_store.py` (long random strings without dots, validated against the cache-backed store). Supabase JWTs are no longer accepted on MCP endpoints. When a tool requires auth and the caller is unauthenticated, it calls `raise_auth_required()` which raises `AuthRequiredError` with a `WWW-Authenticate: Bearer resource_metadata="...", error="insufficient_scope", ...` challenge. `AppsSDKFastMCP.call_tool` catches this and returns a `CallToolResult` with `isError=true` and `_meta["mcp/www_authenticate"]`, triggering the host's OAuth UI. RFC 9728 / RFC 8414 well-known metadata at `/.well-known/oauth-protected-resource/{mcp,mcp-admin}` and `/.well-known/oauth-authorization-server` enables any OAuth 2.1 client to discover endpoints and register dynamically via `/mcp/oauth/register`.
 
 The widget system is the other large piece. Eleven React widgets are built as standalone HTML bundles in `chatgpt-widgets/dist/` and registered as MCP resources with `RESOURCE_MIME_TYPE = "text/html;profile=mcp-app"`. The `WIDGETS` dict in `app/mcp/chatgpt/__init__.py` maps each widget name to its linked tool list, title, and description; `get_widget_for_tool()` does the reverse lookup. Each widget is readable at its stable URI (`ui://widget/<name>.html`) because tool metadata advertises those URIs, and at a content-hashed alias (`?v=<hash>`) for cache-busted result-level hints. The bridge in `chatgpt-widgets/src/utils/bridge.ts` detects the host at module load — `window.openai` present means OpenAI host, `window.parent !== window` means MCP Apps host (JSON-RPC 2.0 over postMessage, MCP Apps protocol `2026-01-26`), else standalone. The exported hooks (`useToolOutput`, `useCallTool`, `useSendMessage`, `useTheme`, `useWidgetState`) have identical signatures across all three runtimes, so widgets work without per-widget changes. Light/dark theme propagates from the host on all runtimes.
 

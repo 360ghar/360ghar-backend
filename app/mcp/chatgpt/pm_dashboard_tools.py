@@ -7,12 +7,11 @@ Tools:
 
 from __future__ import annotations
 
-from typing import Any
-
 from app.core.database import AsyncSessionLocal
 from app.core.logging import get_logger
 from app.mcp.apps_sdk import (
     MCP_SECURITY_SCHEMES_OAUTH2_ONLY,
+    AppsSDKToolResult,
     AuthRequiredError,
     build_widget_tool_meta,
 )
@@ -48,7 +47,7 @@ OWNER_DASHBOARD_META = build_widget_tool_meta(
     },
     meta=OWNER_DASHBOARD_META,
 )
-async def owner_dashboard_overview() -> dict[str, Any]:
+async def owner_dashboard_overview() -> AppsSDKToolResult:
     """Get a comprehensive dashboard overview for property owners.
 
     Shows portfolio summary, occupancy stats, rent collection, and recent activity.

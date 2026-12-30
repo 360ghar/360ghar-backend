@@ -23,7 +23,7 @@
 
 ## Tech stack
 
-Python 3.10+ with FastAPI, SQLAlchemy 2.x async, Pydantic v2, httpx, APScheduler, pgvector, GeoAlchemy2, Supabase, FastMCP 3.0.1, Pydantic AI, Pillow, Cloudinary, and Sentry. Dependencies are managed with `uv` and locked in `uv.lock`. PostGIS powers geospatial queries, pgvector powers semantic search, and Redis backs the cache and pub/sub layers.
+Python 3.10+ with FastAPI, SQLAlchemy 2.x async, Pydantic v2, httpx, APScheduler, pgvector, GeoAlchemy2, Supabase, FastMCP 4, Pydantic AI, Pillow, Cloudinary, and Sentry. Dependencies are managed with `uv` and locked in `uv.lock`. PostGIS powers geospatial queries, pgvector powers semantic search, and Redis backs the cache and pub/sub layers.
 
 ## Key wiki pages
 

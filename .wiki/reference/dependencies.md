@@ -42,8 +42,8 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 ### AI and ML
 
 - `google-genai>=1.64.0` - Gemini API client
-- `pydantic-ai-slim[openai,fastmcp,retries]>=1.0.0` - Pydantic AI agent framework
-- `fastmcp>=3.2.4` - MCP server framework
+- `pydantic-ai-slim[openai]>=1.0.0` - Pydantic AI agent framework
+- `fastmcp>=4.2.10` - MCP server framework
 - `tenacity>=9.1.4` - retry logic for AI providers and network calls
 
 ### Scraping and parsing

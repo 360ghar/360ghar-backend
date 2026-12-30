@@ -6,7 +6,7 @@ This module bridges FastMCP's ToolResult model with ChatGPT Apps expectations:
 - Auth-required tool calls should return `_meta["mcp/www_authenticate"]` to trigger
   ChatGPT's OAuth linking UI (per Apps SDK docs).
 
-Compatible with FastMCP 3.0+.
+Compatible with FastMCP 4.
 """
 
 from __future__ import annotations
@@ -17,30 +17,13 @@ from typing import Any, NoReturn
 from fastmcp import FastMCP
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import get_http_request
-from fastmcp.tools.tool import ToolResult
-from mcp import types as mcp_types
-from pydantic import Field
+from fastmcp.tools import ToolResult
+from fastmcp.utilities.versions import VersionSpec
 
 from app.core.logging import get_logger
 from app.mcp.errors import mcp_exception_payload
-from app.mcp.logging_filters import AuthRequiredExcFilter
 
 logger = get_logger(__name__)
-
-# Suppress FastMCP's internal ERROR log for AuthRequiredError — it is
-# expected control flow handled by AppsSDKFastMCP._call_tool_mcp.
-# Attach to every FastMCP logger that has been observed emitting the noise.
-_auth_required_filter = AuthRequiredExcFilter()
-for _logger_name in (
-    "fastmcp.tools.tool",
-    "fastmcp.tools.base",
-    "fastmcp.tools.function_tool",
-    "fastmcp.server.server",
-    "fastmcp.server",
-    "fastmcp",
-):
-    logging.getLogger(_logger_name).addFilter(_auth_required_filter)
-
 
 # Required MIME type for MCP App widget resources (per Apps SDK spec).
 RESOURCE_MIME_TYPE = "text/html;profile=mcp-app"
@@ -56,15 +39,7 @@ MCP_SECURITY_SCHEMES_OAUTH2_ONLY: list[dict[str, str | list[str]]] = [
 
 
 class AppsSDKToolResult(ToolResult):
-    """ToolResult that also carries ``isError`` for MCP CallToolResult.
-
-    FastMCP 3.0's ``ToolResult`` already supports ``meta`` (mapped to ``_meta``)
-    and ``structured_content``.  This subclass adds ``is_error`` and overrides
-    ``to_mcp_result()`` so the standard ``_call_tool_mcp`` handler propagates
-    ``isError`` to the wire-format ``CallToolResult``.
-    """
-
-    is_error: bool = Field(default=False, exclude=True)
+    """ToolResult whose result-level ``_meta`` is passed as ``result_meta``."""
 
     def __init__(
         self,
@@ -78,27 +53,8 @@ class AppsSDKToolResult(ToolResult):
             content=content,
             structured_content=structured_content,
             meta=result_meta,
+            is_error=is_error,
         )
-        self.is_error = is_error
-
-    def to_mcp_result(
-        self,
-    ) -> (
-        list[mcp_types.ContentBlock]
-        | tuple[list[mcp_types.ContentBlock], dict[str, Any]]
-        | mcp_types.CallToolResult
-    ):
-        """Override to propagate ``isError`` into the MCP response."""
-        if self.meta is not None or self.is_error:
-            return mcp_types.CallToolResult(
-                content=self.content,
-                structuredContent=self.structured_content,
-                isError=self.is_error,
-                _meta=self.meta,
-            )
-        if self.structured_content is None:
-            return list(self.content)
-        return self.content, self.structured_content
 
 
 class AuthRequiredError(ToolError):
@@ -116,7 +72,8 @@ class AuthRequiredError(ToolError):
         www_authenticate: str,
         structured_content: dict[str, Any] | None = None,
     ) -> None:
-        super().__init__(message)
+        # Expected control flow: FastMCP logs a ToolError at this level, not as an error.
+        super().__init__(message, log_level=logging.INFO)
         self.message = message
         self.www_authenticate = www_authenticate
         self.structured_content = structured_content
@@ -257,70 +214,67 @@ class AppsSDKFastMCP(FastMCP):
     server URL by advertising the ``io.modelcontextprotocol/ui`` extension
     capability and emitting standard + OpenAI-compatible metadata.
 
-    In FastMCP 3.0+, ``AppsSDKToolResult.to_mcp_result()`` handles ``isError``
-    and ``_meta`` propagation.  This subclass:
+    This subclass:
 
-    1. Patches ``create_initialization_options`` to advertise UI capability.
-    2. Overrides ``_call_tool_mcp`` to catch ``AuthRequiredError`` and return
-       the appropriate ``CallToolResult`` with ``mcp/www_authenticate`` metadata.
+    1. Advertises the UI capability.
+    2. Sends each tool's ``securitySchemes`` in ``_meta``.
+    3. Overrides ``call_tool`` to turn ``AuthRequiredError`` into an error result
+       with ``mcp/www_authenticate`` metadata.
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
         # Advertise MCP Apps UI extension so Claude, VS Code, MCPJam, etc.
         # know this server can return interactive HTML resources.
-        original_create_init = self._mcp_server.create_initialization_options
+        super().__init__(
+            *args, experimental_capabilities={"io.modelcontextprotocol/ui": {}}, **kwargs
+        )
 
-        def _patched_create_init(
-            notification_options: Any = None,
-            experimental_capabilities: dict[str, Any] | None = None,
-        ) -> Any:
-            caps = experimental_capabilities or {}
-            caps["io.modelcontextprotocol/ui"] = {}
-            return original_create_init(
-                notification_options=notification_options,
-                experimental_capabilities=caps,
-            )
+    def tool(self, *args: Any, annotations: Any = None, **kwargs: Any) -> Any:
+        """Move ``securitySchemes`` to ``_meta``, where the Apps SDK reads it.
 
-        self._mcp_server.create_initialization_options = _patched_create_init  # type: ignore[assignment]
+        MCP SDK 2 drops annotation keys that the protocol does not define.
+        """
+        if annotations and "securitySchemes" in annotations:
+            annotations = dict(annotations)
+            schemes = annotations.pop("securitySchemes")
+            kwargs["meta"] = {**(kwargs.get("meta") or {}), "securitySchemes": schemes}
+        return super().tool(*args, annotations=annotations, **kwargs)
 
-    async def _call_tool_mcp(
-        self, key: str, arguments: dict[str, Any]
-    ) -> (
-        list[mcp_types.ContentBlock]
-        | tuple[list[mcp_types.ContentBlock], dict[str, Any]]
-        | mcp_types.CallToolResult
-        | mcp_types.CreateTaskResult
-    ):
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        version: VersionSpec | None = None,
+        run_middleware: bool = True,
+    ) -> ToolResult:
         """Override to catch AuthRequiredError and map to OAuth challenge response."""
-        logger.info("MCP tool invoked", extra={"tool": key, "args_keys": list(arguments.keys())})
+        if not run_middleware:
+            # FastMCP's own second pass, inside the middleware chain.
+            return await super().call_tool(
+                name, arguments, version=version, run_middleware=False
+            )
+        logger.info(
+            "MCP tool invoked", extra={"tool": name, "args_keys": list(arguments or {})}
+        )
         try:
-            result = await super()._call_tool_mcp(key, arguments)
-            logger.debug("MCP tool completed", extra={"tool": key})
+            result = await super().call_tool(name, arguments, version=version)
+            logger.debug("MCP tool completed", extra={"tool": name})
             return result
         except AuthRequiredError as exc:
             logger.info(
-                "MCP tool requires auth", extra={"tool": key, "auth_message": exc.message}
+                "MCP tool requires auth", extra={"tool": name, "auth_message": exc.message}
             )
-            return mcp_types.CallToolResult(
-                content=[
-                    mcp_types.TextContent(
-                        type="text",
-                        text=exc.message,
-                    )
-                ],
-                structuredContent=exc.structured_content,
-                isError=True,
-                _meta={
-                    "mcp/www_authenticate": [exc.www_authenticate],
-                },
+            return AppsSDKToolResult(
+                content=exc.message,
+                structured_content=exc.structured_content,
+                result_meta={"mcp/www_authenticate": [exc.www_authenticate]},
+                is_error=True,
             )
         except (NotFoundError, ToolError):
             raise
         except Exception as exc:  # pragma: no cover - defensive fallback
-            payload = mcp_exception_payload(exc, logger=logger, tool_name=key)
-            return mcp_types.CallToolResult(
-                content=[mcp_types.TextContent(type="text", text=payload["message"])],
-                structuredContent=payload,
-                isError=True,
+            payload = mcp_exception_payload(exc, logger=logger, tool_name=name)
+            return AppsSDKToolResult(
+                content=payload["message"], structured_content=payload, is_error=True
             )

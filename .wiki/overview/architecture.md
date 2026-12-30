@@ -66,7 +66,7 @@ A REST request passes through middleware (request ID, security headers, rate lim
 
 ## MCP architecture
 
-The backend exposes two MCP servers from a single FastAPI app. Both use `AppsSDKFastMCP` (extends FastMCP 3.0.1) with OAuth 2.1 + PKCE, and both call into the same service layer via `app/mcp/tool_ops/`. The AI agent in `app/services/ai_agent/` also calls `tool_ops` through `tool_bridge.py`, so tool behavior is defined once.
+The backend exposes two MCP servers from a single FastAPI app. Both use `AppsSDKFastMCP` (extends FastMCP 4) with OAuth 2.1 + PKCE, and both call into the same service layer via `app/mcp/tool_ops/`. The AI agent in `app/services/ai_agent/` also calls `tool_ops` through `tool_bridge.py`, so tool behavior is defined once.
 
 | Mount | Server | Audience |
 |---|---|---|
