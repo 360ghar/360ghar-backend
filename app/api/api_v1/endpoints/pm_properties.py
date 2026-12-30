@@ -20,6 +20,7 @@ from app.schemas.pm_property import (
 from app.schemas.property import Property as PropertySchema
 from app.schemas.property import PropertyCreate
 from app.schemas.user import User as UserSchema
+from app.services.pm.occupancy import clear_ended_leases
 from app.services.pm_properties import (
     create_managed_property,
     get_managed_property_detail,
@@ -125,6 +126,7 @@ async def list_pm_properties(
         with_total=page.include_total,
     )
     props = [PropertySchema.model_validate(p) for p in rows]
+    await clear_ended_leases(db, props)
     await attach_owner_agents(db, props)  # agents see the owner's agent
     viewer = await load_viewer(db, current_user)
     return build_cursor_page(
@@ -145,6 +147,7 @@ async def get_pm_property(
     """Get managed property."""
     res = await get_managed_property_detail(db, actor=current_user, property_id=property_id)
     prop = PropertySchema.model_validate(res["property"])
+    await clear_ended_leases(db, [prop])
     await attach_owner_agents(db, [prop])  # agents see the owner's agent
     # A tenant may read this; they see their own relationship manager.
     viewer = await load_viewer(db, current_user)
@@ -170,4 +173,6 @@ async def update_pm_property(
         property_id=property_id,
         body=payload,
     )
-    return PropertySchema.model_validate(mask_owner_contact(prop, Viewer.from_user(current_user)))
+    out = PropertySchema.model_validate(mask_owner_contact(prop, Viewer.from_user(current_user)))
+    await clear_ended_leases(db, [out])
+    return out

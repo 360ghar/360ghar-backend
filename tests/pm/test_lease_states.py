@@ -77,6 +77,29 @@ async def test_an_ended_lease_reads_as_expired_before_the_daily_job(db_session):
         assert (after_job == LeaseStatus.expired) == (read[ids[lease_id]] == LeaseStatus.expired)
 
 
+async def test_a_property_is_vacant_once_its_lease_has_ended(test_app, db_session):
+    """The property list and page say the same as the lease before the daily job clears them."""
+    owner, tenant = await _user(db_session, name="Owner"), await _user(db_session, name="Tenant")
+    today = business_today()
+    for days in (-1, 0):
+        prop = await _property(db_session, owner)
+        lease = await _lease(
+            db_session, owner, prop, tenant, end_date=today + timedelta(days=days)
+        )
+        prop.current_lease_id, prop.current_tenant_id = lease.id, tenant.id
+        await db_session.flush()
+        async with await _client(test_app, owner) as client:
+            page = (await client.get("/api/v1/pm/properties")).json()["items"]
+            shown = [row for row in page if row["id"] == prop.id]
+            shown.append((await client.get(f"/api/v1/pm/properties/{prop.id}")).json()["property"])
+            changed = await client.patch(
+                f"/api/v1/pm/properties/{prop.id}", json={"payment_due_day": 3}
+            )
+        shown.append(changed.json())
+        want = (None, None) if days < 0 else (lease.id, tenant.id)
+        assert [(row["current_lease_id"], row["current_tenant_id"]) for row in shown] == [want] * 3
+
+
 async def test_an_ended_lease_does_not_block_the_next_one(db_session):
     """The same tenant again: the property must point at the new lease and the tenant."""
     owner, tenant = await _user(db_session, name="Owner"), await _user(db_session, name="Tenant")
