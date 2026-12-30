@@ -443,8 +443,13 @@ async def update_flatmates_profile(
     age_was_updated = "age" in update_data
     current_preferences = user.preferences if isinstance(user.preferences, dict) else {}
     flatmates_preferences = current_preferences.get("flatmates")
-    if not isinstance(flatmates_preferences, dict):
-        flatmates_preferences = {}
+    # A copy: an in-place change of the loaded dict is not seen as a change and is not saved.
+    flatmates_preferences = (
+        dict(flatmates_preferences) if isinstance(flatmates_preferences, dict) else {}
+    )
+    # The patch first: clients send back stored keys in it, and a top-level field is newer.
+    if preference_patch is not None:
+        flatmates_preferences.update(preference_patch)
     for key in preference_fields:
         if key in update_data:
             value = update_data.pop(key)
@@ -477,9 +482,6 @@ async def update_flatmates_profile(
     for incoming_key, model_field in field_map.items():
         if incoming_key in update_data:
             setattr(user, model_field, update_data[incoming_key])
-
-    if preference_patch is not None:
-        flatmates_preferences.update(preference_patch)
 
     # Age bookkeeping: preferences.flatmates.age stays the canonical
     # display-age store, and the denormalized flatmates_age column mirrors it
