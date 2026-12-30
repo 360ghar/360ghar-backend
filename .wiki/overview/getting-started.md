@@ -86,7 +86,7 @@ uv run pytest tests/ -k "user" -v             # by keyword
 uv run pytest tests/ --cov=app --cov-report=html
 ```
 
-Coverage gate is 90% (`--cov-fail-under=90` in CI). Test markers: `unit`, `integration`, `api`, `mcp`, `e2e`, `external`, `postgis`, `slow`. `asyncio_mode = "auto"` is set in `pyproject.toml`.
+CI fails under 60% combined coverage (a temporary floor, the target is 90%). Test markers: `unit`, `integration`, `api`, `mcp`, `e2e`, `external`, `postgis`, `slow`. `asyncio_mode = "auto"` is set in `pyproject.toml`.
 
 ## Lint and typecheck
 
@@ -121,7 +121,7 @@ Creates the `property_embeddings` table (pgvector) and runs an incremental sync 
 
 GitHub Actions (`.github/workflows/tests.yml`) runs on push/PR to `main`/`develop`:
 
-1. `test` — PostGIS + Redis services, `pytest` with `--cov-fail-under=90`, Codecov upload.
+1. `test` — PostGIS + Redis services, `pytest` in four shards, Codecov upload. `coverage-check` then fails under 60% combined coverage (the target is 90%).
 2. `lint` — `ruff check app/` and `mypy app/`.
 
 ## Next

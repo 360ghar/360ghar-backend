@@ -19,7 +19,7 @@ Work is tracked through GitHub issues and PRs against `main`. There is no formal
 2. Run the full local gate before pushing: `uv run pytest tests/ -v`, `uv run ruff check app/`, `uv run mypy app/ --ignore-missing-imports`. See [tooling.md](tooling.md) for what each enforces.
 3. Open a PR against `main`. Describe the change and call out any data-safety implications.
 4. CI runs jobs on every push and PR (see [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml)):
-   - **test** boots PostGIS and Redis services, then runs `pytest tests/ -v --cov=app --cov-fail-under=90`. Coverage under 90% fails the build.
+   - **test** boots PostGIS and Redis services, then runs `pytest` with coverage in four shards. **coverage-check** combines the shards and fails under 60% (the target is 90%).
    - **lint** runs `ruff check app/` and `mypy app/`.
 5. Request review. With a two-person team, review is light but expected for anything touching auth, schedulers, migrations, or data deletion paths.
 
@@ -39,7 +39,7 @@ Reviewers look for:
 A change is ready to merge when:
 
 - All three CI jobs pass.
-- Coverage stays at or above 90%.
+- Combined coverage stays above the 60% floor in CI (the target is 90%).
 - `docs/repo-contract.json` is updated if the public surface changed.
 - The relevant contract doc (`architecture-contract.md`, `testing-contract.md`, `contribution-contract.md`, `terminology-and-ownership.md`) is updated for new patterns, schedulers, notification types, SSE events, or storage paths.
 - Any new outbound HTTP call uses a shared client from `app/core/http.py`.

@@ -34,7 +34,7 @@ Dev dependencies (pytest, ruff, mypy) live in the `dev` optional group. Install 
 
 ## Coverage
 
-Coverage must stay at or above 90%. CI enforces this with `--cov-fail-under=90` (see [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml)). The test-to-code ratio is currently around 49% by line count, with 33,125 test lines against 67,841 source lines in `app/`.
+CI combines the coverage of the test shards and fails under 60%, a temporary floor; the target is 90% (see [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml)). The test-to-code ratio is currently around 49% by line count, with 33,125 test lines against 67,841 source lines in `app/`.
 
 Coverage expectations by change type:
 

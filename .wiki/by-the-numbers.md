@@ -85,7 +85,7 @@ Code hygiene is strong: only 2 `TODO`/`FIXME` markers across the source tree. No
 
 ## What to take away
 
-- A mid-sized async Python service with a real test discipline (49% test ratio, 90% coverage gate in CI).
+- A mid-sized async Python service with a real test discipline (49% test ratio, 60% coverage floor in CI, target 90%).
 - A single primary contributor driving AI-assisted commits at a steady cadence.
 - Hotspots map to the active refactor: pagination standardization, property search, and flatmates.
 - The MCP surface (40+ tools, 11 widgets) is large relative to the rest of the codebase and warrants the dedicated attention it gets in [features/mcp-servers.md](features/mcp-servers.md).

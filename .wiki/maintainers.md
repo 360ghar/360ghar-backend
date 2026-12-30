@@ -18,6 +18,6 @@ Saksham owns every subsystem - core API, auth, middleware, Ghar Core, 360 Stays,
 
 ## Review process
 
-Pull requests target `main`. CI runs on every PR: docs-contracts validation (against `docs/repo-contract.json`), pytest with `--cov-fail-under=90`, `ruff check app/`, and `mypy app/`. New endpoints, services, MCP tools, or schedulers must be registered in the contract or CI fails. There is no formal review SLA - the team is small and async.
+Pull requests target `main`. CI runs on every PR: docs-contracts validation (against `docs/repo-contract.json`), pytest with a 60% floor on the combined coverage (target 90%), `ruff check app/`, and `mypy app/`. New endpoints, services, MCP tools, or schedulers must be registered in the contract or CI fails. There is no formal review SLA - the team is small and async.
 
 See [how-to-contribute/](../how-to-contribute/) for the development workflow. The short version: fork, branch, run `uv sync --extra dev`, run `uv run pytest tests/ -v` and `uv run ruff check app/` before pushing, open a PR against `main`.
