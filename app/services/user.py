@@ -198,6 +198,37 @@ async def _supabase_confirms_email(
     return result.first() is not None
 
 
+async def _may_link_phone(db: AsyncSession, supabase_user_id: str, phone: str) -> bool:
+    """False when another account holds ``phone`` and Supabase has not confirmed it here.
+
+    An access token carries the phone but not whether it is confirmed, so ``auth.users``
+    decides. Database errors propagate, as for the email.
+    """
+    held_by_another = await db.scalar(
+        select(User.id).where(_same_phone(phone), User.supabase_user_id != supabase_user_id).limit(1)
+    )
+    if held_by_another is None:
+        return True
+    if not is_valid_uuid(supabase_user_id):
+        return False
+    result = await db.execute(
+        text(
+            "SELECT 1 FROM auth.users "
+            "WHERE id = :uid AND phone = ANY(:phones) "
+            "AND phone_confirmed_at IS NOT NULL LIMIT 1"
+        ),
+        {"uid": supabase_user_id, "phones": _phone_spellings(phone)},
+    )
+    if result.first() is not None:
+        return True
+    logger.warning(
+        "Not linking Supabase user %s to user %s: the phone is not confirmed",
+        supabase_user_id,
+        held_by_another,
+    )
+    return False
+
+
 async def _linkable_user_by_email(db: AsyncSession, email: str) -> User | None:
     """The local row that holds ``email``, when Supabase still confirms it for that row.
 
@@ -280,7 +311,8 @@ async def get_or_create_user_from_supabase(
       1. Find by ``supabase_user_id`` → upgrade verification flags if needed, return.
       2. Fallback dedup by VERIFIED email only (only when the incoming token's
          ``email_confirmed_at`` is set, and only when Supabase confirms the stored
-         address for its row), then by ``phone``.
+         address for its row), then by ``phone``. A phone that another account
+         holds is used only when Supabase confirms it for this identity.
       3. No match → create a new user.
 
     Legacy duplicate handling: if a local row is found by email/phone whose
@@ -307,6 +339,7 @@ async def get_or_create_user_from_supabase(
         # user with an unconfirmed email would otherwise have that unconfirmed
         # email persisted into the unique email column — which we must avoid.
         email_confirmed = supabase_user_data.get("email_confirmed_at") is not None
+        phone_confirmed = supabase_user_data.get("phone_confirmed_at") is not None
 
         inactive_user = None
 
@@ -359,6 +392,9 @@ async def get_or_create_user_from_supabase(
             )
             logger.debug("User already exists with ID %s", user.id)
             return user
+
+        if phone and not phone_confirmed and not await _may_link_phone(db, supabase_id, phone):
+            phone = None
 
         if user and not user.is_active:
             # Found an inactive duplicate — skip it so we can find the active
@@ -495,7 +531,11 @@ async def get_or_create_user_from_supabase(
             reconciled = await get_user_by_supabase_id(db, supabase_id)
             if not reconciled and email and email_confirmed:
                 reconciled = await _linkable_user_by_email(db, email)
-            if not reconciled and phone:
+            if (
+                not reconciled
+                and phone
+                and (phone_confirmed or await _may_link_phone(db, supabase_id, phone))
+            ):
                 reconciled = await get_user_by_phone(db, phone)
             if not reconciled:
                 raise

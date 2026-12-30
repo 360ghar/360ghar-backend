@@ -260,6 +260,7 @@ class TestGetOrCreateUserFromSupabase:
         supabase_data = {
             "id": new_supabase_id,
             "phone": "+919444555666",
+            "phone_confirmed_at": "2025-01-01T00:00:00Z",
             "email": "existing@example.com",
             "email_verified": True,
             "user_metadata": {},
@@ -514,6 +515,7 @@ class TestEmailLinkedIdentity:
             "email": "b@example.com",
             # Phone collides with user A — backfill onto B would violate unique.
             "phone": owner_phone,
+            "phone_confirmed_at": "2025-01-01T00:00:00Z",
             "email_verified": True,
             "email_confirmed_at": "2025-01-01T00:00:00Z",
             "user_metadata": {},
@@ -554,6 +556,7 @@ class TestEmailLinkedIdentity:
             "email": None,
             "phone": "+919000000020",
             "phone_verified": True,
+            "phone_confirmed_at": "2025-01-01T00:00:00Z",
             "user_metadata": {},
         }
 

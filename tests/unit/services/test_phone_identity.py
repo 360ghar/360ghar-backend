@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from hypothesis import given
 from hypothesis import strategies as st
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import SupabaseClientManager
 from app.models.users import User
 from app.services import user as user_service
 from app.services.user import (
@@ -97,6 +103,7 @@ async def test_a_deactivated_duplicate_hands_its_login_to_the_active_account(
         {
             "id": "login",
             "phone": f"91{INDIAN}",
+            "phone_confirmed_at": "2026-01-01T00:00:00Z",
             "email": "a@example.com",
             "email_confirmed_at": None if stored else "2026-01-01T00:00:00Z",
         },
@@ -104,6 +111,71 @@ async def test_a_deactivated_duplicate_hands_its_login_to_the_active_account(
     assert found.id == active.id
     assert active.supabase_user_id == "login"
     assert old.supabase_user_id == f"__migrated__{old.id}"
+
+
+# The claims that Supabase puts in an access token. None of them says that the phone is
+# confirmed, and "phone" is in ``providers`` as soon as the account has a phone.
+def _token(sid: str, phone: str, providers: list[str]) -> dict[str, Any]:
+    return {
+        "sub": sid,
+        "role": "authenticated",
+        "aal": "aal1",
+        "amr": [{"method": "password", "timestamp": 1767225600}],
+        "email": "visitor@example.com",
+        "phone": phone,
+        "app_metadata": {"provider": providers[0], "providers": providers},
+        "user_metadata": {"email_verified": True, "phone_verified": True},
+    }
+
+
+@pytest_asyncio.fixture
+async def auth_users(db_session: AsyncSession) -> AsyncSession:
+    """The part of Supabase's own table that the service reads, gone after the test."""
+    await db_session.execute(text("CREATE SCHEMA IF NOT EXISTS auth"))
+    await db_session.execute(
+        text(
+            "CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, email_confirmed_at "
+            "timestamptz, phone text, phone_confirmed_at timestamptz)"
+        )
+    )
+    return db_session
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deactivated_first", [False, True])
+@pytest.mark.parametrize("providers", [["email"], ["email", "phone"], ["phone"]])
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_only_a_confirmed_phone_links_a_login_to_a_stored_account(
+    auth_users: AsyncSession, confirmed: bool, providers: list[str], deactivated_first: bool
+) -> None:
+    sid = str(uuid4())
+    owner = await _user(auth_users, f"+91{INDIAN}")
+    if deactivated_first:
+        await _user(auth_users, "old-row", sid=sid, active=False)
+    await auth_users.execute(
+        text("INSERT INTO auth.users (id, phone, phone_confirmed_at) VALUES (:id, :phone, :at)"),
+        {"id": sid, "phone": f"91{INDIAN}", "at": datetime.now(UTC) if confirmed else None},
+    )
+    data = SupabaseClientManager()._claims_to_user_dict("", _token(sid, f"91{INDIAN}", providers))
+    assert data is not None
+
+    login = await get_or_create_user_from_supabase(auth_users, data)
+
+    assert (login.id == owner.id) is confirmed
+    assert login.supabase_user_id == sid
+    assert owner.supabase_user_id == (sid if confirmed else "owner")
+    assert owner.phone == f"+91{INDIAN}"
+    # The next request of the same login finds the same account.
+    assert (await get_or_create_user_from_supabase(auth_users, data)).id == login.id
+
+
+@pytest.mark.asyncio
+async def test_a_first_login_keeps_a_phone_that_nobody_holds(db_session: AsyncSession) -> None:
+    """No account can be taken over, so ``auth.users`` is not read (it is not here)."""
+    login = await get_or_create_user_from_supabase(
+        db_session, {"id": str(uuid4()), "phone": f"91{INDIAN}"}
+    )
+    assert login.phone == f"91{INDIAN}"
 
 
 numbers = st.from_regex(r"[1-9][0-9]{6,14}", fullmatch=True)
