@@ -337,8 +337,8 @@ class Settings(BaseSettings):
     # Longest wait between two checks for the ai_jobs queue columns at start.
     WORKER_SCHEMA_WAIT_MAX_S: float = Field(default=60, gt=0)
     # Retry backoff: min(JOB_RETRY_BASE_S × 2^(attempts − 1), JOB_RETRY_MAX_S).
-    JOB_RETRY_BASE_S: int = Field(default=30, ge=0)
-    JOB_RETRY_MAX_S: int = Field(default=900, ge=0)
+    JOB_RETRY_BASE_S: int = Field(default=30, gt=0)
+    JOB_RETRY_MAX_S: int = Field(default=900, gt=0)
     # Recovery fails a legacy row (payload NULL) that did not change for this time.
     JOB_STALE_PROCESSING_S: int = Field(default=900, ge=0)
 

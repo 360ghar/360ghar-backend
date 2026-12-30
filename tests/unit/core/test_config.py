@@ -302,6 +302,22 @@ class TestSettings:
             assert settings.VECTOR_SYNC_BATCH_SIZE == 500
             assert settings.VECTOR_SYNC_MAX_RETRIES == 3
 
+    @pytest.mark.parametrize("name", ["JOB_RETRY_BASE_S", "JOB_RETRY_MAX_S"])
+    @pytest.mark.parametrize("value", [0, -1])
+    def test_a_job_retry_wait_must_be_above_zero(self, name: str, value: int):
+        """A wait of zero makes a failing job use up its attempts at once."""
+        from app.core.config import Settings
+
+        with pytest.raises(ValidationError, match=name):
+            Settings(
+                _env_file=None,
+                DATABASE_URL="postgresql://localhost/db",
+                SUPABASE_URL="https://test.supabase.co",
+                SUPABASE_PUBLISHABLE_KEY="sb_publishable_test",
+                SUPABASE_SECRET_KEY="test_secret",
+                **{name: value},
+            )
+
     def test_vastu_default_provider(self):
         """Test Vastu analyzer default provider setting."""
         with patch.dict(os.environ, {
