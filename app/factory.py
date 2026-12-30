@@ -29,7 +29,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     {"name": "properties", "description": "Property listings: create, search, recommend, update, delete."},
     {"name": "visits", "description": "Property visit scheduling, reschedule, cancel, and completion."},
     {"name": "bookings", "description": "Short-stay bookings: availability, pricing, payment, reviews."},
-    {"name": "swipes", "description": "Tinder-style property swipes, history, and statistics."},
+    {"name": "swipes", "description": "Tinder-style property swipes and history."},
     {"name": "agents", "description": "Real-estate agent discovery, assignment, and workload stats."},
     {"name": "amenities", "description": "Property amenity catalog lookup."},
     {"name": "upload", "description": "File uploads, presigned URLs, and media library management."},

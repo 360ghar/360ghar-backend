@@ -926,7 +926,7 @@ The MCP servers are compatible with the OpenAI Apps SDK and the MCP Apps standar
 - Any new flatmates or social feature (models, schemas, endpoints, services)
 - Any new notification type registered in `NOTIFICATION_TYPES`
 - Any new AI provider or vision model constant added to `app/core/constants/`
-- Any new SSE event type or subscription (emit/subscribe change)
+- Any new SSE event type of the agent chat
 - Any new infrastructure module or lifespan change (startup/shutdown wiring)
 - Any new or modified seed data (generators, loaders, clear script)
 - Any new storage bucket, StorageFolder enum value, or storage path convention
@@ -941,7 +941,7 @@ The MCP servers are compatible with the OpenAI Apps SDK and the MCP Apps standar
 - New flatmates or social feature
 - New notification type (must be added to `NOTIFICATION_TYPES` in `notification_config.py`)
 - New AI provider or vision model
-- New SSE event type or subscription
+- New SSE event type of the agent chat
 - New infrastructure module or lifespan change
 - New MCP tool_ops shared function
 - New or modified seed data (generators, loaders, clear script)

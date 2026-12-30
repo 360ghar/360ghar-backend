@@ -160,8 +160,6 @@ All endpoints are prefixed with `/api/v1`.
 
 ### 🧑‍💼 Agents (`/agents`)
 - `GET /assigned/`: Get user's assigned agent
-- `POST /assign/`: Assign agent to user (auto-assigns if no agent specified)
-- `GET /available/`: List available agents
 - `GET /{agent_id}/`: Get agent details
 - `GET /{agent_id}/stats/`: Get agent performance statistics
 

@@ -32,7 +32,7 @@ This is the key design decision. A bad token returns 401. A Supabase outage retu
 
 ## Phone-first identity
 
-Phone is the primary identifier for Indian users. The `User` model has a unique `phone` column with a partial unique index. The user service's `get_user_by_phone` tries an exact match first, then falls back to a normalized last-10-digits match (handling `+91`, `0091`, and bare-digit formats). Email is a secondary identity-linking key with its own partial unique index `uq_users_email` (unique only when not null).
+Phone is the primary identifier for Indian users. The `User` model has a unique `phone` column with a partial unique index. The user service's `get_user_by_phone` tries an exact match first, then the other spellings of the same number (`+91`, `0091`, bare digits). Email is a secondary identity-linking key with its own partial unique index `uq_users_email` (unique only when not null).
 
 `last_auth_method` and `last_auth_method_at` on the `User` model mirror the client login state machine. The column is stored as a `String` with a DB-level `CHECK` constraint and typed via the `AuthMethod` enum. Google OAuth client IDs (`GOOGLE_WEB_CLIENT_ID`, `GOOGLE_IOS_CLIENT_ID`, `GOOGLE_ANDROID_CLIENT_ID`) are surfaced to clients via `GET /api/v1/auth/config` so mobile and web clients can render the right sign-in buttons.
 

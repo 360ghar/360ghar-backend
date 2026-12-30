@@ -8,7 +8,7 @@ Active contributors: Saksham, Ravi
 
 The primary auth path is documented in [api/authentication.md](api/authentication.md). In summary: clients authenticate with Supabase Auth via the Supabase SDK, receive an access token, and send it as `Authorization: Bearer <token>`. The backend verifies the JWT signature locally against the cached Supabase JWKS (1-hour TTL, on-demand refresh on `kid` miss), checks `iss`, `aud`, and `exp`, and syncs the Supabase user into a local `User` row. A short-TTL positive cache (60s, max 5000 entries) keyed by token hash avoids re-verifying identical tokens. Transient network errors are retried twice with a 0.3s flat wait before being classified as `PROVIDER_UNREACHABLE`.
 
-Phone is the primary identifier for Indian users. The `User.phone` column has a unique index, with a normalized last-10-digits fallback in `get_user_by_phone` to handle `+91`, `0091`, and bare-digit formats. Email is a secondary identity-linking key with a partial unique index `uq_users_email`.
+Phone is the primary identifier for Indian users. The `User.phone` column has a unique index, and `get_user_by_phone` also finds the other spellings of the same number (`+91`, `0091`, bare digits). Email is a secondary identity-linking key with a partial unique index `uq_users_email`.
 
 ## Role-based access control
 

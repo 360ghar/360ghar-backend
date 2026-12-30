@@ -1,11 +1,10 @@
 """
-Queued tour AI jobs and apply-suggestion functions for tour AI operations.
+Queued tour AI jobs.
 
 The public functions (``optimize_tour``,
 ``spatial_connect_existing_tour``) enqueue an ``ai_jobs`` row. The worker
 process runs the matching ``_run_x`` runner (``app/services/tour_ai/handlers.py``)
-with the row payload. The file also has the functions that apply AI suggestions
-to scenes and hotspots.
+with the row payload.
 """
 
 from __future__ import annotations
@@ -42,11 +41,6 @@ from .jobs import (
 from .spatial import analyze_and_build_scenes, graph_summary
 
 logger = get_logger(__name__)
-
-
-# ====================
-# Apply Suggestions
-# ====================
 
 
 # ====================

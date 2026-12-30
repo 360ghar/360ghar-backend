@@ -779,8 +779,7 @@ async def analyze_and_build_scenes(
 
     Returns the intermediate graph scenes (each retains its original ``key`` from
     the input and carries placed ``hotspots`` referencing plan scene ids). The DB
-    wiring uses ``key`` to map plan ids back to real Scene rows; the CLI passes the
-    result to :func:`scenes_to_tour_plan`.
+    wiring uses ``key`` to map plan ids back to real Scene rows.
 
     Args:
         panoramas: list of {key, image_base64, mime_type, image_url, filename_hint?}

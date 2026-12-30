@@ -1197,7 +1197,7 @@ scene (`image_url != ""`) or at least one `ready` world. Otherwise it gives
   The URL must be `https` with a host, at most 500 characters. A URL that
   names another tour's storage prefix or Cloudinary folder gives 422
   `WORLD_URL_NOT_ALLOWED`. A tour has at most 50 worlds (409
-  `WORLD_LIMIT_REACHED`). A delete cancels a running build job first. The
+  `WORLD_LIMIT_REACHED`). No route deletes a single world. The
   owner tour detail lists every world; the public tour response lists only
   `ready` worlds (`PublicTourWorld`, no `job_id`).
 - **Plan model.** `PUT` stores a `PlanModelData` plan
