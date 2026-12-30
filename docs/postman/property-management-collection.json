@@ -962,7 +962,7 @@
                 "renew"
               ]
             },
-            "description": "Renews a lease by creating a new lease record.\n\nIf `make_active=true`, it becomes the active lease and updates property pointers.\n\nThis request overwrites `pm_lease_id` to the new lease id."
+            "description": "Renews a lease by creating a new lease record.\n\nIf `make_active=true`, it becomes the active lease and updates property pointers. This is a 400 while the old lease runs and `start_date` is in the future.\n\nThis request overwrites `pm_lease_id` to the new lease id."
           },
           "response": []
         },

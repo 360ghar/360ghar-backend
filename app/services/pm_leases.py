@@ -399,7 +399,8 @@ async def _make_active(db: AsyncSession, lease: Lease, *, renews: Lease | None =
     """Start a draft lease and retire the lease it renews, in one step.
 
     ``renews`` is the current lease of the same tenant when the caller does not name it.
-    Another tenant's current lease is never retired: the draft is refused.
+    Another tenant's current lease is never retired: the draft is refused. So is a draft that
+    starts later: neither lease could be billed for the time until then.
     """
     await end_past_leases(db, today=business_today(), property_id=lease.property_id)
     occupying = (
@@ -418,6 +419,11 @@ async def _make_active(db: AsyncSession, lease: Lease, *, renews: Lease | None =
 
     # Retire the old lease before the new one can be active: the unique active-lease index.
     if renews is not None:
+        if lease.start_date > business_today():
+            raise BadRequestException(
+                detail="The current lease still runs. "
+                f"The new lease can be made active from {lease.start_date.isoformat()}."
+            )
         renews.status = LeaseStatus.renewed
         await db.flush()
     try:

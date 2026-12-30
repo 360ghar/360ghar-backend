@@ -131,7 +131,7 @@ async def test_a_renewal_retires_the_old_lease_only_when_the_new_one_starts(db_s
     today = business_today()
     terms = {
         "actor": owner,
-        "start_date": today + timedelta(days=301),
+        "start_date": today,
         "end_date": today + timedelta(days=600),
     }
     for tenant, details, make_active in (
@@ -151,6 +151,47 @@ async def test_a_renewal_retires_the_old_lease_only_when_the_new_one_starts(db_s
         await db_session.refresh(prop)
         assert (old.status, new.status) == (LeaseStatus.renewed, LeaseStatus.active)
         assert (prop.current_lease_id, prop.current_tenant_id) == (new.id, new.tenant_user_id)
+
+
+async def test_a_renewal_does_not_replace_a_running_lease_before_it_starts(db_session):
+    """Whatever the dates, the months until the new start stay billable on the old lease."""
+    owner, tenant = await _user(db_session, name="Owner"), await _user(db_session, name="Tenant")
+    today = business_today()
+    for start in (-30, 0, 1, 90, 301):
+        for old_end in (-1, 0, 89, 300):
+            for make_active in (False, True):
+                case = (start, old_end, make_active)
+                if make_active and old_end < 0:
+                    continue  # an ended lease cannot be renewed
+                prop = await _property(db_session, owner)
+                old = await _lease(
+                    db_session, owner, prop, tenant, end_date=today + timedelta(days=old_end)
+                )
+                prop.current_lease_id = old.id
+                dates = {
+                    "start_date": today + timedelta(days=start),
+                    "end_date": today + timedelta(days=600),
+                }
+                draft = await _lease(
+                    db_session, owner, prop, tenant, status=LeaseStatus.draft, **dates
+                )
+                if make_active:
+                    step = renew_lease(
+                        db_session, actor=owner, lease_id=old.id, make_active=True, **dates
+                    )
+                else:
+                    step = activate_lease(db_session, actor=owner, lease_id=draft.id)
+                if start > 0 and old_end >= 0:
+                    with pytest.raises(BadRequestException, match="still runs"):
+                        await step
+                    current = old
+                else:
+                    current = await step
+                await db_session.refresh(old)
+                await db_session.refresh(prop)
+                assert (old.status == LeaseStatus.active) == (current is old), case
+                assert current.status == LeaseStatus.active, case
+                assert prop.current_lease_id == current.id, case
 
 
 async def test_activating_every_status_against_every_current_lease(db_session):

@@ -472,8 +472,10 @@ Body: {
   "make_active": true
 }
 # Without make_active the new lease is a draft and the old lease stays active.
+# make_active is a 400 while the old lease runs and start_date is in the future.
 
 # Make a draft lease active. The old lease of the same tenant becomes "renewed".
+# While that lease runs, this is a 400 before the start_date of the draft.
 POST /api/v1/pm/leases/{lease_id}/activate
 
 # Terminate lease

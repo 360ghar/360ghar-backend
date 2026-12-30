@@ -74,7 +74,7 @@ async def test_renew_is_refused_while_another_lease_occupies_the_property(db_ses
     await conn.exec_driver_sql("DROP INDEX uq_leases_property_active")
     await _lease(db_session, owner, prop, None)
 
-    with pytest.raises(BadRequestException):
+    with pytest.raises(BadRequestException, match="another active lease"):
         await renew_lease(
             db_session,
             actor=owner,  # type: ignore[arg-type]

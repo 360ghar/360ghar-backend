@@ -3365,6 +3365,9 @@ export interface paths {
         /**
          * Renew lease
          * @description Renew lease. The old lease is retired when the new one becomes active, not before.
+         *
+         *     `make_active` is a 400 while the old lease runs and the new one starts later: renew without
+         *     it, and activate the draft from its start date on.
          */
         post: operations["renew_api_v1_pm_leases__lease_id__renew_post"];
         delete?: never;
@@ -3387,7 +3390,8 @@ export interface paths {
          * @description Make a draft lease active.
          *
          *     A current lease of the same tenant on the property becomes `renewed`. A current lease of
-         *     another tenant is a 400. An active lease is returned unchanged.
+         *     another tenant is a 400, and so is a draft that starts later while a lease still runs.
+         *     An active lease is returned unchanged.
          */
         post: operations["activate_api_v1_pm_leases__lease_id__activate_post"];
         delete?: never;

@@ -102,7 +102,7 @@ async def test_tenant_cannot_renew_a_lease_owner_can(test_app, db_session):
     prop = await _property(db_session, owner)
     lease = await _lease(db_session, owner, prop, tenant)
     body = {
-        "start_date": "2088-01-01",
+        "start_date": "2026-06-01",
         "end_date": "2088-12-31",
         "make_active": True,
     }

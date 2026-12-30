@@ -306,7 +306,7 @@ async def test_renew_maps_a_concurrent_occupying_lease_to_400(db_session):
                     db_session,
                     actor=owner,
                     lease_id=old.id,
-                    start_date=date(2088, 1, 1),
+                    start_date=date(2026, 6, 1),
                     end_date=date(2089, 1, 1),
                     make_active=True,
                 )

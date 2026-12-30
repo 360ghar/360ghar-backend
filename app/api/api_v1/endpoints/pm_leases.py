@@ -177,7 +177,11 @@ async def renew(
     current_user: UserSchema = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Renew lease. The old lease is retired when the new one becomes active, not before."""
+    """Renew lease. The old lease is retired when the new one becomes active, not before.
+
+    `make_active` is a 400 while the old lease runs and the new one starts later: renew without
+    it, and activate the draft from its start date on.
+    """
     lease = await renew_lease(
         db,
         actor=current_user,
@@ -200,7 +204,8 @@ async def activate(
     """Make a draft lease active.
 
     A current lease of the same tenant on the property becomes `renewed`. A current lease of
-    another tenant is a 400. An active lease is returned unchanged.
+    another tenant is a 400, and so is a draft that starts later while a lease still runs.
+    An active lease is returned unchanged.
     """
     lease = await activate_lease(db, actor=current_user, lease_id=lease_id)
     return LeaseSchema.model_validate(lease)
