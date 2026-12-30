@@ -366,6 +366,11 @@ class DailyPerplexityBlogPublisher:
         return model_class(
             settings.AUTO_BLOG_MODEL,
             provider=self._get_provider(),
+            # Perplexity takes the system message first, then only alternating user and assistant.
+            profile={
+                "supports_inline_system_prompts": False,
+                "default_framing_announcement": "never",
+            },
         )
 
     def _get_provider(self) -> Any:

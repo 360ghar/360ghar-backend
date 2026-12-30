@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock
 
+import httpx2
 import pytest
+from pydantic_ai.providers.openai import OpenAIProvider
 from sqlalchemy import select
 
 from app.config import settings
@@ -354,3 +357,50 @@ class TestDailyPerplexityBlogPublisher:
         assert stats["skipped_count"] == 1
         result = await db_session.execute(select(BlogPost).where(BlogPost.title == "Good story post"))
         assert result.scalar_one().active is True
+
+
+async def test_discovery_reads_perplexity_citations_and_corrects_an_invalid_answer() -> None:
+    """The transport is faked; Pydantic AI and the Perplexity model class run."""
+    story = {
+        "title": "Metro line opens",
+        "summary": "A new metro line opened in Gurugram.",
+        "source_name": "News",
+        "source_url": "https://news.example/metro",
+        "publication_date": "12/30/2026",
+        "why_new": "It opened this morning.",
+    }
+    answers = [{"items": 3}, {"items": [story]}]
+    bodies: list[dict] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        message = {"role": "assistant", "content": json.dumps(answers.pop(0))}
+        return httpx2.Response(
+            200,
+            json={
+                "id": "c",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "sonar-pro",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+                "citations": ["https://a.example/1", " https://a.example/2 "],
+            },
+        )
+
+    publisher = DailyPerplexityBlogPublisher()
+    publisher._provider = OpenAIProvider(
+        api_key="test",
+        base_url="https://perplexity.test",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+
+    items = await publisher._discover_stories(
+        recent_posts=[], today_label="12/30/2026", max_items=2
+    )
+
+    assert [item.citations for item in items] == [["https://a.example/1", "https://a.example/2"]]
+    assert bodies[0]["return_citations"] is True
+    assert bodies[0]["response_format"]["type"] == "json_schema"
+    # Perplexity answers 400 unless user and assistant alternate after the system message.
+    assert [m["role"] for m in bodies[1]["messages"]] == ["system", "user", "assistant", "user"]
+    assert "valid array" in bodies[1]["messages"][-1]["content"]

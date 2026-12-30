@@ -34,11 +34,11 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
-    RetryPromptPart,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
+    is_retry,
 )
 from pydantic_ai.models import Model
 from pydantic_ai.models.openai import OpenAIChatModel
@@ -317,7 +317,10 @@ class PydanticAIAgentService:
     def _create_model(self) -> Model:
         """Create the Agnes chat model on the shared client."""
         return OpenAIChatModel(
-            self.model_name, provider=OpenAIProvider(openai_client=_agnes_client())
+            self.model_name,
+            provider=OpenAIProvider(openai_client=_agnes_client()),
+            # Many OpenAI-compatible servers refuse a system message after the first user turn.
+            profile={"supports_inline_system_prompts": False},
         )
 
     def _build_agent(
@@ -374,7 +377,7 @@ class PydanticAIAgentService:
 
                     elif Agent.is_call_tools_node(node):
                         async with node.stream(run.ctx) as handle_stream:
-                            async for event in handle_stream:  # type: ignore[assignment]
+                            async for event in handle_stream:
                                 if isinstance(event, FunctionToolCallEvent):
                                     call_id = (
                                         event.part.tool_call_id or f"tc_{uuid.uuid4().hex[:8]}"
@@ -387,18 +390,18 @@ class PydanticAIAgentService:
                                     )
                                 elif isinstance(event, FunctionToolResultEvent):
                                     call_id = event.tool_call_id or "unknown"
-                                    result_part = event.result
-                                    is_retry = isinstance(result_part, RetryPromptPart)
+                                    result_part = event.part
+                                    retried = is_retry(result_part)
                                     result_content = getattr(result_part, "content", "")
                                     tool_name = getattr(result_part, "tool_name", None) or "unknown"
-                                    if is_retry:
+                                    if retried:
                                         # The summary is cut short, so the full text goes to the log.
                                         logger.warning(
                                             "Tool %s returned a retry prompt: %s",
                                             tool_name,
                                             result_content,
                                         )
-                                    failed = is_retry or _is_error_result(result_content)
+                                    failed = retried or _is_error_result(result_content)
                                     yield ToolCallEndFrame(
                                         data=ToolCallEndData(
                                             call_id=call_id,
