@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
@@ -11,6 +12,7 @@ from sqlalchemy import text
 from app.vector import sync
 from app.vector.store import release_advisory_lock
 from tests.fixtures.factories import PropertyFactory
+from tests.integration.test_statement_counts import recorded_statements
 
 
 def _vector_for(title: str) -> list[float]:
@@ -110,6 +112,24 @@ async def test_rows_that_share_a_timestamp_across_a_batch_edge_are_all_embedded(
     await sync.run_property_vector_sync()
 
     assert sorted(await _stored(db)) == sorted(ids)
+
+
+@pytest.mark.asyncio
+async def test_stored_hashes_are_read_together(vector_db, test_user):
+    db = vector_db
+    counts = {}
+    for day, title in enumerate("ABC", start=1):
+        listing = await PropertyFactory.create(db, owner=test_user, title=title)
+        listing.updated_at = datetime(2090, 1, day, tzinfo=UTC)
+        await db.commit()
+        changed = await sync._fetch_changed_properties(db, None, 10)
+        with recorded_statements(db) as statements:
+            *_, need_embed = await sync._prepare_batch(db, changed)
+        counts[len(changed)] = len(statements)
+        # Every row but the new one is stored with the hash it still has.
+        assert need_embed.count(True) == 1
+        await sync.run_property_vector_sync()
+    assert counts == {1: 2, 2: 2, 3: 2}
 
 
 @pytest.mark.asyncio

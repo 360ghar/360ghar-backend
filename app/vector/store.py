@@ -16,13 +16,13 @@ def compute_text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-async def get_existing_hash(db: AsyncSession, property_id: int) -> str | None:
+async def get_existing_hashes(db: AsyncSession, property_ids: list[int]) -> dict[int, str]:
     q = text(
-        "SELECT emb_text_hash FROM public.property_embeddings WHERE property_id = :pid"
+        "SELECT property_id, emb_text_hash FROM public.property_embeddings"
+        " WHERE property_id = ANY(:pids)"
     )
-    res = await db.execute(q, {"pid": property_id})
-    row = res.first()
-    return row[0] if row else None
+    res = await db.execute(q, {"pids": property_ids})
+    return {row.property_id: row.emb_text_hash for row in res}
 
 
 def _vector_literal(vec: list[float]) -> str:

@@ -17,7 +17,7 @@ from .embedding_client import embed
 from .store import (
     acquire_advisory_lock,
     compute_text_hash,
-    get_existing_hash,
+    get_existing_hashes,
     read_watermark,
     release_advisory_lock,
     upsert_embedding,
@@ -87,6 +87,7 @@ async def _prepare_batch(db: AsyncSession, props: list[dict[str, Any]]) -> tuple
         return [], [], [], []
     pids = [int(p["id"]) for p in props]
     amenity_map, _ = await _fetch_amenities_and_tags(db, pids)
+    existing = await get_existing_hashes(db, pids)
 
     texts: list[str] = []
     metas: list[dict[str, Any]] = []
@@ -105,8 +106,7 @@ async def _prepare_batch(db: AsyncSession, props: list[dict[str, Any]]) -> tuple
         meta = build_metadata(p, amenities, tag_list)
         # Include the model name so a model swap invalidates existing hashes and forces a re-embed.
         h = compute_text_hash(f"{text}\0{settings.GEMINI_EMBED_MODEL}")
-        existing = await get_existing_hash(db, pid)
-        need_embed = (existing != h)
+        need_embed = existing.get(pid) != h
         texts.append(text)
         metas.append(meta)
         hashes.append(h)
