@@ -204,6 +204,7 @@
   "/api/v1/pm/inspections/{inspection_id}/sign",
   "/api/v1/pm/leases",
   "/api/v1/pm/leases/{lease_id}",
+  "/api/v1/pm/leases/{lease_id}/activate",
   "/api/v1/pm/leases/{lease_id}/renew",
   "/api/v1/pm/leases/{lease_id}/terminate",
   "/api/v1/pm/leases/{lease_id}/upload-signed",
