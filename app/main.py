@@ -49,6 +49,7 @@ def _scrub_sentry_credentials(event, hint):
     request = event.get("request") or {}
     headers = request.get("headers")
     sensitive = any(path in str(request.get("url", "")) for path in ("/street-view", "/tours-host/", "/custom-domains/"))
+    mcp_tool = "mcp.tool" in (event.get("tags") or {})
     if isinstance(headers, dict):
         for name in list(headers):
             normalized = name.lower()
@@ -59,9 +60,14 @@ def _scrub_sentry_credentials(event, hint):
     if sensitive:
         # The Google upload URL is a short-lived capability. Trace spans and
         # breadcrumbs can also contain provider URL parameters and frame locals.
-        event.pop("breadcrumbs", None)
         event.pop("spans", None)
+    if sensitive or mcp_tool:
+        event.pop("breadcrumbs", None)
         for entry in (event.get("exception") or {}).get("values") or []:
+            if mcp_tool:
+                # What the caller sent is in the text too, such as the values of a SQL
+                # statement. The log keeps the full text.
+                entry.pop("value", None)
             for frame in (entry.get("stacktrace") or {}).get("frames") or []:
                 frame.pop("vars", None)
     return event

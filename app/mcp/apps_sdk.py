@@ -21,7 +21,7 @@ from fastmcp.tools import ToolResult
 from fastmcp.utilities.versions import VersionSpec
 
 from app.core.logging import get_logger
-from app.mcp.errors import mcp_exception_payload
+from app.mcp.errors import mcp_exception_payload, report_mcp_exception
 
 logger = get_logger(__name__)
 
@@ -275,8 +275,11 @@ class AppsSDKFastMCP(FastMCP):
                 result_meta={"mcp/www_authenticate": [exc.www_authenticate]},
                 is_error=True,
             )
-        except (NotFoundError, ToolError, ValidationError):
+        except (NotFoundError, ToolError, ValidationError) as exc:
             # Tool errors and wrong arguments: the caller reads the text and corrects the call.
+            if isinstance(exc, ToolError) and exc.__cause__ is not None:
+                # Not one of ours: FastMCP hid and logged an exception that left the tool.
+                report_mcp_exception(exc.__cause__, tool_name=name)
             raise
         except Exception as exc:  # pragma: no cover - defensive fallback
             payload = mcp_exception_payload(exc, logger=logger, tool_name=name)

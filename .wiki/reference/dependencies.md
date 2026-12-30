@@ -65,7 +65,7 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 
 ### Observability
 
-- `sentry-sdk[fastapi]>=2.58.0` - error tracking and performance monitoring
+- `sentry-sdk[fastapi]>=2.64.0,<3` - error tracking and performance monitoring
 
 ### Scheduling
 

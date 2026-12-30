@@ -1,10 +1,13 @@
-"""What a client reads when a tool fails, for every registered tool."""
+"""What a client reads and what Sentry receives when a tool fails, for every registered tool."""
 
+import json
 import sys
 
 import pytest
+import sentry_sdk
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from sentry_sdk.transport import Transport
 
 from app.core.exceptions import ConflictException
 from app.mcp.admin import admin_mcp
@@ -46,22 +49,55 @@ def database_raises(monkeypatch):
     return raised
 
 
+@pytest.fixture
+def sentry_events():
+    """Events as they leave the filter of the app, for code that runs inside the test."""
+    from app.main import _sentry_before_send
+
+    events = []
+
+    class Kept(Transport):
+        def capture_envelope(self, envelope):
+            events.append(envelope.get_event())
+
+    client = sentry_sdk.Client(
+        dsn="http://key@127.0.0.1:9/1",
+        transport=Kept,
+        default_integrations=False,
+        auto_enabling_integrations=False,
+        before_send=_sentry_before_send,
+    )
+    scope = sentry_sdk.get_global_scope()
+    before = scope.client
+    scope.set_client(client)
+    yield events
+    scope.set_client(before)
+
+
 @pytest.mark.parametrize("server", [user_mcp, admin_mcp], ids=["user", "admin"])
-async def test_no_tool_shows_the_text_of_an_unexpected_exception(server, database_raises):
+async def test_an_unexpected_exception_is_reported_once_and_never_shown(
+    server, database_raises, sentry_events
+):
     async with Client(server) as client:
         for tool in await client.list_tools():
             result = await client.call_tool(tool.name, _arguments(tool), raise_on_error=False)
             assert result.structured_content["error"], tool.name
             assert SECRET not in str(result.content) + str(result.structured_content), tool.name
+            assert [event["tags"] for event in sentry_events] == [{"mcp.tool": tool.name}]
+            assert SECRET not in json.dumps(sentry_events), tool.name
+            sentry_events.clear()
 
 
 @pytest.mark.parametrize("server", [user_mcp, admin_mcp], ids=["user", "admin"])
-async def test_every_tool_shows_the_text_of_a_domain_error(server, database_raises):
+async def test_every_tool_shows_the_text_of_a_domain_error(
+    server, database_raises, sentry_events
+):
     database_raises[0] = ConflictException(detail="The slot is taken.")
     async with Client(server) as client:
         for tool in await client.list_tools():
             result = await client.call_tool(tool.name, _arguments(tool), raise_on_error=False)
             assert "The slot is taken." in str(result.structured_content), tool.name
+    assert sentry_events == []
 
 
 @pytest.fixture
@@ -69,7 +105,7 @@ def server():
     server = AppsSDKFastMCP("tool-failures")
 
     @server.tool("crash")
-    async def crash(count: int = 1):
+    async def crash(count: int = 1, note: str = ""):
         raise RuntimeError(SECRET)
 
     @server.tool("refuse")
@@ -111,3 +147,22 @@ async def test_an_unknown_tool_is_named_to_the_caller(server):
         result = await client.call_tool("nope", {}, raise_on_error=False)
     assert result.is_error
     assert result.content[0].text == "Unknown tool: 'nope'"
+
+
+async def test_only_an_unexpected_exception_reaches_sentry_and_without_the_arguments(
+    server, sentry_events
+):
+    note = "call me at " + "0" * 10
+    async with Client(server) as client:
+        await client.call_tool("refuse", {}, raise_on_error=False)
+        await client.call_tool("nope", {}, raise_on_error=False)
+        await client.call_tool("crash", {"count": "many"}, raise_on_error=False)
+        assert sentry_events == []
+
+        sentry_sdk.add_breadcrumb(message=note)
+        await client.call_tool("crash", {"note": note}, raise_on_error=False)
+    assert [event["tags"] for event in sentry_events] == [{"mcp.tool": "crash"}]
+    assert sentry_events[0]["exception"]["values"][-1]["type"] == "RuntimeError"
+    body = json.dumps(sentry_events)
+    assert note not in body
+    assert SECRET not in body

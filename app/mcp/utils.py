@@ -42,20 +42,11 @@ async def get_db():
     background pool avoids competing with HTTP API requests for the
     limited main pool connections.
     """
-    import sentry_sdk
-
     async with AsyncSessionLocalBG() as db:
         try:
             yield db
         except Exception as e:
             logger.error("MCP database session error: %s", e)
-            sentry_sdk.set_context(
-                "database",
-                {
-                    "error_type": type(e).__name__,
-                    "error_message": str(e),
-                },
-            )
             await db.rollback()
             raise
         else:
