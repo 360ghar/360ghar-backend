@@ -5,12 +5,20 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+from bs4 import BeautifulSoup
 from hypothesis import given
 from hypothesis import strategies as st
 
 from app.models.enums import AuctionSource
 from app.services.data_hub.aggregator_eauctions import AggregatorEauctionsScraper
-from app.services.data_hub.utils import _CITY_NAMES, _detect_city, _parse_area_sqft, _parse_date
+from app.services.data_hub.hsvp_auctions import HsvpAuctionScraper
+from app.services.data_hub.utils import (
+    _CITY_NAMES,
+    _detect_city,
+    _parse_area_sqft,
+    _parse_date,
+    _parse_notice_list_items,
+)
 from app.services.data_hub.yeida_auctions import YeidaAuctionScraper
 
 SQFT_PER_UNIT = {
@@ -155,10 +163,34 @@ def test_a_size_without_a_unit_is_not_guessed_when_asked() -> None:
 
 @pytest.mark.parametrize(
     "text", ["05/03/2026", "5-3-2026", "2026-03-05", "05.03.2026", "5 Mar 2026", "5 March 2026",
-             "March 5, 2026", "Mar 5, 2026", " 2026-03-05 "]
+             "March 5, 2026", "Mar 5, 2026", " 2026-03-05 ", "05-Mar-2026", "5-MAR-2026",
+             "05-March-2026"]
 )
 def test_date_text(text: str) -> None:
     assert _parse_date(text) == date(2026, 3, 5)
+
+
+@given(
+    day=st.dates(date(2000, 1, 1), date(2099, 12, 31)),
+    fmt=st.sampled_from(["%d/%m/%Y", "%d-%m-%Y", "%d-%b-%Y", "%d-%B-%Y", "%d %b %Y", "%d %B %Y"]),
+)
+def test_a_date_inside_a_notice_is_read_by_every_text_parser(day: date, fmt: str) -> None:
+    text = f"e-Auction of property lot 7, Auction Date: {day.strftime(fmt)} Reserve Price: 50,00,000"
+    cfg = {"source": AuctionSource.sbi, "bank": "SBI", "bank_name": "SBI", "url": "https://x.test/"}
+
+    card = AggregatorEauctionsScraper()._parse_auction_html(
+        f"<div class='card'>{text}</div>", cfg
+    )
+    notice = _parse_notice_list_items(
+        BeautifulSoup(f"<li><a href='/n'>{text}</a></li>", "html.parser"),
+        cfg,
+        ["auction"],
+        "https://x.test",
+    )
+    elem = BeautifulSoup(f"<p><b>{text}</b></p>", "html.parser").b
+    hsvp = HsvpAuctionScraper()._extract_from_location_context(elem, cfg, "Gurugram")
+
+    assert [r["auction_date"] for r in (*card, *notice, hsvp)] == [day] * 3
 
 
 @pytest.mark.parametrize("text", ["", "30/02/2026", "To be announced"])

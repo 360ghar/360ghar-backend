@@ -11,6 +11,7 @@ from app.services.data_hub.base_scraper import BankAuctionSource
 from app.services.data_hub.utils import (
     BANK_AUCTION_EXTENDED_SET,
     _extract_city_from_text,
+    _find_date,
     _infer_property_type,
     _parse_area_sqft,
     _parse_auction_with_fallback,
@@ -239,11 +240,9 @@ class HsvpAuctionScraper(BankAuctionSource):
 
         # Parse common fields from the context text
         import re
-        date_match = re.search(r"(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})", text)
-        if date_match:
-            parsed = _parse_date(date_match.group(1))
-            if parsed:
-                record["auction_date"] = parsed
+        auction_date = _find_date(text)
+        if auction_date:
+            record["auction_date"] = auction_date
 
         price_match = re.search(r"(?:reserve|base|price)[\s:]*[₹Rs]?\s*([\d,]+\.?\d*)", text, re.IGNORECASE)
         if price_match:

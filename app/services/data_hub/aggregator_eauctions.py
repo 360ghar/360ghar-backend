@@ -92,7 +92,7 @@ class AggregatorEauctionsScraper(BankAuctionSource):
                     record["reserve_price"] = price
             # Try date extraction
             date_match = re.search(
-                r"(?:Auction\s*Date|Bid\s*Date|Sale\s*Date)[:\s]*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})",
+                r"(?:Auction\s*Date|Bid\s*Date|Sale\s*Date)[:\s]*(\d{1,2}[\/\-\.\s](?:\d{1,2}|[a-z]{3,9})[\/\-\.\s]\d{4})",
                 text,
                 re.I,
             )

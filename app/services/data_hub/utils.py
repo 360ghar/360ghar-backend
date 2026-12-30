@@ -290,6 +290,8 @@ def _parse_date(val: str) -> date | None:
         "%d.%m.%Y",
         "%d %b %Y",
         "%d %B %Y",
+        "%d-%b-%Y",
+        "%d-%B-%Y",
         "%B %d, %Y",
         "%b %d, %Y",
     ):
@@ -298,6 +300,19 @@ def _parse_date(val: str) -> date | None:
         except ValueError:
             continue
     return None
+
+
+_DATE_IN_TEXT_RE = re.compile(
+    r"(?<!\d)\d{1,2}(?:([/-])\d{1,2}\1|[\s-]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s-]+)\d{4}(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def _find_date(text: str) -> date | None:
+    """Return the first date in free text that ``_parse_date`` can read."""
+    return next(
+        (parsed for m in _DATE_IN_TEXT_RE.finditer(text) if (parsed := _parse_date(m.group()))), None
+    )
 
 
 def _infer_property_type(text: str, category_map: dict[str, str]) -> str | None:
@@ -472,17 +487,9 @@ def _parse_notice_list_items(
 
         # Parse auction_date, reserve_price, emd_amount, area_sqft, locality from text
         # These patterns are common in notice list items
-        date_patterns = [
-            r"(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
-            r"(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})",
-        ]
-        for pattern in date_patterns:
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                parsed = _parse_date(match.group(1))
-                if parsed:
-                    record["auction_date"] = parsed
-                    break
+        auction_date = _find_date(text)
+        if auction_date:
+            record["auction_date"] = auction_date
 
         # Price patterns
         price_match = re.search(
