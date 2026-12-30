@@ -92,14 +92,10 @@ async def write_watermark(db: AsyncSession, watermark: datetime) -> None:
 
 
 async def acquire_advisory_lock(db: AsyncSession) -> bool:
-    q = text("SELECT pg_try_advisory_lock( hashtext('property_vector_sync') )")
+    """Take the sync lock for the current transaction. It ends with the transaction."""
+    q = text("SELECT pg_try_advisory_xact_lock( hashtext('property_vector_sync') )")
     res = await db.execute(q)
     got = bool(res.scalar_one())
     if not got:
         logger.info("vector sync skipped; another worker holds the lock")
     return got
-
-
-async def release_advisory_lock(db: AsyncSession) -> None:
-    q = text("SELECT pg_advisory_unlock( hashtext('property_vector_sync') )")
-    await db.execute(q)

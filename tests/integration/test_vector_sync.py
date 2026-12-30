@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.vector import sync
-from app.vector.store import release_advisory_lock
+from app.vector.store import acquire_advisory_lock
 from tests.fixtures.factories import PropertyFactory
 from tests.integration.test_statement_counts import recorded_statements
 
@@ -134,21 +136,33 @@ async def test_stored_hashes_are_read_together(vector_db, test_user):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fails", [False, True])
-async def test_the_lock_is_released_once_when_a_run_stops_early(vector_db, monkeypatch, fails):
-    releases = []
+async def test_the_lock_ends_with_the_transaction(vector_db, test_engine, monkeypatch, fails):
+    """The pooler may give the next transaction another connection, so no later unlock is safe."""
+    free = []
 
-    async def release(db):
-        releases.append(db)
-        await release_advisory_lock(db)
+    async def try_lock_elsewhere():
+        async with AsyncSession(test_engine) as other:
+            free.append(await acquire_advisory_lock(other))
 
-    async def failing_fetch(*_args):
-        raise RuntimeError("read failed")
-
-    async def empty_fetch(*_args):
+    async def read_nothing(*_args):
+        await try_lock_elsewhere()
+        if fails:
+            raise RuntimeError("read failed")
         return []
 
-    monkeypatch.setattr(sync, "release_advisory_lock", release)
-    monkeypatch.setattr(sync, "_fetch_changed_properties", failing_fetch if fails else empty_fetch)
+    @asynccontextmanager
+    async def pooled_session():
+        # The connection stays open after the session, as it does behind a pooler.
+        async with test_engine.connect() as connection, AsyncSession(connection) as db:
+            try:
+                yield db
+            finally:
+                await db.rollback()
+                await try_lock_elsewhere()
+
+    monkeypatch.setattr(sync, "AsyncSessionLocalBG", pooled_session)
+    monkeypatch.setattr(sync, "read_watermark", AsyncMock(return_value=None))
+    monkeypatch.setattr(sync, "_fetch_changed_properties", read_nothing)
 
     if fails:
         with pytest.raises(RuntimeError, match="read failed"):
@@ -156,4 +170,4 @@ async def test_the_lock_is_released_once_when_a_run_stops_early(vector_db, monke
     else:
         assert (await sync.run_property_vector_sync())["scanned"] == 0
 
-    assert len(releases) == 1
+    assert free == [False, True]  # during the read, after the run

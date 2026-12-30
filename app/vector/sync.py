@@ -19,7 +19,6 @@ from .store import (
     compute_text_hash,
     get_existing_hashes,
     read_watermark,
-    release_advisory_lock,
     upsert_embedding,
     write_watermark,
 )
@@ -158,13 +157,11 @@ async def run_property_vector_sync() -> dict[str, int | bool]:
     stats = {"scanned": 0, "embedded": 0, "updated": 0}
     force = os.getenv("VECTOR_SYNC_FORCE", "").lower() in ("1", "true", "yes")
 
-    # Phase 1: Acquire lock, fetch data, compute hashes (session held briefly)
+    # Phase 1: Acquire lock, fetch data, compute hashes. The end of the session ends its
+    # transaction, which frees the lock; the embedding call runs without a DB connection.
     async with AsyncSessionLocalBG() as db:
-        got_lock = True
-        if not force:
-            got_lock = await acquire_advisory_lock(db)
-            if not got_lock:
-                return {"skipped": True}
+        if not force and not await acquire_advisory_lock(db):
+            return {"skipped": True}
         try:
             watermark = await read_watermark(db)
             batch_size = int(settings.VECTOR_SYNC_BATCH_SIZE)
@@ -177,13 +174,7 @@ async def run_property_vector_sync() -> dict[str, int | bool]:
             texts, metas, hashes, need_embed_flags = await _prepare_batch(db, changed)
         except Exception:
             logger.error("Vector sync phase 1 failed", exc_info=True)
-            # A failed transaction refuses the unlock below until it is rolled back.
-            await db.rollback()
             raise
-        finally:
-            # Release session — embedding call happens without a DB connection
-            if not force:
-                await release_advisory_lock(db)
 
     # Phase 2: Embedding API call — NO session held
     texts_to_embed = [t for t, f in zip(texts, need_embed_flags, strict=True) if f]

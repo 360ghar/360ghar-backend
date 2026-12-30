@@ -29,7 +29,7 @@ app/services/
 | `build_metadata` | `app/vector/compose.py` | JSON metadata stored alongside the embedding |
 | `embed` / `embed_query` | `app/vector/embedding_client.py` | Gemini `embed_content` with `retrieval_document` / `retrieval_query` task types |
 | `run_property_vector_sync` | `app/vector/sync.py` | Three-phase incremental sync pipeline |
-| `acquire_advisory_lock` | `app/vector/store.py` | `pg_try_advisory_lock` to prevent concurrent sync workers |
+| `acquire_advisory_lock` | `app/vector/store.py` | `pg_try_advisory_xact_lock` to prevent concurrent sync workers |
 
 ## How it works
 
@@ -46,7 +46,7 @@ graph TD
     Hybrid --> Builder["PropertyQueryBuilder.apply_sort<br/>SortBy.relevance"]
 ```
 
-The sync pipeline is split into three phases so the DB session is released during the network-bound embedding call. Phase 1 acquires a Postgres advisory lock (`pg_try_advisory_lock(hashtext('property_vector_sync'))`), reads the watermark from `vector_sync_state`, fetches changed properties (only the columns consumed by `build_embedding_text`), computes the canonical embedding text and its SHA-256 hash, and compares against the stored `emb_text_hash` to decide which rows actually need re-embedding. If no rows changed, the lock is released and the run returns early.
+The sync pipeline is split into three phases so the DB session is released during the network-bound embedding call. Phase 1 acquires a Postgres advisory lock (`pg_try_advisory_xact_lock(hashtext('property_vector_sync'))`), reads the watermark from `vector_sync_state`, fetches changed properties (only the columns consumed by `build_embedding_text`), computes the canonical embedding text and its SHA-256 hash, and compares against the stored `emb_text_hash` to decide which rows actually need re-embedding. If no rows changed, the lock is released and the run returns early.
 
 Phase 2 calls the Gemini embedding API with only the texts whose hash changed. This happens with no DB session held, so the Supabase pooler connection is not held during the network I/O. The embedding client uses `google-genai` with retries (`VECTOR_SYNC_MAX_RETRIES`, exponential backoff) and runs the sync call in a thread executor to avoid blocking the event loop.
 
