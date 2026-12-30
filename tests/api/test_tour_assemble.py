@@ -69,6 +69,8 @@ async def test_assemble_enqueues_generate_tour_and_charges_10(
     ).all() == [-10]
     job = await db_session.get(AIJob, data["id"])
     assert job.payload["options"]["positions"]
+    # A worker of the version before this one reads the key: without it, it only writes titles.
+    assert job.payload["options"]["assembly"] == "v2"
     mismatch = await user_client.post(url, json={"positions": False}, headers=header)
     assert (
         mismatch.status_code == 409

@@ -129,7 +129,11 @@ async def enqueue_assembly(
         payload={
             "user_id": user_id,
             "tour_id": tour_id,
-            "options": data.model_dump(mode="json"),
+            # The API and the worker are deployed apart. A worker of the version before this
+            # one runs its old titles-only path when "assembly" is missing. This version does
+            # not read it: remove it when no worker older than 2026-12-25 runs or is kept for
+            # a rollback.
+            "options": {**data.model_dump(mode="json"), "assembly": "v2"},
         },
         commit=False,
     )
