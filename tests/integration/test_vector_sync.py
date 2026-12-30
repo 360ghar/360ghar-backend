@@ -100,6 +100,38 @@ async def test_changed_row_after_an_unchanged_row_gets_its_own_vector(vector_db,
 
 
 @pytest.mark.asyncio
+async def test_every_changed_row_of_a_batch_gets_its_own_vector(vector_db, test_user):
+    db = vector_db
+    rows = [
+        await PropertyFactory.create(db, owner=test_user, title=t)
+        for t in ("A", "B" * 20, "C" * 40)
+    ]
+    await db.commit()
+    await sync.run_property_vector_sync()
+    first = await _stored(db)
+    assert len(set(first.values())) == 3
+
+    # The first and the last text change, with the unchanged row between them in the batch.
+    for hours, (row, title) in enumerate(
+        zip(rows, ("A" * 8, "B" * 20, "C" * 49), strict=True), start=1
+    ):
+        await db.execute(
+            text(
+                "UPDATE properties SET title = :title, "
+                "updated_at = now() + make_interval(hours => :hours) WHERE id = :id"
+            ),
+            {"title": title, "hours": hours, "id": row.id},
+        )
+    await db.commit()
+    stats = await sync.run_property_vector_sync()
+
+    assert stats == {"scanned": 3, "embedded": 2, "updated": 3}
+    a, b, c = (row.id for row in rows)
+    second = await _stored(db)
+    assert second == {a: first[a] + 7, b: first[b], c: first[c] + 9}
+
+
+@pytest.mark.asyncio
 async def test_rows_that_share_a_timestamp_across_a_batch_edge_are_all_embedded(
     vector_db, test_user, monkeypatch
 ):
