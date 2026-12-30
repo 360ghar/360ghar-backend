@@ -46,7 +46,7 @@ from app.services.auth_user_cache import AuthUserSnapshot
 from app.services.storage import storage_service
 from app.services.storage.access import assert_upload_targets
 from app.services.storage_paths import StorageFolder
-from app.utils.geo import escape_like_pattern
+from app.utils.geo import contains_text
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -307,9 +307,7 @@ async def list_media(
         if upload_status:
             stmt = stmt.where(MediaFile.upload_status == upload_status.value)
         if search:
-            stmt = stmt.where(
-                MediaFile.original_filename.ilike(f"%{escape_like_pattern(search)}%", escape="\\")
-            )
+            stmt = stmt.where(contains_text(MediaFile.original_filename, search))
 
         count_total = None
         if page.include_total:

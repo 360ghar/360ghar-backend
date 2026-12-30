@@ -18,6 +18,7 @@ from app.schemas.operations import Capability, Operation
 from app.services.customer import access as crm_access
 from app.services.customer import promotion_slots, rows
 from app.services.notification_dispatcher import dispatch_notification_to_users
+from app.utils.geo import escape_like_pattern
 
 logger = get_logger(__name__)
 MODULES = list(get_args(Capability))
@@ -120,6 +121,8 @@ async def read(db: AsyncSession, user: User, section: str, f: dict) -> dict:
     super_admin = access["role"] == "super_admin"
     if own:
         f = {**f, "agent": own}
+    if f.get("q"):
+        f = {**f, "q": escape_like_pattern(f["q"])}
     if f.get("start") and f.get("end"):
         validate(f["start"] <= f["end"], "Check the date range")
     state = f.get("state", "")

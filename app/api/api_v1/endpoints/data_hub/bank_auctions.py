@@ -27,6 +27,7 @@ from app.schemas.pagination import (
     offset_payload,
     read_offset,
 )
+from app.utils.geo import contains_text
 
 from .helpers import _safe_list_query, facet_execute, facet_page
 
@@ -251,7 +252,7 @@ async def list_auctions(
     if type == AuctionKind.court:
         court_filters: list[Any] = []
         if city:
-            court_filters.append(CourtAuction.city.ilike(f"%{city}%"))
+            court_filters.append(contains_text(CourtAuction.city, city))
         if source:
             court_filters.append(CourtAuction.source == source.value)
         if property_type:
@@ -293,9 +294,9 @@ async def list_auctions(
         # Default: bank auctions
         bank_filters: list[Any] = []
         if bank:
-            bank_filters.append(BankAuction.bank_name.ilike(f"%{bank}%"))
+            bank_filters.append(contains_text(BankAuction.bank_name, bank))
         if city:
-            bank_filters.append(BankAuction.city.ilike(f"%{city}%"))
+            bank_filters.append(contains_text(BankAuction.city, city))
         if source:
             bank_filters.append(BankAuction.source == source.value)
         if property_type:

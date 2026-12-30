@@ -26,6 +26,7 @@ from app.core.logging import get_logger
 from app.models.blogs import BlogCategory, BlogPost, BlogPostCategory, BlogPostTag, BlogTag
 from app.models.enums import BlogPostStatus, UserRole
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
+from app.utils.geo import contains_text
 from app.utils.validators import ValidationUtils
 
 if TYPE_CHECKING:
@@ -520,8 +521,7 @@ async def list_blog_posts(
         conditions.append(BlogPost.status == status)
 
     if q:
-        like = f"%{q}%"
-        conditions.append(or_(BlogPost.title.ilike(like), BlogPost.content.ilike(like)))
+        conditions.append(or_(contains_text(BlogPost.title, q), contains_text(BlogPost.content, q)))
 
     # Category filter (ANY match)
     if categories:

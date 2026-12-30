@@ -21,6 +21,7 @@ from app.models.properties import Property
 from app.models.users import User
 from app.repositories.base import list_keyset
 from app.schemas.booking import BookingCreate, BookingPayment, BookingReview, BookingUpdate
+from app.utils.geo import contains_text
 
 logger = get_logger(__name__)
 
@@ -558,14 +559,14 @@ async def get_all_bookings(
         stmt = stmt.outerjoin(User, Booking.user_id == User.id).outerjoin(Property, Booking.property_id == Property.id).outerjoin(Owner, Property.owner_id == Owner.id)
         filters.append(or_(User.agent_id == filter_agent_id, Owner.agent_id == filter_agent_id))
     if q:
-        pattern = f"%{q.strip()}%"
+        term = q.strip()
         if not needs_guest:
             stmt = stmt.outerjoin(Property, Booking.property_id == Property.id)
         filters.append(or_(
-            Booking.booking_reference.ilike(pattern),
-            Booking.primary_guest_name.ilike(pattern),
-            Booking.primary_guest_email.ilike(pattern),
-            Property.title.ilike(pattern),
+            contains_text(Booking.booking_reference, term),
+            contains_text(Booking.primary_guest_name, term),
+            contains_text(Booking.primary_guest_email, term),
+            contains_text(Property.title, term),
         ))
 
     if filters:

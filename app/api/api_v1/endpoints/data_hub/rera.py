@@ -29,6 +29,7 @@ from app.services.data_hub.provenance import (
     serialize_with_provenance,
 )
 from app.services.data_hub.utils import calculate_builder_score
+from app.utils.geo import contains_text
 
 from .helpers import _safe_list_query
 
@@ -90,7 +91,7 @@ async def list_rera_projects(
         filters.append(ReraProject.status == status)
     if q:
         filters.append(
-            ReraProject.project_name.ilike(f"%{q}%") | ReraProject.developer_name.ilike(f"%{q}%")
+            contains_text(ReraProject.project_name, q) | contains_text(ReraProject.developer_name, q)
         )
 
     count_q = select(func.count()).select_from(ReraProject)
@@ -200,7 +201,7 @@ async def list_builders(
             select(ReraProject.developer_slug)
             .where(
                 ReraProject.developer_slug.isnot(None),
-                ReraProject.developer_name.ilike(f"%{q}%"),
+                contains_text(ReraProject.developer_name, q),
             )
             .distinct()
         )

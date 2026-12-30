@@ -23,6 +23,7 @@ from app.models.social import UserMatch
 from app.models.users import User
 from app.repositories.base import list_keyset
 from app.schemas.visit import VisitCreate, VisitUpdate
+from app.utils.geo import contains_text
 
 logger = get_logger(__name__)
 
@@ -576,14 +577,14 @@ async def get_all_visits(
         stmt = stmt.outerjoin(Property, Visit.property_id == Property.id).outerjoin(Owner, Property.owner_id == Owner.id)
         filters.append(or_(User.agent_id == filter_agent_id, Owner.agent_id == filter_agent_id, Visit.agent_id == filter_agent_id))
     if q:
-        pattern = f"%{q.strip()}%"
+        term = q.strip()
         stmt = stmt.outerjoin(Property, Visit.property_id == Property.id) if filter_agent_id is None else stmt
         stmt = stmt.outerjoin(Agent, Visit.agent_id == Agent.id)
         filters.append(
             or_(
-                Property.title.ilike(pattern),
-                User.full_name.ilike(pattern),
-                Agent.name.ilike(pattern),
+                contains_text(Property.title, term),
+                contains_text(User.full_name, term),
+                contains_text(Agent.name, term),
             )
         )
 

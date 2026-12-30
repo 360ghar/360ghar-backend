@@ -70,6 +70,9 @@ async def test_ops(db_session, client, test_app, monkeypatch):
         )
         assert res.status_code == 200, (view, res.text)
         TypeAdapter(reads.OperationsRead).validate_python(res.json(), strict=True)
+    everyone = await client.get(BASE + "/people")
+    nobody = await client.get(BASE + "/people", params={"q": "%"})
+    assert everyone.json()["items"] and nobody.json()["items"] == []
     await post("Grant", target=admin, modules=["review"])
     await post("Target", agent=aid, capacity=3)
     await post("Rules", sla_hours=48)

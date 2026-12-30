@@ -29,6 +29,7 @@ from app.schemas.pagination import (
     offset_payload,
     read_offset,
 )
+from app.utils.geo import contains_text
 
 from .projects import execute_safe, project_summary_query, serialize_summaries
 from .rera import _require_hrera_enabled
@@ -127,7 +128,7 @@ async def list_developers(
 
     filters: list[ColumnElement[bool]] = []
     if q:
-        filters.append(Developer.name.ilike(f"%{q}%"))
+        filters.append(contains_text(Developer.name, q))
 
     # The two orderings sort on different column types (a nullable score and a
     # name), so the tuple is annotated rather than inferred from one branch.

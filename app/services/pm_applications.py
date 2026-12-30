@@ -23,6 +23,7 @@ from app.schemas.pagination import (
 )
 from app.services.pm.rent_rules import money
 from app.services.pm_authz import assert_can_manage_owner_portfolio
+from app.utils.geo import contains_text
 
 
 def _new_slug() -> str:
@@ -243,8 +244,7 @@ async def list_application_forms(
     if property_id is not None:
         stmt = stmt.where(RentalApplicationForm.property_id == property_id)
     if q:
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(RentalApplicationForm.title.ilike(like))
+        stmt = stmt.where(contains_text(RentalApplicationForm.title, q.strip()))
 
     count_total: int | None = None
     if with_total:

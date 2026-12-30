@@ -31,6 +31,7 @@ from app.schemas.pagination import (
 )
 from app.schemas.user import User as UserSchema
 from app.services.data_hub.provenance import serialize_with_provenance
+from app.utils.geo import contains_text
 
 from .helpers import _safe_list_query
 
@@ -127,7 +128,7 @@ async def list_zoning(
     filters_payload = {"sector": sector}
     filters = []
     if sector:
-        filters.append(ZoningData.sector.ilike(f"%{sector}%"))
+        filters.append(contains_text(ZoningData.sector, sector))
 
     count_q = select(func.count()).select_from(ZoningData)
     data_q = select(ZoningData)
@@ -203,7 +204,7 @@ async def list_gazette(
         filters.append(GazetteNotification.notification_type == type.value)
     if q:
         filters.append(
-            GazetteNotification.title.ilike(f"%{q}%") | GazetteNotification.summary.ilike(f"%{q}%")
+            contains_text(GazetteNotification.title, q) | contains_text(GazetteNotification.summary, q)
         )
 
     count_q = select(func.count()).select_from(GazetteNotification)

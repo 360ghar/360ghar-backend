@@ -69,6 +69,7 @@ from app.schemas.pagination import (
     read_offset,
 )
 from app.services.data_hub.provenance import get_public_provenance_summaries
+from app.utils.geo import contains_text
 
 from .rera import _require_hrera_enabled
 
@@ -355,8 +356,8 @@ async def list_projects(
     if q:
         filters.append(
             or_(
-                ReraProject.project_name.ilike(f"%{q}%"),
-                ReraProject.developer_name.ilike(f"%{q}%"),
+                contains_text(ReraProject.project_name, q),
+                contains_text(ReraProject.developer_name, q),
             )
         )
     units_expr = _project_units_expr()

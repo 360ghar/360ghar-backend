@@ -95,6 +95,12 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
         )
     ).json()
     assert people[0]["source"] == "Campaign"
+    for search, found in (("ampaig", 1), ("%", 0)):
+        response = await client.get(BASE + "/directory", params={"q": search})
+        assert len(response.json()) == found
+    for source, found in (("campaign", 1), ("C%", 0)):
+        response = await client.get(BASE + "/directory", params={"source": source})
+        assert len(response.json()) == found
     profile = (await client.get(BASE + f"/profile/{uid}")).json()
     assert len(profile["touches"]) == 1
     touch = profile["touches"][0]

@@ -1,6 +1,11 @@
 """Geospatial utility functions."""
 from __future__ import annotations
 
+from typing import Any
+
+from sqlalchemy import ColumnElement
+from sqlalchemy.sql.elements import SQLCoreOperations
+
 # ---------------------------------------------------------------------------
 # City alias mapping — common alternate names for Indian cities.
 # Canonical (display) form is the value; alias is the key.
@@ -130,6 +135,11 @@ def city_match_names(city: str) -> list[str]:
 def escape_like_pattern(value: str) -> str:
     """Escape ``\\``, ``%`` and ``_`` for use in SQL LIKE/ILIKE with escape='\\\\'."""
     return value.replace("\\", r"\\").replace("%", r"\%").replace("_", r"\_")
+
+
+def contains_text(column: SQLCoreOperations[Any], value: str) -> ColumnElement[bool]:
+    """SQL test that ``column`` contains ``value`` in any letter case, ``%`` and ``_`` included."""
+    return column.ilike(f"%{escape_like_pattern(value)}%", escape="\\")
 
 
 def wkt_point(longitude: float, latitude: float) -> str:

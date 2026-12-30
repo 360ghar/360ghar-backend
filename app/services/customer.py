@@ -15,6 +15,7 @@ from app.services.auth import revoke_all_user_sessions
 from app.services.auth_user_cache import invalidate_auth_user
 from app.services.notification_config import NOTIFICATION_TYPES
 from app.services.notification_dispatcher import dispatch_notification_to_users
+from app.utils.geo import escape_like_pattern
 
 WORKFLOW = {"Note", "Task", "Complete", "Tag", "Untag", "Stage", "Intent"}
 SALES = WORKFLOW | {"Assign", "Balance", "Notify", "Brief"}
@@ -133,11 +134,11 @@ async def directory(db, q, queue, stage, sort, offset, **filters) -> list[dict]:
         clauses.append(
             "(concat_ws(' ',full_name,source,campaign,city,intent,agent,labels,platform) ilike :q or id::text=:id)"
         )
-        args.update(q=f"%{q}%", id=q)
+        args.update(q=f"%{escape_like_pattern(q)}%", id=q)
     for key in ("source", "intent", "platform", "city", "agent", "campaign"):
         if filters.get(key):
             clauses.append(f"{key} ilike :{key}")
-            args[key] = filters[key]
+            args[key] = escape_like_pattern(filters[key])
     if filters.get("verified") is not None:
         clauses.append("phone_verified=:verified")
         args["verified"] = filters["verified"]

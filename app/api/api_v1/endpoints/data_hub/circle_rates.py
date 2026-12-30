@@ -20,6 +20,7 @@ from app.schemas.pagination import (
     offset_payload,
     read_offset,
 )
+from app.utils.geo import contains_text
 
 from .helpers import _safe_list_query, facet_execute, facet_page
 
@@ -40,11 +41,11 @@ async def list_circle_rates(
     filters_payload = {"sector": sector, "year": year, "property_type": property_type}
     filters: list[Any] = []
     if sector:
-        filters.append(CircleRate.sector.ilike(f"%{sector}%"))
+        filters.append(contains_text(CircleRate.sector, sector))
     if year:
         filters.append(CircleRate.revision_year == year)
     if property_type:
-        filters.append(CircleRate.property_type.ilike(f"%{property_type}%"))
+        filters.append(contains_text(CircleRate.property_type, property_type))
 
     count_q = select(func.count()).select_from(CircleRate)
     data_q = select(CircleRate)

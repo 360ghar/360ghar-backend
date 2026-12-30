@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.data_hub import AuctionAlert, AuctionAlertDelivery, BankAuction, CourtAuction
 from app.services.data_hub.base_scraper import BaseScraper
+from app.utils.geo import contains_text
 
 logger = logging.getLogger(__name__)
 
@@ -92,11 +93,11 @@ class AlertMatcherService(BaseScraper):
                 BankAuction.is_active == True,  # noqa: E712
             ]
             if alert.city:
-                filters.append(BankAuction.city.ilike(f"%{alert.city}%"))
+                filters.append(contains_text(BankAuction.city, alert.city))
             if alert.keyword:
-                filters.append(BankAuction.property_description.ilike(f"%{alert.keyword}%"))
+                filters.append(contains_text(BankAuction.property_description, alert.keyword))
             if alert.bank_name:
-                filters.append(BankAuction.bank_name.ilike(f"%{alert.bank_name}%"))
+                filters.append(contains_text(BankAuction.bank_name, alert.bank_name))
             if alert.property_type:
                 filters.append(BankAuction.property_type == alert.property_type)
             if alert.min_price is not None:
@@ -119,9 +120,9 @@ class AlertMatcherService(BaseScraper):
                 CourtAuction.is_active == True,  # noqa: E712
             ]
             if alert.city:
-                court_filters.append(CourtAuction.city.ilike(f"%{alert.city}%"))
+                court_filters.append(contains_text(CourtAuction.city, alert.city))
             if alert.keyword:
-                court_filters.append(CourtAuction.property_description.ilike(f"%{alert.keyword}%"))
+                court_filters.append(contains_text(CourtAuction.property_description, alert.keyword))
             if alert.property_type:
                 court_filters.append(CourtAuction.property_type == alert.property_type)
             if alert.min_price is not None:

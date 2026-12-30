@@ -31,6 +31,7 @@ from app.schemas.common import NotificationSettingsWrite, PrivacySettingsPatch
 from app.schemas.pagination import keyset_filter, keyset_payload, keyset_sort_value
 from app.schemas.user import UserPreferences, UserUpdate, read_typed_blob
 from app.services.auth_user_cache import invalidate_auth_user
+from app.utils.geo import contains_text
 from app.utils.validators import ValidationUtils
 
 logger = get_logger(__name__)
@@ -1038,9 +1039,8 @@ async def get_all_users(
         if filter_phone_verified is not None:
             conditions.append(User.phone_verified == filter_phone_verified)
         if search_query:
-            q = f"%{search_query}%"
             conditions.append(
-                or_(User.full_name.ilike(q), User.email.ilike(q), User.phone.ilike(q))
+                or_(*(contains_text(c, search_query) for c in (User.full_name, User.email, User.phone)))
             )
 
         stmt = select(User).options(selectinload(User.agent))

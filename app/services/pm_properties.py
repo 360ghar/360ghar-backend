@@ -17,6 +17,7 @@ from app.services.pm.occupancy import OCCUPIED_LEASE_STATUSES
 from app.services.pm_authz import assert_can_access_property, assert_can_manage_owner_portfolio
 from app.services.property.crud import create_property as create_core_property
 from app.services.property.crud import update_property as update_core_property
+from app.utils.geo import contains_text
 from app.utils.validators import ValidationUtils
 
 logger = get_logger(__name__)
@@ -88,8 +89,8 @@ async def list_managed_properties(
         stmt = stmt.where(Property.owner_id == owner_id)
 
     if q:
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Property.title.ilike(like), Property.full_address.ilike(like)))
+        term = q.strip()
+        stmt = stmt.where(or_(contains_text(Property.title, term), contains_text(Property.full_address, term)))
 
     # Occupancy filter is derived from an occupying lease (active or in its notice window)
     if occupancy:

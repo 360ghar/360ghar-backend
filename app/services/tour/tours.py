@@ -57,6 +57,7 @@ from app.services.tour.request_keys import identify_request
 from app.services.tour.worlds import list_tour_worlds, ready_world_exists
 from app.services.tour_ai.jobs import enqueue_job
 from app.services.tour_media.copies import queue_copy
+from app.utils.geo import contains_text
 
 logger = get_logger(__name__)
 
@@ -129,8 +130,9 @@ async def get_tours(
         stmt = stmt.where(Tour.status == status_filter)
 
     if search:
-        search_term = f"%{search}%"
-        stmt = stmt.where(or_(Tour.title.ilike(search_term), Tour.description.ilike(search_term)))
+        stmt = stmt.where(
+            or_(contains_text(Tour.title, search), contains_text(Tour.description, search))
+        )
 
     count_total = None
     if with_total:
