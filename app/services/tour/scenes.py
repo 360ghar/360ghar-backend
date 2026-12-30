@@ -12,7 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import and_, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -295,13 +295,11 @@ async def reorder_scenes(
         )
 
     # Update order_index for each scene
-    for index, scene_id in enumerate(scene_ids):
-        query = select(Scene).where(and_(Scene.id == scene_id, Scene.tour_id == tour_id))
-        result = await db.execute(query)
-        scene_obj = result.scalar_one_or_none()
-
-        if scene_obj is not None and hasattr(scene_obj, "order_index"):
-            scene_obj.order_index = index
+    if scene_ids:
+        position = case(
+            {scene_id: index for index, scene_id in enumerate(scene_ids)}, value=Scene.id
+        )
+        await db.execute(update(Scene).where(Scene.tour_id == tour_id).values(order_index=position))
 
     await db.commit()
 
