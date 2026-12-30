@@ -168,6 +168,7 @@ All endpoints are prefixed with `/api/v1`.
 ### 🏢 Property Management (`/pm`)
 - `/pm/dashboard`: Portfolio overview and metrics
 - `/pm/properties`: Managed properties CRUD
+- `/pm/tenants`: Tenant directory
 - `/pm/applications`: Rental applications and forms
 - `/pm/leases`: Lease management
 - `/pm/rent`: Rent charges and payments

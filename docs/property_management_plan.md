@@ -314,8 +314,7 @@ Managed Properties:
 
 Owner ↔ RM Assignment:
 - `POST /pm/assignments` (owner/admin) → assign RM to owner (scoped or all)
-- `GET /pm/assignments` (owner/admin) → list assignments
-- `PATCH /pm/assignments/{id}` → enable/disable, scope changes
+- `PATCH /pm/assignments/{owner_user_id}` (owner/admin) → change or remove the RM
 
 Tenant Applications:
 - `POST /pm/applications/forms` (owner/RM) → create application form
@@ -326,7 +325,7 @@ Tenant Applications:
 
 Tenants:
 - `GET /pm/tenants` (owner/RM) → list tenants across portfolio
-- `GET /pm/tenants/{tenant_id}` (owner/RM/tenant-self) → details + leases
+- `GET /pm/tenants/{tenant_user_id}` (owner/RM) → details + leases
 
 Leases:
 - `POST /pm/leases` (owner/RM) → create lease for property + tenant

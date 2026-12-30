@@ -36,3 +36,7 @@ class Document(BaseModel):
     updated_at: UtcDateTime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class DocumentDownload(BaseModel):
+    url: str

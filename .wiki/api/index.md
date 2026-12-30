@@ -6,7 +6,7 @@ Active contributors: Saksham, Ravi
 
 ## Router composition
 
-All REST routers are included straight in the app by `register_api_routes(app)` in `app/api/api_v1/api.py`, each under `/api/v1` and with the check that refuses unknown query keys. The file imports 57 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and includes 60 routers, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
+All REST routers are included straight in the app by `register_api_routes(app)` in `app/api/api_v1/api.py`, each under `/api/v1` and with the check that refuses unknown query keys. The file imports 59 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and includes 62 routers, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
 
 ## Route groups
 
@@ -35,7 +35,9 @@ All REST routers are included straight in the app by `register_api_routes(app)` 
 | (root) | oauth | `oauth/` | OAuth 2.1 endpoints for MCP. Mounted at root for MCP compatibility. |
 | `/pm/dashboard` | pm-dashboard | `pm_dashboard.py` | PM owner/agent overview. |
 | `/pm/properties` | pm-properties | `pm_properties.py` | Managed property CRUD. |
+| `/pm/assignments` | pm-assignments | `pm_assignments.py` | Owner-to-RM assignments. |
 | `/pm/applications`, `/pm/public` | pm-applications, pm-public | `pm_applications.py` | Rental applications. Public router for applicant-facing flows. |
+| `/pm/tenants` | pm-tenants | `pm_tenants.py` | Tenant management. |
 | `/pm/leases` | pm-leases | `pm_leases.py` | Lease lifecycle. |
 | `/pm/rent` | pm-rent | `pm_rent.py` | Rent charges and payments. |
 | `/pm/expenses` | pm-expenses | `pm_expenses.py` | Owner expenses. |

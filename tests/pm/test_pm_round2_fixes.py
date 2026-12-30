@@ -41,6 +41,40 @@ def _lease_body(property_id: int, *, status: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Finding 1 (blocker, be-pm-0): an owner who links any user id to a lease must not read that
+# user's account PII. The tenant detail and list return the contact fields the owner typed.
+# ---------------------------------------------------------------------------
+
+
+async def test_owner_cannot_read_a_linked_users_account_details(test_app, db_session):
+    owner = await _user(db_session, name="Owner")
+    account_holder = await _user(db_session, name="Account Holder")
+    prop = await _property(db_session, owner)
+    async with await _client(test_app, owner) as client:
+        created = await client.post(
+            "/api/v1/pm/leases",
+            json={**_lease_body(prop.id, status="active"), "tenant_user_id": account_holder.id},
+        )
+        assert created.status_code == 201, created.text
+
+        detail = await client.get(f"/api/v1/pm/tenants/{account_holder.id}")
+        assert detail.status_code == 200, detail.text
+        listing = await client.get("/api/v1/pm/tenants")
+        assert listing.status_code == 200, listing.text
+
+    for body in (detail.text, listing.text):
+        assert account_holder.email not in body
+        assert account_holder.phone not in body
+        assert "Account Holder" not in body
+
+    assert detail.json()["full_name"] == "Typed Tenant"
+    assert detail.json()["email"] == "typed@example.com"
+    row = next(i for i in listing.json()["items"] if i["user_id"] == account_holder.id)
+    assert row["full_name"] == "Typed Tenant"
+    assert row["phone"] == "+919000000001"
+
+
+# ---------------------------------------------------------------------------
 # Finding 4 (major, be-pm-10): expiring_soon still occupies the property.
 # ---------------------------------------------------------------------------
 
@@ -161,6 +195,63 @@ async def test_agent_file_url_needs_the_owner_to_be_assigned_to_that_agent(db_se
     assert await pm_documents.viewer_file_url(db_session, doc=doc, actor=own_user) == PUBLIC_RAW
     # The document is shared with agents, but this agent does not manage the owner.
     assert await pm_documents.viewer_file_url(db_session, doc=doc, actor=foreign_user) is None
+
+
+# ---------------------------------------------------------------------------
+# Routes the published 360 Estate app calls, and the owner's own choice of relationship manager.
+# ---------------------------------------------------------------------------
+
+
+async def test_document_download_gives_the_link_to_the_owner_only(test_app, db_session):
+    owner = await _user(db_session, name="Owner")
+    stranger = await _user(db_session, name="Stranger")
+    doc = Document(
+        owner_id=owner.id,
+        document_type=DocumentType.id_proof,
+        title="ID",
+        file_url=PUBLIC_RAW,
+        file_path="documents/general/id.pdf",
+        mime_type="application/pdf",
+    )
+    db_session.add(doc)
+    await db_session.flush()
+
+    path = f"/api/v1/pm/documents/{doc.id}/download"
+    async with await _client(test_app, owner) as client:
+        allowed = await client.get(path)
+    async with await _client(test_app, stranger) as client:
+        refused = await client.get(path)
+
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json() == {"url": PUBLIC_RAW}
+    assert refused.status_code in {403, 404}
+    assert PUBLIC_RAW not in refused.text
+
+
+async def test_owner_sets_and_removes_only_their_own_relationship_manager(test_app, db_session):
+    agent = Agent(
+        name="RM",
+        agent_type=AgentType.general,
+        experience_level=ExperienceLevel.intermediate,
+    )
+    db_session.add(agent)
+    owner = await _user(db_session, name="Owner")
+    other = await _user(db_session, name="Other owner")
+
+    async with await _client(test_app, owner) as client:
+        chosen = await client.post("/api/v1/pm/assignments", json={"agent_id": agent.id})
+        assert chosen.status_code == 201, chosen.text
+        assert owner.agent_id == agent.id
+
+        removed = await client.post("/api/v1/pm/assignments", json={"agent_id": None})
+        assert removed.status_code == 201, removed.text
+        assert owner.agent_id is None
+
+        refused = await client.patch(
+            f"/api/v1/pm/assignments/{other.id}", json={"agent_id": agent.id}
+        )
+        assert refused.status_code == 403, refused.text
+        assert other.agent_id is None
 
 
 # ---------------------------------------------------------------------------

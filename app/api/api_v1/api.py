@@ -39,6 +39,7 @@ from app.api.api_v1.endpoints import (
     oauth,
     operations,
     pm_applications,
+    pm_assignments,
     pm_dashboard,
     pm_documents,
     pm_expenses,
@@ -48,6 +49,7 @@ from app.api.api_v1.endpoints import (
     pm_properties,
     pm_rent,
     pm_reports,
+    pm_tenants,
     properties,
     public,
     scenes,
@@ -130,6 +132,7 @@ def register_api_routes(app: FastAPI) -> None:
     # Property Management (PM) - new surface area for the PM mobile app
     include(pm_dashboard.router, prefix="/pm/dashboard", tags=["pm-dashboard"])
     include(pm_properties.router, prefix="/pm/properties", tags=["pm-properties"])
+    include(pm_assignments.router, prefix="/pm/assignments", tags=["pm-assignments"])
     include(pm_applications.router, prefix="/pm/applications", tags=["pm-applications"])
     include(pm_applications.public_router, prefix="/pm/public", tags=["pm-public"])
     include(pm_leases.router, prefix="/pm/leases", tags=["pm-leases"])
@@ -139,6 +142,7 @@ def register_api_routes(app: FastAPI) -> None:
     include(pm_documents.router, prefix="/pm/documents", tags=["pm-documents"])
     include(pm_inspections.router, prefix="/pm/inspections", tags=["pm-inspections"])
     include(pm_reports.router, prefix="/pm/reports", tags=["pm-reports"])
+    include(pm_tenants.router, prefix="/pm/tenants", tags=["pm-tenants"])
 
     # AI Design Studio - image generation (auth required)
     include(design_studio.router, prefix="/design-studio", tags=["design-studio"])
