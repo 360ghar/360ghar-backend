@@ -156,6 +156,7 @@ All endpoints are prefixed with `/api/v1`.
 - `POST /check-availability/`: Check property availability
 - `POST /calculate-pricing/`: Get booking price breakdown
 - `POST /cancel/`: Cancel booking
+- `GET /{booking_id}/messages`, `POST /{booking_id}/messages`: Chat between guest and host
 
 ### 🧑‍💼 Agents (`/agents`)
 - `GET /assigned/`: Get user's assigned agent

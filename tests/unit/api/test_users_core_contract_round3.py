@@ -84,6 +84,44 @@ async def test_privacy_put_rejects_unknown_keys_and_bad_values(authenticated_cli
     assert response.status_code == 422, response.text
 
 
+# ── Old route names that published apps still send ──
+
+
+@pytest.mark.parametrize(
+    ("old_path", "path", "body"),
+    [
+        # 360 FlatMates up to 1.0.9: settings_controller.dart _buildPrivacyPayload
+        (
+            "/api/v1/users/privacy",
+            "/api/v1/users/privacy-settings",
+            {
+                "profile_visibility": "public",
+                "location_sharing": True,
+                "contact_sharing": True,
+                "search_history_tracking": True,
+                "hide_last_name": True,
+            },
+        ),
+        # 360 Stays: users_provider.dart updateNotificationSettings
+        (
+            "/api/v1/users/notifications",
+            "/api/v1/users/notification-settings",
+            {"push_notifications": False, "promotional_emails": True},
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_settings_sent_to_the_old_route_name_are_saved(
+    authenticated_client, old_path, path, body
+) -> None:
+    response = await authenticated_client.put(old_path, json=body)
+    assert response.status_code == 200, response.text
+
+    stored = await authenticated_client.get(path)
+    assert stored.status_code == 200, stored.text
+    assert {key: stored.json()[key] for key in body} == body
+
+
 # ── Dashboard realtime: recent_views buckets use the timestamp key ──
 
 

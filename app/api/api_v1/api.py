@@ -51,6 +51,7 @@ from app.api.api_v1.endpoints import (
     properties,
     public,
     scenes,
+    stays_chat,
     swipes,
     tour_builds,
     # 360 Virtual Tours
@@ -113,6 +114,7 @@ def register_api_routes(app: FastAPI) -> None:
     include(visits.router, prefix="/visits", tags=["visits"])
     include(leads.router, prefix="/leads", tags=["leads"])
     include(bookings.router, prefix="/bookings", tags=["bookings"])
+    include(stays_chat.router, prefix="/bookings", tags=["bookings"])
     include(swipes.router, prefix="/swipes", tags=["swipes"])
     include(agents.router, prefix="/agents", tags=["agents"])
     include(amenities.router, prefix="/amenities", tags=["amenities"])

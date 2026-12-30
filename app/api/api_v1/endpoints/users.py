@@ -326,6 +326,16 @@ async def update_notification_settings(
     return read_typed_blob(NotificationSettings, user.notification_settings)
 
 
+@router.put("/notifications", response_model=NotificationSettings, summary="Update notifications")
+async def update_notifications_compat(
+    settings: NotificationSettingsWrite,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> NotificationSettings:
+    """Old name that the 360 Stays app still uses for PUT /users/notification-settings."""
+    return await update_notification_settings(settings, current_user, db)
+
+
 @router.get("/privacy-settings", response_model=PrivacySettings, summary="Get privacy settings")
 async def get_privacy_settings(
     current_user: User = Depends(get_current_active_user),
@@ -349,6 +359,21 @@ async def update_privacy_settings(
     if not user:
         raise NotFoundException(detail="User not found", error_code="USER_NOT_FOUND")
     return read_typed_blob(PrivacySettings, user.privacy_settings)
+
+
+@router.put("/privacy", response_model=SelfUser, summary="Update privacy")
+async def update_privacy_compat(
+    settings: PrivacySettingsPatch,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> SelfUser:
+    """Old name that 360 FlatMates up to 1.0.9 calls. Same typed body as PUT /users/privacy-settings."""
+    user = await update_user_privacy_settings(
+        db, current_user.id, settings.model_dump(exclude_unset=True)
+    )
+    if not user:
+        raise NotFoundException(detail="User not found", error_code="USER_NOT_FOUND")
+    return SelfUser.model_validate(user)
 
 
 # Admin/Agent management endpoints

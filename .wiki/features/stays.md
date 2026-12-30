@@ -8,9 +8,11 @@ Active contributors: Saksham, Ravi
 
 ```
 app/api/api_v1/endpoints/
-└── bookings.py            # create, list, get, update, cancel, review, availability, pricing
+├── bookings.py            # create, list, get, update, cancel, review, availability, pricing
+└── stays_chat.py          # guest and host chat of one booking, mounted under /bookings
 app/services/
-└── booking.py             # create_booking, check_availability, calculate_pricing, cancel, review
+├── booking.py             # create_booking, check_availability, calculate_pricing, cancel, review
+└── stays_chat.py          # list and send booking messages
 app/models/
 └── bookings.py            # Booking ORM model
 app/schemas/
@@ -55,6 +57,8 @@ The critical business rule, documented in [AGENTS.md](../../AGENTS.md), is that 
 `get_user_bookings` returns the 3-tuple shape `(items, next_payload, total)` using keyset pagination on `(created_at, id)` descending, consistent with the [Ghar Core](ghar-core.md) pagination refactor. Admin and agent access flows through `can_access_booking` in `pm_authz.py`.
 
 A cancelled, completed or checked-out booking retains its dates, guest count and payment record. Changing dates or guests on these bookings returns HTTP 400 with `BOOKING_NOT_EDITABLE`. A note or a repeat of the same values leaves the price untouched. The service locks and refreshes the booking before edits, cancellation or manual payment.
+
+`GET` and `POST /api/v1/bookings/{booking_id}/messages` are the booking chat of the 360 Stays app. Messages go in the shared conversation tables with `app='stays'`, `context_type='booking'` and the booking id. Only the guest and the host can read or write. Any other user gets 404.
 
 ## Integration points
 

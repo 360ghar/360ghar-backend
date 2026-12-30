@@ -595,6 +595,36 @@
           "response": []
         },
         {
+          "name": "Update Notifications (Compat)",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/users/notifications",
+              "host": [
+                "{{BASE_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "notifications"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"push_notifications\": true,\n  \"email_notifications\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Compatibility endpoint for stays app. Accepts partial notification settings."
+          },
+          "response": []
+        },
+        {
           "name": "Get Privacy Settings",
           "request": {
             "method": "GET",
@@ -640,6 +670,36 @@
                 }
               }
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Privacy (Compat)",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/users/privacy",
+              "host": [
+                "{{BASE_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "privacy"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"profile_visibility\": \"public\",\n  \"location_sharing\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Compatibility endpoint for stays app."
           },
           "response": []
         }

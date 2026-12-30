@@ -6,7 +6,7 @@ Active contributors: Saksham, Ravi
 
 ## Router composition
 
-All REST routers are included straight in the app by `register_api_routes(app)` in `app/api/api_v1/api.py`, each under `/api/v1` and with the check that refuses unknown query keys. The file imports 56 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and includes 59 routers, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
+All REST routers are included straight in the app by `register_api_routes(app)` in `app/api/api_v1/api.py`, each under `/api/v1` and with the check that refuses unknown query keys. The file imports 57 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and includes 60 routers, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
 
 ## Route groups
 
@@ -20,7 +20,7 @@ All REST routers are included straight in the app by `register_api_routes(app)` 
 | `/properties/landing-counts` | properties | `properties.py` | GET with a required city returns public counts by purpose and type for that city and all cities. Missing groups count as zero. |
 | `/properties` | properties | `properties.py` | Marketplace listings, search, recommendations. `GET /api/v1/properties/cards` returns a compact `CursorPage[PropertyCard]` for listing cards and maps. It omits contact details and linked-tour metadata. `CursorPage` with filter-bound cursors. `owner_contact` and `listing_preferences` are masked per viewer. `POST` returns 201, `DELETE` returns 204. |
 | `/visits` | visits | `visits.py` | Property tours and flatmate meetings. |
-| `/bookings` | bookings | `bookings.py` | 360 Stays short-stay reservations. |
+| `/bookings` | bookings | `bookings.py`, `stays_chat.py` | 360 Stays short-stay reservations and booking chat. |
 | `/swipes` | swipes | `swipes.py` | Tinder-like property and user interactions. |
 | `/leads` | leads | `leads.py` | Public callback requests (`POST /leads`). Returns 201 with `{id}`. No sign-in needed. Rate limited per IP and per phone number. Admin reads the stored requests with `GET /leads` (CursorPage, newest first, no filters yet). |
 | `/agents` | agents | `agents.py` | Agent directory, profiles, interactions. |

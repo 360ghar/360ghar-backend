@@ -523,6 +523,42 @@
           "response": []
         },
         {
+          "name": "🔔 Update Notifications (Compat)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email_notifications\": true,\n  \"push_notifications\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/users/notifications/",
+              "host": [
+                "{{BASE_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "notifications",
+                ""
+              ]
+            },
+            "description": "Compatibility endpoint: stores an arbitrary JSON blob in users.notification_settings."
+          },
+          "response": []
+        },
+        {
           "name": "🔒 Get Privacy Settings",
           "request": {
             "method": "GET",
@@ -575,6 +611,42 @@
               ]
             },
             "description": "Update privacy controls (profile visibility, location sharing, etc.)."
+          },
+          "response": []
+        },
+        {
+          "name": "🔒 Update Privacy (Compat)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"profile_visibility\": \"private\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{BASE_URL}}/api/v1/users/privacy/",
+              "host": [
+                "{{BASE_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "privacy",
+                ""
+              ]
+            },
+            "description": "Compatibility endpoint: stores an arbitrary JSON blob in users.privacy_settings."
           },
           "response": []
         }

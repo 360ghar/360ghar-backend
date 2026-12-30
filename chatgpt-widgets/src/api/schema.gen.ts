@@ -515,6 +515,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update notifications
+         * @description Old name that the 360 Stays app still uses for PUT /users/notification-settings.
+         */
+        put: operations["update_notifications_compat_api_v1_users_notifications_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/privacy-settings": {
         parameters: {
             query?: never;
@@ -532,6 +552,26 @@ export interface paths {
          * @description Update the current user's privacy settings. Keys not sent keep their stored value.
          */
         put: operations["update_privacy_settings_api_v1_users_privacy_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update privacy
+         * @description Old name that 360 FlatMates up to 1.0.9 calls. Same typed body as PUT /users/privacy-settings.
+         */
+        put: operations["update_privacy_compat_api_v1_users_privacy_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1157,6 +1197,30 @@ export interface paths {
          *     and only after the stay is completed or checked-out.
          */
         post: operations["add_booking_review_api_v1_bookings_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bookings/{booking_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List booking chat messages
+         * @description Messages in the booking chat, newest first. Only the guest and the host.
+         */
+        get: operations["list_messages_api_v1_bookings__booking_id__messages_get"];
+        put?: never;
+        /**
+         * Send a booking chat message
+         * @description Send a message in the booking chat. Only the guest and the host.
+         */
+        post: operations["send_message_api_v1_bookings__booking_id__messages_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9375,6 +9439,25 @@ export interface components {
              */
             user_id?: number | null;
         };
+        /** BookingMessageCreate */
+        BookingMessageCreate: {
+            /** Body */
+            body: string;
+        };
+        /** BookingMessageOut */
+        BookingMessageOut: {
+            /** Id */
+            id: number;
+            /** Sender Id */
+            sender_id: number | null;
+            /** Body */
+            body: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /**
          * BookingOccupancyCheck
          * @description No dates: overlapping bookings are allowed, so only the guest count is checked.
@@ -11168,6 +11251,25 @@ export interface components {
         CursorPage_BlogTag_: {
             /** Items */
             items: components["schemas"]["BlogTag"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Limit */
+            limit: number;
+            /**
+             * Total
+             * @description Set only when the request sets include_total=true; otherwise null.
+             */
+            total: number | null;
+        };
+        /** CursorPage[BookingMessageOut] */
+        CursorPage_BookingMessageOut_: {
+            /** Items */
+            items: components["schemas"]["BookingMessageOut"][];
             /** Next Cursor */
             next_cursor: string | null;
             /**
@@ -23826,6 +23928,48 @@ export interface operations {
             };
         };
     };
+    update_notifications_compat_api_v1_users_notifications_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSettingsWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorEnvelope"];
+                };
+            };
+            /** @description Error. Every non-2xx response has this body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_privacy_settings_api_v1_users_privacy_settings_get: {
         parameters: {
             query?: never;
@@ -23884,6 +24028,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrivacySettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorEnvelope"];
+                };
+            };
+            /** @description Error. Every non-2xx response has this body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_privacy_compat_api_v1_users_privacy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrivacySettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfUser"];
                 };
             };
             /** @description Validation Error */
@@ -25644,6 +25830,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"] | components["schemas"]["BookingStaff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorEnvelope"];
+                };
+            };
+            /** @description Error. Every non-2xx response has this body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_messages_api_v1_bookings__booking_id__messages_get: {
+        parameters: {
+            query?: {
+                /** @description Opaque pagination cursor from a prior response's next_cursor. */
+                cursor?: string | null;
+                /** @description Max items to return (1-100). */
+                limit?: number;
+                /** @description If true, include a total count (extra COUNT query). */
+                include_total?: boolean;
+            };
+            header?: never;
+            path: {
+                booking_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_BookingMessageOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorEnvelope"];
+                };
+            };
+            /** @description Error. Every non-2xx response has this body. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    send_message_api_v1_bookings__booking_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingMessageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingMessageOut"];
                 };
             };
             /** @description Validation Error */
