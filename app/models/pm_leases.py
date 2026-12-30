@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    ColumnElement,
     Date,
     DateTime,
     Float,
@@ -14,14 +15,18 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Text,
+    and_,
+    case,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, db_enum
 from app.models.enums import LeaseStatus
+from app.services.pm import rent_rules
 
 if TYPE_CHECKING:
     from app.models.pm_documents import Document
@@ -30,6 +35,10 @@ if TYPE_CHECKING:
     from app.models.pm_maintenance import MaintenanceRequest
     from app.models.properties import Property
     from app.models.users import User
+
+
+# A tenant still occupies the unit while the lease is active or in its notice window.
+OCCUPIED_LEASE_STATUSES = (LeaseStatus.active, LeaseStatus.expiring_soon)
 
 
 class Lease(Base):
@@ -70,7 +79,9 @@ class Lease(Base):
     tenant_phone: Mapped[str | None] = mapped_column(Text, nullable=True)
     tenant_email: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    status: Mapped[LeaseStatus] = mapped_column(
+    # What the row holds. Read ``status``: it is right even when the daily job did not run.
+    stored_status: Mapped[LeaseStatus] = mapped_column(
+        "status",
         db_enum(LeaseStatus, "lease_status"),
         default=LeaseStatus.draft,
         nullable=False,
@@ -129,3 +140,30 @@ class Lease(Base):
     inspection_checklists: Mapped[list[InspectionChecklist]] = relationship(
         "InspectionChecklist", back_populates="lease"
     )
+
+    @classmethod
+    def past_end(cls, today: date) -> ColumnElement[bool]:
+        """Rows whose tenancy is over: the daily job stores ``expired`` for exactly these."""
+        return and_(cls.stored_status.in_(OCCUPIED_LEASE_STATUSES), cls.end_date < today)
+
+    @hybrid_property
+    def status(self) -> LeaseStatus:
+        """The status today, the same in Python and in SQL. See ``past_end``."""
+        if (
+            self.stored_status in OCCUPIED_LEASE_STATUSES
+            and self.end_date < rent_rules.business_today()
+        ):
+            return LeaseStatus.expired
+        return self.stored_status
+
+    @status.inplace.setter
+    def _set_status(self, value: LeaseStatus) -> None:
+        self.stored_status = value
+
+    @status.inplace.expression
+    @classmethod
+    def _status_expression(cls) -> ColumnElement[LeaseStatus]:
+        return case(
+            (cls.past_end(rent_rules.business_today()), LeaseStatus.expired),
+            else_=cls.stored_status,
+        )

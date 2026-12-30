@@ -66,7 +66,7 @@ async def owner_with_leases(db_session):
                 tenant_user_id=tenant.id,
                 status=status,
                 start_date=date(2026, 1, 1),
-                end_date=date(2027, 12, 31),
+                end_date=date(2087, 12, 31),
                 monthly_rent=rent,
                 security_deposit=0,
                 payment_due_day=1,

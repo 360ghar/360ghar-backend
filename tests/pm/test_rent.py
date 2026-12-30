@@ -55,7 +55,7 @@ async def test_generate_rent_charges_idempotent_and_payment_status(db_session):
         tenant_user_id=tenant.id,
         status=LeaseStatus.active,
         start_date=date(2025, 1, 1),
-        end_date=date(2025, 12, 31),
+        end_date=date(2085, 12, 31),
         monthly_rent=30000,
         security_deposit=60000,
         grace_period_days=5,

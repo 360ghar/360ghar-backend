@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import LeaseStatus, RentChargeStatus, RentPaymentStatus
@@ -131,16 +131,22 @@ async def assess_overdue_charges(db: AsyncSession, *, today: date) -> dict[str, 
     return {"charges_overdue": marked, "late_fees_assessed": fees, "charges_settled": settled}
 
 
-async def expire_leases(db: AsyncSession, *, today: date) -> dict[str, int]:
-    """Move leases by end date: past end -> expired; inside the notice window -> expiring_soon."""
+async def end_past_leases(
+    db: AsyncSession, *, today: date, property_id: int | None = None
+) -> int:
+    """Store ``expired`` on leases past their end date and clear the property pointers.
+
+    ``property_id`` limits it to one property. A new lease needs that: the row of an ended
+    lease still holds the unique active-lease index until its stored status changes.
+    """
+    past_end = Lease.past_end(today)
+    if property_id is not None:
+        past_end = and_(past_end, Lease.property_id == property_id)
     expired_rows = (
         await db.execute(
             update(Lease)
-            .where(
-                Lease.status.in_([LeaseStatus.active, LeaseStatus.expiring_soon]),
-                Lease.end_date < today,
-            )
-            .values(status=LeaseStatus.expired)
+            .where(past_end)
+            .values(stored_status=LeaseStatus.expired)
             .returning(Lease.id, Lease.property_id)
             .execution_options(synchronize_session=False)
         )
@@ -155,21 +161,27 @@ async def expire_leases(db: AsyncSession, *, today: date) -> dict[str, int]:
             .values(current_lease_id=None, current_tenant_id=None)
             .execution_options(synchronize_session=False)
         )
+    return len(expired_rows)
+
+
+async def expire_leases(db: AsyncSession, *, today: date) -> dict[str, int]:
+    """Move leases by end date: past end -> expired; inside the notice window -> expiring_soon."""
+    expired = await end_past_leases(db, today=today)
 
     notice_end = today + timedelta(days=LEASE_EXPIRY_NOTICE_DAYS)
     expiring = await db.execute(
         update(Lease)
         .where(
-            Lease.status == LeaseStatus.active,
+            Lease.stored_status == LeaseStatus.active,
             Lease.end_date >= today,
             Lease.end_date <= notice_end,
         )
-        .values(status=LeaseStatus.expiring_soon)
+        .values(stored_status=LeaseStatus.expiring_soon)
         .execution_options(synchronize_session=False)
     )
     await db.flush()
     return {
-        "leases_expired": len(expired_rows),
+        "leases_expired": expired,
         "leases_expiring_soon": int(getattr(expiring, "rowcount", 0) or 0),
     }
 
@@ -188,6 +200,7 @@ __all__ = [
     "charge_due_total",
     "charge_outstanding",
     "effective_status",
+    "end_past_leases",
     "expire_leases",
     "pending_late_fee",
     "run_lifecycle",

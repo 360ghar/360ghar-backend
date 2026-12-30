@@ -365,7 +365,7 @@ async def load_all_seed(id_map: IDMap, media_urls: dict[str, str]) -> dict[str, 
                     occupied = await session.execute(
                         select(Lease.id).where(
                             Lease.property_id == prop_id,
-                            Lease.status.in_(OCCUPYING_LEASE_STATUSES),
+                            Lease.stored_status.in_(OCCUPYING_LEASE_STATUSES),
                         ).limit(1)
                     )
                     if occupied.first():

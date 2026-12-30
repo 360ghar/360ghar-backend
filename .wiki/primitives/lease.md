@@ -16,7 +16,7 @@ Key columns:
 - `owner_id` - the property owner (a `User`)
 - `tenant_user_id` - nullable. The tenant if they have a platform account. `ON DELETE SET NULL` so deleting a tenant user does not delete the lease.
 - `tenant_name`, `tenant_phone`, `tenant_email` - denormalized tenant contact for pre-account tenants
-- `status` - `LeaseStatus` enum (`draft`, `pending_signature`, `active`, `expiring_soon`, `expired`, `terminated`, `renewed`)
+- `status` - `LeaseStatus` enum (`draft`, `pending_signature`, `active`, `expiring_soon`, `expired`, `terminated`, `renewed`). An `active` or `expiring_soon` lease past its `end_date` reads as `expired`, even when the daily job did not run. `stored_status` is the column value; use it only to write the row or to match the unique index
 - `start_date`, `end_date` - the lease term
 - `monthly_rent`, `security_deposit` - `Numeric(10, 2)` currency fields
 - `late_fee_amount`, `late_fee_percentage`, `grace_period_days`, `payment_due_day` - rent collection configuration

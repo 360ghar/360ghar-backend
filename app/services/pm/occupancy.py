@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from sqlalchemy import and_, exists, select
 
-from app.models.enums import LeaseStatus
-from app.models.pm_leases import Lease
+from app.models.pm_leases import OCCUPIED_LEASE_STATUSES, Lease
 from app.models.properties import Property
 
-# A tenant still occupies the unit while the lease is active or in its notice window.
-OCCUPIED_LEASE_STATUSES = (LeaseStatus.active, LeaseStatus.expiring_soon)
+__all__ = ["OCCUPIED_LEASE_STATUSES", "active_lease_exists"]
 
 
 def active_lease_exists():  # noqa: ANN201 - SQLAlchemy Exists expression

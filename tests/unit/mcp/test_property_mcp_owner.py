@@ -98,7 +98,7 @@ async def listing(db_session):
         tenant_user_id=tenant.id,
         status=LeaseStatus.active,
         start_date=date(2026, 1, 1),
-        end_date=date(2027, 12, 31),
+        end_date=date(2087, 12, 31),
         monthly_rent=25000,
         security_deposit=50000,
         payment_due_day=1,

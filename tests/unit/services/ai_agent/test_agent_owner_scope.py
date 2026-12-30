@@ -111,7 +111,7 @@ async def world(db_session):
             tenant_user_id=tenant.id,
             status=LeaseStatus.active,
             start_date=date(2026, 1, 1),
-            end_date=date(2027, 12, 31),
+            end_date=date(2087, 12, 31),
             monthly_rent=25000,
             security_deposit=50000,
             payment_due_day=1,
@@ -304,8 +304,8 @@ async def test_lease_create_on_own_property_writes_the_row(world):
         _ctx(world.rm_a, "agent", world.db),
         property_id=world.prop_a.id,
         tenant_user_id=world.tenant_a.id,
-        start_date=date(2027, 1, 1),
-        end_date=date(2028, 1, 1),
+        start_date=date(2087, 1, 1),
+        end_date=date(2088, 1, 1),
         monthly_rent=30000,
         security_deposit=60000,
         terms="No pets",
@@ -328,8 +328,8 @@ async def test_lease_create_on_other_owner_property_is_rejected(world):
         _ctx(world.rm_a, "agent", world.db),
         property_id=world.prop_b.id,
         tenant_user_id=world.tenant_a.id,
-        start_date=date(2027, 1, 1),
-        end_date=date(2028, 1, 1),
+        start_date=date(2087, 1, 1),
+        end_date=date(2088, 1, 1),
         monthly_rent=30000,
     )
 
@@ -346,8 +346,8 @@ async def test_lease_create_rejects_end_before_start(world):
         _ctx(world.rm_a, "agent", world.db),
         property_id=world.prop_a.id,
         tenant_user_id=world.tenant_a.id,
-        start_date=date(2028, 1, 1),
-        end_date=date(2027, 1, 1),
+        start_date=date(2088, 1, 1),
+        end_date=date(2087, 1, 1),
         monthly_rent=30000,
     )
 

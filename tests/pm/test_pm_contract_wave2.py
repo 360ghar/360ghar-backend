@@ -34,7 +34,7 @@ from app.schemas.user import User as UserSchema
 from app.services.cloudinary import get_cloudinary_service
 from app.services.pm.lifecycle import assess_overdue_charges, expire_leases
 from app.services.pm.occupancy import OCCUPIED_LEASE_STATUSES
-from app.services.pm.rent_rules import grace_days, is_overdue, late_fee
+from app.services.pm.rent_rules import business_today, grace_days, is_overdue, late_fee
 from app.services.pm_documents import update_document, viewer_file_url
 from app.services.pm_leases import renew_lease
 from app.services.pm_rent import generate_rent_charges, record_rent_payment
@@ -87,7 +87,7 @@ async def _lease(db, owner: User, prop: Property, tenant: User | None, **kwargs)
         "tenant_user_id": tenant.id if tenant else None,
         "status": LeaseStatus.active,
         "start_date": date(2026, 1, 1),
-        "end_date": date(2027, 12, 31),
+        "end_date": date(2087, 12, 31),
         "monthly_rent": Decimal("20000.00"),
         "security_deposit": Decimal("40000.00"),
         "grace_period_days": 5,
@@ -225,13 +225,14 @@ async def test_grace_period_defers_overdue_and_fee(db_session):
 
 
 async def test_lease_expiry_moves_by_end_date(db_session):
+    today = business_today()
     owner = await _user(db_session, role=UserRole.user.value, name="Owner")
     prop = await _property(db_session, owner)
-    soon = await _lease(db_session, owner, prop, None, end_date=TODAY + timedelta(days=10))
+    soon = await _lease(db_session, owner, prop, None, end_date=today + timedelta(days=10))
     prop2 = await _property(db_session, owner)
-    gone = await _lease(db_session, owner, prop2, None, end_date=TODAY - timedelta(days=1))
+    gone = await _lease(db_session, owner, prop2, None, end_date=today - timedelta(days=1))
 
-    stats = await expire_leases(db_session, today=TODAY)
+    stats = await expire_leases(db_session, today=today)
     assert stats["leases_expiring_soon"] >= 1
     assert stats["leases_expired"] >= 1
     await db_session.refresh(soon)
@@ -300,8 +301,8 @@ async def test_renew_only_from_active_or_expiring_soon(db_session):
             db_session,
             actor=owner,
             lease_id=lease.id,
-            start_date=date(2028, 1, 1),
-            end_date=date(2028, 12, 31),
+            start_date=date(2088, 1, 1),
+            end_date=date(2088, 12, 31),
             make_active=True,
         )
 
@@ -336,7 +337,7 @@ async def test_money_is_a_json_number_on_lease_create(test_app, db_session, api_
             json={
                 "property_id": prop.id,
                 "start_date": "2026-01-01",
-                "end_date": "2027-12-31",
+                "end_date": "2087-12-31",
                 "monthly_rent": 25000.5,
                 "security_deposit": 50000,
             },
@@ -357,7 +358,7 @@ async def test_lease_create_rejects_zero_rent(test_app, db_session, api_owner):
             json={
                 "property_id": prop.id,
                 "start_date": "2026-01-01",
-                "end_date": "2027-12-31",
+                "end_date": "2087-12-31",
                 "monthly_rent": 0,
                 "security_deposit": 0,
             },

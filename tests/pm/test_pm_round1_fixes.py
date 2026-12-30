@@ -102,8 +102,8 @@ async def test_tenant_cannot_renew_a_lease_owner_can(test_app, db_session):
     prop = await _property(db_session, owner)
     lease = await _lease(db_session, owner, prop, tenant)
     body = {
-        "start_date": "2028-01-01",
-        "end_date": "2028-12-31",
+        "start_date": "2088-01-01",
+        "end_date": "2088-12-31",
         "make_active": True,
     }
 
@@ -384,7 +384,7 @@ async def test_lease_copies_due_day_and_grace_from_the_property(test_app, db_ses
                 "tenant_name": "Tenant",
                 "status": "active",
                 "start_date": "2026-01-01",
-                "end_date": "2027-12-31",
+                "end_date": "2087-12-31",
                 "monthly_rent": 20000,
                 "security_deposit": 40000,
             },
@@ -544,7 +544,7 @@ async def test_lease_create_rejects_ended_statuses(test_app, db_session):
     body = {
         "property_id": prop.id,
         "start_date": "2026-01-01",
-        "end_date": "2027-12-31",
+        "end_date": "2087-12-31",
         "monthly_rent": 20000,
         "security_deposit": 40000,
     }

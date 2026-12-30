@@ -34,7 +34,7 @@ def _lease_body(property_id: int, *, status: str) -> dict:
         "tenant_email": "typed@example.com",
         "status": status,
         "start_date": "2026-11-01",
-        "end_date": "2027-10-31",
+        "end_date": "2087-10-31",
         "monthly_rent": 20000,
         "security_deposit": 40000,
     }
@@ -48,8 +48,8 @@ def _lease_body(property_id: int, *, status: str) -> dict:
 async def test_active_lease_is_refused_while_another_is_expiring_soon(test_app, db_session):
     owner = await _user(db_session, name="Owner")
     prop = await _property(db_session, owner)
-    lease_a = await _lease(db_session, owner, prop, None)  # active, ends 2027-12-31
-    await expire_leases(db_session, today=date(2027, 12, 1))
+    lease_a = await _lease(db_session, owner, prop, None)  # active, ends 2087-12-31
+    await expire_leases(db_session, today=date(2087, 12, 1))
     await db_session.refresh(lease_a)
     assert lease_a.status == LeaseStatus.expiring_soon
 
@@ -65,7 +65,7 @@ async def test_renew_is_refused_while_another_lease_occupies_the_property(db_ses
     owner = await _user(db_session, name="Owner")
     prop = await _property(db_session, owner)
     old = await _lease(db_session, owner, prop, None)
-    await expire_leases(db_session, today=date(2027, 12, 1))
+    await expire_leases(db_session, today=date(2087, 12, 1))
     await db_session.refresh(old)
     assert old.status == LeaseStatus.expiring_soon
     # A second occupying lease, as rows created before the unique index could hold. The index
@@ -79,8 +79,8 @@ async def test_renew_is_refused_while_another_lease_occupies_the_property(db_ses
             db_session,
             actor=owner,  # type: ignore[arg-type]
             lease_id=old.id,
-            start_date=date(2028, 1, 1),
-            end_date=date(2028, 12, 31),
+            start_date=date(2088, 1, 1),
+            end_date=date(2088, 12, 31),
             make_active=True,
         )
 

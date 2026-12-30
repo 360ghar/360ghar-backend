@@ -44,8 +44,8 @@ async def test_tenant_on_an_expiring_soon_lease_keeps_access(test_app, db_sessio
     owner = await _user(db_session, name="Owner")
     tenant = await _user(db_session, name="Tenant")
     prop = await _property(db_session, owner)
-    lease = await _lease(db_session, owner, prop, tenant)  # active, ends 2027-12-31
-    await expire_leases(db_session, today=datetime(2027, 12, 1, tzinfo=UTC).date())
+    lease = await _lease(db_session, owner, prop, tenant)  # active, ends 2087-12-31
+    await expire_leases(db_session, today=datetime(2087, 12, 1, tzinfo=UTC).date())
     await db_session.refresh(lease)
     assert lease.status == LeaseStatus.expiring_soon
 
@@ -64,7 +64,7 @@ async def test_tenant_on_an_expired_lease_loses_access(test_app, db_session):
     tenant = await _user(db_session, name="Tenant")
     prop = await _property(db_session, owner)
     lease = await _lease(db_session, owner, prop, tenant)
-    await expire_leases(db_session, today=datetime(2028, 1, 10, tzinfo=UTC).date())
+    await expire_leases(db_session, today=datetime(2088, 1, 10, tzinfo=UTC).date())
     await db_session.refresh(lease)
     assert lease.status == LeaseStatus.expired
 
@@ -91,7 +91,7 @@ async def test_orm_declares_one_occupying_lease_per_property(db_session):
             owner_id=owner.id,
             status=LeaseStatus.expiring_soon,
             start_date=datetime(2026, 1, 1, tzinfo=UTC).date(),
-            end_date=datetime(2027, 12, 31, tzinfo=UTC).date(),
+            end_date=datetime(2087, 12, 31, tzinfo=UTC).date(),
             monthly_rent=Decimal("20000.00"),
             security_deposit=Decimal("40000.00"),
             grace_period_days=5,
@@ -112,7 +112,7 @@ async def test_create_lease_maps_the_index_violation_to_400(test_app, db_session
         "property_id": prop.id,
         "status": "active",
         "start_date": "2026-11-01",
-        "end_date": "2027-10-31",
+        "end_date": "2087-10-31",
         "monthly_rent": 20000,
         "security_deposit": 40000,
     }
@@ -358,7 +358,7 @@ async def test_lease_create_refuses_out_of_range_money_and_terms(test_app, db_se
         "property_id": prop.id,
         "status": "draft",
         "start_date": "2026-11-01",
-        "end_date": "2027-10-31",
+        "end_date": "2087-10-31",
         "monthly_rent": 20000,
         "security_deposit": 40000,
         **override,

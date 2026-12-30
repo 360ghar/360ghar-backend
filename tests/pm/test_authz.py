@@ -82,7 +82,7 @@ async def test_pm_authz_owner_agent_tenant_property_access(db_session):
         tenant_user_id=tenant.id,
         status=LeaseStatus.active,
         start_date=date(2025, 1, 1),
-        end_date=date(2025, 12, 31),
+        end_date=date(2085, 12, 31),
         monthly_rent=25000,
         security_deposit=50000,
         grace_period_days=5,

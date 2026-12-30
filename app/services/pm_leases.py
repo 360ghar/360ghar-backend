@@ -19,8 +19,9 @@ from app.models.pm_leases import Lease
 from app.models.properties import Property
 from app.models.users import User
 from app.schemas.pagination import keyset_filter, trim_keyset_lookahead
+from app.services.pm.lifecycle import end_past_leases
 from app.services.pm.occupancy import OCCUPIED_LEASE_STATUSES
-from app.services.pm.rent_rules import DEFAULT_GRACE_DAYS, money
+from app.services.pm.rent_rules import DEFAULT_GRACE_DAYS, business_today, money
 from app.services.pm_authz import (
     Actor,
     assert_can_access_lease,
@@ -117,6 +118,8 @@ async def create_lease(
 
     # Prevent a second occupying lease on the property. An expiring_soon lease still occupies it.
     if status == LeaseStatus.active:
+        if await end_past_leases(db, today=business_today(), property_id=property_id):
+            await db.refresh(prop)
         existing = await db.execute(
             select(Lease.id)
             .where(
