@@ -10,7 +10,11 @@ import pytest
 from sqlalchemy import event, select
 
 from app.models.pm_finance import RentCharge
+from app.models.properties import Property
+from app.models.users import UserSwipe
 from app.services.pm_rent import generate_rent_charges
+from app.services.swipe import batch_unswipe
+from tests.fixtures.factories import PropertyFactory, SwipeFactory
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -51,3 +55,27 @@ async def test_rent_charges_are_inserted_together(db_session, test_user, test_ac
     assert counts[24] == counts[1]
     billed = select(RentCharge.billing_month).where(RentCharge.lease_id == test_active_lease.id)
     assert len(set((await db_session.execute(billed)).scalars())) == 24
+
+
+async def test_swipes_are_removed_together(db_session, test_user, test_agent_user):
+    counts = {}
+    for size in (1, 6):
+        likes = {}
+        for index in range(size):
+            listing = await PropertyFactory.create(db_session, owner=test_agent_user)
+            listing.like_count = index % 3
+            liked = index % 2 == 0
+            await SwipeFactory.create(db_session, test_user, listing, is_liked=liked)
+            # A like comes off once and never below zero; a pass changes nothing.
+            likes[listing.id] = max(listing.like_count - 1, 0) if liked else listing.like_count
+        await db_session.flush()
+        with recorded_statements(db_session) as statements:
+            removed = await batch_unswipe(db_session, test_user.id, [*likes, *likes, 0])
+        counts[size] = len(statements)
+        assert sorted(removed) == sorted(likes)
+        rows = await db_session.execute(
+            select(Property.id, Property.like_count).where(Property.id.in_(likes))
+        )
+        assert dict(rows.tuples().all()) == likes
+        assert not (await db_session.execute(select(UserSwipe.id))).all()
+    assert counts[6] == counts[1]

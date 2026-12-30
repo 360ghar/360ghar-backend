@@ -327,14 +327,16 @@ async def batch_unswipe(db: AsyncSession, user_id: int, property_ids: list[int])
     if not rows:
         return []
 
+    # A user has at most one swipe per property, so each like comes off once.
+    liked_ids = [swipe.property_id for swipe in rows if swipe.is_liked]
     async with db.begin_nested():
+        if liked_ids:
+            await db.execute(
+                update(Property)
+                .where(Property.id.in_(liked_ids))
+                .values(like_count=func.greatest(func.coalesce(Property.like_count, 0) - 1, 0))
+            )
         for swipe in rows:
-            if swipe.is_liked:
-                await db.execute(
-                    update(Property)
-                    .where(Property.id == swipe.property_id)
-                    .values(like_count=func.greatest(func.coalesce(Property.like_count, 0) - 1, 0))
-                )
             await db.delete(swipe)
     await db.flush()
     return [swipe.property_id for swipe in rows if swipe.property_id is not None]
