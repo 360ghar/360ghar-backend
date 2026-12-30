@@ -93,6 +93,20 @@ async def test_a_new_address_moves_the_point_or_clears_it(maps, save, field):
 
 
 @pytest.mark.asyncio
+async def test_the_stored_coordinates_sent_back_with_a_new_address_do_not_hold_the_point(
+    maps, save
+):
+    # The website's edit form loads the stored coordinates and sends them on every save.
+    form = {**_PLACE, "latitude": _OLD[0], "longitude": _OLD[1]}
+    assert await save({**form, "city": "Mumbai"}) == _stored(_NEW)
+    assert "Mumbai" in maps.asked[-1]
+
+    maps.asked.clear()
+    assert await save({**form, "title": "New title"}) == _stored(_OLD)
+    assert maps.asked == []
+
+
+@pytest.mark.asyncio
 async def test_the_point_stays_when_the_place_does_not_change(maps, save):
     assert await save({**_PLACE, "title": "New title"}) == _stored(_OLD)
     assert maps.asked == []

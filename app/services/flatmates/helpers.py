@@ -432,7 +432,7 @@ async def _ensure_match(
 async def geocode_listing(db: AsyncSession, property_id: int, *, moved: bool = False) -> None:
     """Best-effort geocoding for a listing. Uses Google Maps Geocoding API if configured.
 
-    ``moved`` means the address changed and no coordinates came with it: the stored point is
+    ``moved`` means the address changed and no new coordinates came with it: the stored point is
     of the old address. It is replaced, or cleared when the new address has no result.
     """
     import os

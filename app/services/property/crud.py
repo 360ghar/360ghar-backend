@@ -833,8 +833,14 @@ async def update_property(
             lat = update_data.get("latitude", property_obj.latitude)
             lon = update_data.get("longitude", property_obj.longitude)
             update_data["location"] = build_location_wkt(lat, lon)
-        # Clients send the whole address on every save, so compare it with the stored one.
-        moved = "location" not in update_data and any(
+        # Clients send the whole address on every save, and the website the stored coordinates
+        # too, so only a value that differs from the stored one is a change.
+        new_point = any(
+            update_data[part] != getattr(property_obj, part)
+            for part in ("latitude", "longitude")
+            if part in update_data
+        )
+        moved = not new_point and any(
             (update_data[part] or "") != (getattr(property_obj, part) or "")
             for part in ("city", "locality", "sub_locality", "full_address")
             if part in update_data
