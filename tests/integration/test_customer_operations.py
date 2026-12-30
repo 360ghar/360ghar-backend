@@ -8,13 +8,13 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import TypeAdapter
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from app.api.api_v1.dependencies.auth import get_current_active_user
 from app.config import settings
 from app.models.enums import UserRole
 from app.schemas import customer_reads as reads
-from app.services.customer import callback_workflow
+from app.services.customer import callback_workflow, report
 
 BASE = "/api/v1/customers"
 
@@ -172,3 +172,63 @@ async def test_customer_operations(db_session, client, test_app, monkeypatch):
     assert float(forecast["mean_absolute_error"]) == 0
     assert sum(row["eligible"] for row in report["Weekly retention"]) == 42
     assert report["Acquisition"][0]["customers"] == 54
+
+
+def _reads_per_row(plan: dict, inside_subplan: bool = False) -> set[str]:
+    """Tables a plan scans in full once per outer row (a full scan inside a SubPlan)."""
+    inside = inside_subplan or plan.get("Parent Relationship") == "SubPlan"
+    found = {plan["Relation Name"]} if inside and plan["Node Type"] == "Seq Scan" else set()
+    for child in plan.get("Plans", []):
+        found |= _reads_per_row(child, inside)
+    return found
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_customer_report_retention_and_cost(db_session):
+    """Retention counts the right people, and no statement rescans the activity of everybody
+    for each customer: with 10,000 customers that took longer than the statement timeout."""
+    migration = (
+        Path(__file__).parents[2] / "supabase/migrations/20261223000000_customer_operations.sql"
+    )
+    conn = await db_session.connection()
+    await conn.exec_driver_sql(migration.read_text())
+
+    # Days from signup to each activity; daily retention wants one in [1, 2).
+    activity = [[], [0.5], [1], [1.5, 1.6], [2], [0.9, 2.1], [1.999]]
+    for days in activity:
+        uid = (
+            await db_session.execute(
+                text("""insert into users(supabase_user_id,role,is_active,is_verified,created_at)
+            values(gen_random_uuid()::text,'user',true,true,now()-interval '4 days') returning id""")
+            )
+        ).scalar_one()
+        for day in days:
+            await db_session.execute(
+                text("""insert into customer_events(user_id,created_at,kind,product,platform)
+            values(:uid,now()-interval '4 days'+:day*interval '1 day','View','Ghar','web')"""),
+                {"uid": uid, "day": day},
+            )
+
+    statements = []
+
+    def keep(_conn, _cursor, statement, parameters, *_):
+        statements.append((statement, parameters))
+
+    event.listen(conn.sync_connection, "before_cursor_execute", keep)
+    try:
+        daily = (await report(db_session, 30))["Daily retention"]
+    finally:
+        event.remove(conn.sync_connection, "before_cursor_execute", keep)
+    [cohort] = daily
+    returned = sum(any(1 <= day < 2 for day in days) for days in activity)
+    assert (cohort["eligible"], cohort["returned"]) == (len(activity), returned) == (7, 3)
+    assert float(cohort["percent"]) == round(100 * 3 / 7, 1)
+
+    # The planner picks a full scan on small tables even where an index exists, so switch that
+    # off: what is left has no index to use.
+    await db_session.execute(text("set local enable_seqscan=off"))
+    for statement, parameters in statements:
+        plan = (await conn.exec_driver_sql("explain (format json) " + statement, parameters)).scalar()
+        scanned = _reads_per_row(plan[0]["Plan"])
+        assert not scanned & {"leads", "customer_events", "users"}, statement

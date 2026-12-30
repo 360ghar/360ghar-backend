@@ -446,7 +446,8 @@ async def report(db, days) -> dict:
     reports[
         "Signup funnel"
     ] = await query("""with cohort as (select id from users where role='user' and not is_seed_data and not starts_with(supabase_user_id,'__') and created_at>=now()-make_interval(days=>:days)),
-    steps as (select id,(select min(created_at) from leads where user_id=c.id) enquiry from cohort c),
+    enquiries as (select user_id,min(created_at) enquiry from leads group by user_id),
+    steps as (select id,enquiry from cohort left join enquiries on user_id=id),
     visits_step as (select *, (select min(created_at) from visits where user_id=s.id and created_at>=s.enquiry) visit from steps s)
     select count(*) signups,count(enquiry) enquired,count(visit) visited,count(*) filter(where exists(select from customer_actions a where a.user_id=v.id and a.kind='Stage' and a.value='Converted' and a.created_at>=v.visit)) converted from visits_step v""")
     for period, unit, span in (
@@ -456,16 +457,17 @@ async def report(db, days) -> dict:
     ):
         reports[period + " retention"] = await query(f"""
           with cohort as (
-            select u.id,date_trunc('{unit}',u.created_at at time zone 'Asia/Kolkata') joined,
-              exists(select from customer_activity e where e.user_id=u.id and e.product!='CRM'
-                and e.created_at>=u.created_at+interval '{span} days'
-                and e.created_at<u.created_at+interval '{2 * span} days') retained
+            select u.id,u.created_at,date_trunc('{unit}',u.created_at at time zone 'Asia/Kolkata') joined
             from users u where u.role='user' and not u.is_seed_data and not starts_with(u.supabase_user_id,'__')
               and u.created_at between now()-make_interval(days=>:days) and now()-interval '{2 * span} days'
+          ), retained as (
+            select distinct c.id from cohort c join customer_activity e on e.user_id=c.id and e.product!='CRM'
+              and e.created_at>=c.created_at+interval '{span} days'
+              and e.created_at<c.created_at+interval '{2 * span} days'
           )
           select to_char(joined,'DD Mon YYYY') cohort,count(*) eligible,
-            count(*) filter(where retained) returned,round(100.0*avg(retained::int),1) percent
-          from cohort group by joined order by joined desc
+            count(r.id) returned,round(100.0*count(r.id)/count(*),1) percent
+          from cohort c left join retained r on r.id=c.id group by joined order by joined desc
         """)
     reports["Stale listings"] = await query("""
         select p.id,p.title,p.city,p.created_at::date listed from properties p
