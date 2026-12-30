@@ -23,6 +23,7 @@ import hypothesis
 import pytest
 import pytest_asyncio
 import sentry_sdk
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
@@ -30,6 +31,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
+from starlette.datastructures import State
 
 # Ensure no leftover client from a prior import of app.main in this process.
 sentry_sdk.init(dsn=None)
@@ -204,20 +206,15 @@ async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
 # =============================================================================
 
 
-@pytest_asyncio.fixture(scope="function")
-async def test_app(db_session: AsyncSession):
+@pytest.fixture(scope="session")
+def _shared_app() -> FastAPI:
     """
-    Create test application with overridden dependencies.
-
-    Overrides the database dependency to use the test session,
-    ensuring all database operations in tests use the same
-    transaction that will be rolled back.
+    The application, built once: building it takes over a second.
 
     Also adds root-level endpoints that are defined in app/main.py
     but not in the factory.
     """
     from app.config import settings
-    from app.core.database import get_db
 
     app = create_app(testing=True)
 
@@ -240,16 +237,33 @@ async def test_app(db_session: AsyncSession):
             "version": "2.0.0",
         }
 
-    # Override database dependency
+    return app
+
+
+@pytest.fixture
+def test_app(_shared_app: FastAPI, db_session: AsyncSession) -> Iterator[FastAPI]:
+    """
+    The shared application with this test's own overrides.
+
+    Overrides the database dependency to use the test session,
+    ensuring all database operations in tests use the same
+    transaction that will be rolled back.
+
+    A test may change only ``dependency_overrides`` and ``state``; both are
+    replaced for each test. A test that needs another app (its own settings,
+    routes or middleware) must call ``create_app`` itself.
+    """
+    from app.core.database import get_db
+
     async def override_get_db():
         yield db_session
 
-    app.dependency_overrides[get_db] = override_get_db
+    _shared_app.dependency_overrides = {get_db: override_get_db}
+    _shared_app.state = State()
 
-    yield app
+    yield _shared_app
 
-    # Clear overrides
-    app.dependency_overrides.clear()
+    _shared_app.dependency_overrides = {}
 
 
 @pytest_asyncio.fixture(scope="function")
