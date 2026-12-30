@@ -37,7 +37,7 @@ A lease owns its downstream PM entities:
 
 ## Lifecycle and termination
 
-A lease moves `draft` -> `pending_signature` -> `active` -> `expiring_soon` -> `expired`. The `expiring_soon` status is set by a scheduled job when `end_date` is within a configurable window. Renewal creates a new `Lease` row with status `renewed` linked to the same property, and the old lease is marked `expired` rather than `terminated`.
+A lease moves `draft` -> `pending_signature` -> `active` -> `expiring_soon` -> `expired`. The `expiring_soon` status is set by a scheduled job when `end_date` is within a configurable window. Renewal creates a new `Lease` row for the same property and tenant: a `draft`, or `active` with `make_active`. The old lease becomes `renewed` when the new one becomes active, not before. `POST /pm/leases/{id}/activate` makes a draft active with the same rules: it retires the current lease of the same tenant, and refuses (400) while another tenant's lease occupies the property.
 
 Termination is a distinct path. The owner or admin calls `owner_leases_terminate` (or the admin MCP equivalent), which sets `termination_date`, `termination_reason`, and flips `status` to `terminated`. The lifespan startup applies lightweight DDL to ensure `termination_date` and `termination_reason` columns exist, since they were added after the initial migration.
 

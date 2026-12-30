@@ -316,6 +316,10 @@ async def renew_lease(
     security_deposit: float | None = None,
     make_active: bool = False,
 ) -> Lease:
+    """Add the next lease of the same tenant, as a draft or active at once.
+
+    The old lease stays as it is until the new one becomes active (see ``activate_lease``).
+    """
     old = await assert_can_access_lease(db, actor=actor, lease_id=lease_id)
     await assert_can_manage_owner_portfolio(db, actor=actor, owner_id=old.owner_id)
 
@@ -333,22 +337,6 @@ async def renew_lease(
         grace_period_days=None,
     )
 
-    new_status = LeaseStatus.active if make_active else LeaseStatus.draft
-
-    # Prevent creating a second active lease for the same property when renewing
-    if new_status == LeaseStatus.active:
-        existing_active = await db.execute(
-            select(Lease.id)
-            .where(
-                Lease.property_id == old.property_id,
-                Lease.status.in_(OCCUPIED_LEASE_STATUSES),
-                Lease.id != old.id,
-            )
-            .limit(1)
-        )
-        if existing_active.scalar_one_or_none() is not None:
-            raise BadRequestException(detail="Property already has another active lease")
-
     new = Lease(
         property_id=old.property_id,
         owner_id=old.owner_id,
@@ -356,7 +344,7 @@ async def renew_lease(
         tenant_name=old.tenant_name,
         tenant_phone=old.tenant_phone,
         tenant_email=old.tenant_email,
-        status=new_status,
+        status=LeaseStatus.draft,
         start_date=start_date,
         end_date=end_date,
         monthly_rent=money(monthly_rent if monthly_rent is not None else old.monthly_rent),
@@ -370,31 +358,87 @@ async def renew_lease(
         lease_terms=old.lease_terms,
         special_clauses=old.special_clauses,
     )
-    # Retire the old lease before the new one can be active: the unique active-lease index.
-    old.status = LeaseStatus.renewed
+    db.add(new)
     await db.flush()
+    if make_active:
+        await _make_active(db, new, renews=old)
+    await db.refresh(new)
+    return new
+
+
+async def activate_lease(db: AsyncSession, *, actor: Actor, lease_id: int) -> Lease:
+    """Make a draft active. A current lease of the same tenant on the property is renewed by it."""
+    lease = await assert_can_access_lease(db, actor=actor, lease_id=lease_id)
+    await assert_can_manage_owner_portfolio(db, actor=actor, owner_id=lease.owner_id)
+
+    # Already active - no-op
+    if lease.status in OCCUPIED_LEASE_STATUSES:
+        return lease
+    if lease.status != LeaseStatus.draft:
+        raise BadRequestException(
+            detail=f"Cannot activate a lease with status '{lease.status.value}'. "
+            "Only draft leases can be activated."
+        )
+    if lease.end_date < business_today():
+        raise BadRequestException(detail="The end date of this lease has passed")
+
+    await _make_active(db, lease)
+    await db.refresh(lease)
+    return lease
+
+
+def _same_tenant(a: Lease, b: Lease) -> bool:
+    """The same account or, for a tenant without an account, the same typed details."""
+    if a.tenant_user_id is not None or b.tenant_user_id is not None:
+        return a.tenant_user_id == b.tenant_user_id
+    details = (a.tenant_name, a.tenant_phone, a.tenant_email)
+    return any(details) and details == (b.tenant_name, b.tenant_phone, b.tenant_email)
+
+
+async def _make_active(db: AsyncSession, lease: Lease, *, renews: Lease | None = None) -> None:
+    """Start a draft lease and retire the lease it renews, in one step.
+
+    ``renews`` is the current lease of the same tenant when the caller does not name it.
+    Another tenant's current lease is never retired: the draft is refused.
+    """
+    await end_past_leases(db, today=business_today(), property_id=lease.property_id)
+    occupying = (
+        await db.scalars(
+            select(Lease).where(
+                Lease.property_id == lease.property_id,
+                Lease.status.in_(OCCUPIED_LEASE_STATUSES),
+                Lease.id != lease.id,
+            )
+        )
+    ).all()
+    if renews is None:
+        renews = next((current for current in occupying if _same_tenant(current, lease)), None)
+    if any(current is not renews for current in occupying):
+        raise BadRequestException(detail="Property already has another active lease")
+
+    # Retire the old lease before the new one can be active: the unique active-lease index.
+    if renews is not None:
+        renews.status = LeaseStatus.renewed
+        await db.flush()
     try:
         async with db.begin_nested():
-            db.add(new)
+            lease.status = LeaseStatus.active
             await db.flush()
     except IntegrityError as exc:
-        # A concurrent request can add an occupying lease after the pre-check above.
+        # A concurrent request can add an occupying lease after the check above.
         raise _lease_insert_error(exc) from None
-    await db.refresh(new)
 
-    if new_status == LeaseStatus.active:
-        prop = await db.get(Property, new.property_id)
-        if prop:
-            prop.is_managed = True
-            prop.current_lease_id = new.id
-            prop.current_tenant_id = new.tenant_user_id
-            await db.flush()
-
-    return new
+    prop = await db.get(Property, lease.property_id, populate_existing=True)
+    if prop:
+        prop.is_managed = True
+        prop.current_lease_id = lease.id
+        prop.current_tenant_id = lease.tenant_user_id
+        await db.flush()
 
 
 __all__ = [
     "RENEWABLE_LEASE_STATUSES",
+    "activate_lease",
     "create_lease",
     "get_lease",
     "list_leases",

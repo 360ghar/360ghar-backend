@@ -11,6 +11,7 @@ from app.schemas.pm_lease import Lease as LeaseSchema
 from app.schemas.pm_lease import LeaseCreate, LeaseRenew, LeaseTerminate, LeaseUploadSigned
 from app.schemas.user import User as UserSchema
 from app.services.pm_leases import (
+    activate_lease,
     create_lease,
     get_lease,
     list_leases,
@@ -176,7 +177,7 @@ async def renew(
     current_user: UserSchema = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Renew lease."""
+    """Renew lease. The old lease is retired when the new one becomes active, not before."""
     lease = await renew_lease(
         db,
         actor=current_user,
@@ -187,6 +188,21 @@ async def renew(
         security_deposit=payload.security_deposit,
         make_active=payload.make_active,
     )
+    return LeaseSchema.model_validate(lease)
+
+
+@router.post("/{lease_id}/activate", response_model=LeaseSchema, summary="Activate lease")
+async def activate(
+    lease_id: int,
+    current_user: UserSchema = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Make a draft lease active.
+
+    A current lease of the same tenant on the property becomes `renewed`. A current lease of
+    another tenant is a 400. An active lease is returned unchanged.
+    """
+    lease = await activate_lease(db, actor=current_user, lease_id=lease_id)
     return LeaseSchema.model_validate(lease)
 
 

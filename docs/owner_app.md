@@ -471,6 +471,10 @@ Body: {
   "monthly_rent": 27000.00,
   "make_active": true
 }
+# Without make_active the new lease is a draft and the old lease stays active.
+
+# Make a draft lease active. The old lease of the same tenant becomes "renewed".
+POST /api/v1/pm/leases/{lease_id}/activate
 
 # Terminate lease
 POST /api/v1/pm/leases/{lease_id}/terminate
@@ -1406,6 +1410,7 @@ Body: { "full_name": "...", "email": "..." }
 | GET | `/pm/leases/{id}` | Get lease detail |
 | POST | `/pm/leases/{id}/upload-signed` | Upload signed lease |
 | POST | `/pm/leases/{id}/renew` | Renew lease |
+| POST | `/pm/leases/{id}/activate` | Make a draft lease active |
 | POST | `/pm/leases/{id}/terminate` | Terminate lease |
 
 ### 6.7 Rent

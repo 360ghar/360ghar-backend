@@ -287,6 +287,7 @@ API mapping:
 - `GET /api/v1/pm/leases/{lease_id}`
 - `POST /api/v1/pm/leases/{lease_id}/upload-signed`
 - `POST /api/v1/pm/leases/{lease_id}/renew`
+- `POST /api/v1/pm/leases/{lease_id}/activate`
 - `POST /api/v1/pm/leases/{lease_id}/terminate`
 
 ### 5.7 Rent Ledger (Admin)
