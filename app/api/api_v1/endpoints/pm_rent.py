@@ -50,6 +50,8 @@ async def generate_charges(
         start_month=body.start_month,
         months=body.months,
     )
+    # get_db commits after a flush. The charges go in as one statement, without a flush.
+    await db.commit()
     return RentChargeGenerateResult(**result)
 
 

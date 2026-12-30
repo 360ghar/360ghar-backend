@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -103,8 +104,7 @@ async def generate_rent_charges(
         res = await db.execute(stmt)
         leases = list(res.scalars().all())
 
-    created = 0
-    skipped = 0
+    charges: list[dict] = []
 
     for lease in leases:
         for i in range(months):
@@ -122,36 +122,40 @@ async def generate_rent_charges(
             due_day = min(due_day_raw, last_day_of_month)
             due_date = date(billing_month.year, billing_month.month, due_day)
 
-            charge = RentCharge(
-                lease_id=lease.id,
-                property_id=lease.property_id,
-                owner_id=lease.owner_id,
-                tenant_user_id=lease.tenant_user_id,
-                billing_month=billing_month,
-                period_start=period_start,
-                period_end=period_end,
-                due_date=due_date,
-                amount_due=money(lease.monthly_rent),
-                late_fee_assessed=ZERO_MONEY,
-                status=RentChargeStatus.pending,
+            charges.append(
+                {
+                    "lease_id": lease.id,
+                    "property_id": lease.property_id,
+                    "owner_id": lease.owner_id,
+                    "tenant_user_id": lease.tenant_user_id,
+                    "billing_month": billing_month,
+                    "period_start": period_start,
+                    "period_end": period_end,
+                    "due_date": due_date,
+                    "amount_due": money(lease.monthly_rent),
+                    "late_fee_assessed": ZERO_MONEY,
+                    "status": RentChargeStatus.pending,
+                }
             )
-            try:
-                async with db.begin_nested():
-                    db.add(charge)
-                    await db.flush()
-            except IntegrityError as exc:
-                # Only the unique (lease, billing month) key is a skip. Other errors surface.
-                if RENT_CHARGE_MONTH_UNIQUE not in str(exc.orig):
-                    raise ConflictException(
-                        detail="A referenced record is invalid",
-                        error_code="RENT_CHARGE_REFERENCE_INVALID",
-                    ) from None
-                skipped += 1
-                continue
-            else:
-                created += 1
 
-    return {"created": created, "skipped": skipped}
+    created = 0
+    if charges:
+        # A month that is already billed is a skip. Every other integrity error surfaces.
+        new_charges = (
+            insert(RentCharge)
+            .on_conflict_do_nothing(constraint=RENT_CHARGE_MONTH_UNIQUE)
+            .returning(RentCharge.id)
+        )
+        try:
+            async with db.begin_nested():
+                created = len((await db.execute(new_charges, charges)).all())
+        except IntegrityError:
+            raise ConflictException(
+                detail="A referenced record is invalid",
+                error_code="RENT_CHARGE_REFERENCE_INVALID",
+            ) from None
+
+    return {"created": created, "skipped": len(charges) - created}
 
 
 async def list_rent_charges(
