@@ -322,7 +322,7 @@ async def update_visit_details(
     ):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    updated = await update_visit(db, visit_id, visit_update)
+    updated = await update_visit(db, visit_id, visit_update, actor_id=current_user.id)
     if updated is None:
         raise HTTPException(status_code=404, detail="Visit not found")
     return await _visit_out(db, updated, current_user)
@@ -350,7 +350,13 @@ async def reschedule_visit_date(
     ):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    updated = await reschedule_visit(db, visit_id, reschedule_data.new_date, reschedule_data.reason)
+    updated = await reschedule_visit(
+        db,
+        visit_id,
+        reschedule_data.new_date,
+        reschedule_data.reason,
+        actor_id=current_user.id,
+    )
     if updated is None:
         raise BadRequestException(
             detail="Visit cannot be rescheduled to this time", error_code="VISIT_NOT_RESCHEDULABLE"

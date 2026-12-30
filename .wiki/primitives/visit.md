@@ -29,6 +29,8 @@ File: `app/services/visit.py` (547 lines)
 
 The visit service handles both contexts through a single create path. For `flatmate_meet` visits, `_validate_flatmate_visit_context` enforces that a `counterparty_user_id` is present and that the pair has an active match. The canonical pair helper `_canonical_pair(user_id, other_user_id)` sorts the two IDs so lookups are order-independent.
 
+Only the person who did not propose the time may confirm a flatmate meet. The open status names who still has to agree: `requested` waits for `counterparty_user_id`, `reschedule_suggested` waits for `user_id`. So a new time from `user_id` gives `requested`, and a new time from anyone else gives `reschedule_suggested`. A confirmation from another person gives 403 `VISIT_CONFIRM_NOT_ALLOWED`, on `PUT /visits/{id}` and on `PUT /flatmates/visits/{id}`.
+
 Visits load with eager-selectinload options for property images, amenities, counterparty user, and agent, so the API response is single-query.
 
 ## Agent assignment

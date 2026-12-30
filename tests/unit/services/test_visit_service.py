@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BadRequestException, ConflictException
+from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException
 from app.models.enums import VisitStatus
 
 
@@ -431,6 +431,8 @@ async def test_a_finished_flatmate_meet_cannot_be_reopened(
     test_visit.visit_context = "flatmate_meet"
     test_visit.counterparty_user_id = test_user_2.id
     day = test_visit.scheduled_date
+    # The counterparty moves the meet: whatever it was, the other person now has to agree.
+    asks = (None, VisitStatus.requested, VisitStatus.reschedule_suggested)
     changes = [FlatmateVisitUpdate(status=status) for status in VisitStatus]
     changes.append(FlatmateVisitUpdate(scheduled_date=day + timedelta(days=1)))
     for status in VisitStatus:
@@ -438,16 +440,25 @@ async def test_a_finished_flatmate_meet_cannot_be_reopened(
             test_visit.status, test_visit.scheduled_date = status, day
             await db_session.flush()
             finished = status in (VisitStatus.completed, VisitStatus.cancelled)
+            confirms = change.status == VisitStatus.confirmed
+            not_theirs = confirms and status == VisitStatus.reschedule_suggested
             try:
                 await update_visit_status(db_session, test_user_2.id, test_visit.id, change)
-                assert not finished, (status, change)
+                assert not finished and not not_theirs, (status, change)
             except BadRequestException:
                 assert finished, (status, change)
+            except ForbiddenException:
+                assert not_theirs, (status, change)
             await db_session.refresh(test_visit)
             if finished:
                 assert (test_visit.status, test_visit.scheduled_date) == (status, day)
+            elif not_theirs:
+                assert test_visit.status == status
             else:
-                assert test_visit.status == (change.status or status)
+                asked = change.status in asks
+                assert test_visit.status == (
+                    VisitStatus.reschedule_suggested if asked else change.status
+                )
 
 
 @pytest.mark.asyncio
@@ -495,3 +506,84 @@ async def test_a_new_date_for_a_flatmate_meet_follows_the_reschedule_rules(
     assert seen == {"BadRequestException", "ConflictException", "moved"}
     with pytest.raises(ValidationError, match="UTC offset"):
         FlatmateVisitUpdate(scheduled_date=free.replace(tzinfo=None))
+
+
+@pytest.mark.asyncio
+async def test_only_the_person_who_did_not_propose_the_time_confirms_a_meet(
+    db_session: AsyncSession, test_visit, test_user, test_user_2, monkeypatch
+):
+    """From every open status: every proposal by either person, then every confirmation."""
+    from app.schemas.flatmates import FlatmateVisitUpdate
+    from app.schemas.visit import VisitUpdate
+    from app.services.flatmates import update_visit_status
+    from app.services.visit import reschedule_visit, update_visit
+
+    monkeypatch.setattr(
+        "app.services.flatmates.visits.queue_flatmates_realtime_event", lambda *a, **k: None
+    )
+    asker, other, stranger = test_user.id, test_user_2.id, 0
+    assert test_visit.user_id == asker
+    test_visit.visit_context = "flatmate_meet"
+    test_visit.counterparty_user_id = other
+    day = test_visit.scheduled_date
+    meet = test_visit.id
+    confirmed = VisitStatus.confirmed
+    minutes = iter(range(1, 10_000))
+
+    def later():
+        return day + timedelta(days=1, minutes=next(minutes))
+
+    proposals = {
+        "POST reschedule": lambda who: reschedule_visit(db_session, meet, later(), actor_id=who),
+        "PUT date": lambda who: update_visit_status(
+            db_session, who, meet, FlatmateVisitUpdate(scheduled_date=later())
+        ),
+        "PUT date and confirmed": lambda who: update_visit_status(
+            db_session, who, meet, FlatmateVisitUpdate(scheduled_date=later(), status=confirmed)
+        ),
+        "PUT requested": lambda who: update_visit_status(
+            db_session, who, meet, FlatmateVisitUpdate(status=VisitStatus.requested)
+        ),
+        "PUT reschedule_suggested": lambda who: update_visit_status(
+            db_session, who, meet, FlatmateVisitUpdate(status=VisitStatus.reschedule_suggested)
+        ),
+    }
+    confirmations = {
+        "PUT visits": lambda who: update_visit(
+            db_session, meet, VisitUpdate(status=confirmed), actor_id=who
+        ),
+        "PUT flatmates visits": lambda who: update_visit_status(
+            db_session, who, meet, FlatmateVisitUpdate(status=confirmed)
+        ),
+    }
+    # (status, who proposed the time it holds). A confirmed meet can only be confirmed again.
+    starts = [(VisitStatus.requested, asker), (VisitStatus.reschedule_suggested, other)]
+    steps = [(status, None, proposer) for status, proposer in starts] + [
+        (status, how, who)
+        for status in (*(status for status, _ in starts), confirmed)
+        for how in proposals
+        for who in (asker, other)
+    ]
+    for start, how, proposer in steps:
+        for route, confirm in confirmations.items():
+            # The flatmates route answers "Visit not found" to a stranger.
+            people = (asker, other) if route == "PUT flatmates visits" else (asker, other, stranger)
+            for who in people:
+                case = (start, how, proposer, route, who)
+                test_visit.status, test_visit.scheduled_date = start, day
+                await db_session.flush()
+                if how is not None:
+                    await proposals[how](proposer)
+                await db_session.refresh(test_visit)
+                before = test_visit.status
+                assert before != confirmed, case
+                allowed = who != stranger and who != proposer
+                try:
+                    await confirm(who)
+                    assert allowed, case
+                except ForbiddenException:
+                    assert not allowed, case
+                await db_session.refresh(test_visit)
+                assert test_visit.status == (confirmed if allowed else before), case
+                if allowed:
+                    await confirm(who)  # a retry changes nothing

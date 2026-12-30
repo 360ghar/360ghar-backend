@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.config import settings
-from app.core.exceptions import BadRequestException, ConflictException
+from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException
 from app.core.logging import get_logger
 from app.models.agents import Agent
 from app.models.conversations import Conversation, ConversationParticipant
@@ -344,12 +344,38 @@ async def _lock_visit(db: AsyncSession, visit_id: int) -> Visit | None:
     return await db.get(Visit, visit_id, with_for_update=True, populate_existing=True)
 
 
-async def update_visit(db: AsyncSession, visit_id: int, visit_update: VisitUpdate):
+def proposed_meet_status(visit: Visit, actor_id: int | None) -> VisitStatus:
+    """The status of a flatmate meet after one of the two proposed a time.
+
+    An open meet names the person who still has to agree: ``requested`` waits for the
+    counterparty, ``reschedule_suggested`` waits for the person who asked for the meet.
+    """
+    if actor_id == visit.user_id:
+        return VisitStatus.requested
+    return VisitStatus.reschedule_suggested
+
+
+def ensure_may_confirm_meet(visit: Visit, actor_id: int | None) -> None:
+    """Only the one of the two who did not propose the time may confirm an open meet."""
+    waits_for = {
+        VisitStatus.requested: visit.counterparty_user_id,
+        VisitStatus.reschedule_suggested: visit.user_id,
+    }
+    if visit.status in waits_for and actor_id != waits_for[visit.status]:
+        raise ForbiddenException(
+            detail="The other person has to confirm this meet",
+            error_code="VISIT_CONFIRM_NOT_ALLOWED",
+        )
+
+
+async def update_visit(
+    db: AsyncSession, visit_id: int, visit_update: VisitUpdate, actor_id: int | None = None
+):
     """Update a visit.
 
     Status transitions are validated: cancelled/completed visits are terminal
     and cannot be changed, and only pre-defined transitions are allowed from
-    active states.
+    active states. ``actor_id`` is the person who asks; a flatmate meet needs it to be confirmed.
     """
     visit = await _lock_visit(db, visit_id)
 
@@ -369,6 +395,11 @@ async def update_visit(db: AsyncSession, visit_id: int, visit_update: VisitUpdat
                 raise BadRequestException(
                     detail=f"Cannot transition from '{visit.status.value}' to '{new_label}'"
                 )
+        if (
+            new_status == VisitStatus.confirmed
+            and visit.visit_context == VisitContext.flatmate_meet
+        ):
+            ensure_may_confirm_meet(visit, actor_id)
 
     old_status = visit.status
     for field, value in update_data.items():
@@ -448,7 +479,13 @@ async def cancel_visit(db: AsyncSession, visit_id: int, reason: str):
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
-async def reschedule_visit(db: AsyncSession, visit_id: int, new_date: datetime, reason: str | None = None):
+async def reschedule_visit(
+    db: AsyncSession,
+    visit_id: int,
+    new_date: datetime,
+    reason: str | None = None,
+    actor_id: int | None = None,
+):
     """Reschedule a visit and return the updated visit with relationships.
 
     Returns:
@@ -475,7 +512,11 @@ async def reschedule_visit(db: AsyncSession, visit_id: int, new_date: datetime, 
 
     visit.rescheduled_from = visit.scheduled_date
     visit.scheduled_date = new_date
-    visit.status = VisitStatus.reschedule_suggested
+    visit.status = (
+        proposed_meet_status(visit, actor_id)
+        if visit.visit_context == VisitContext.flatmate_meet
+        else VisitStatus.reschedule_suggested
+    )
     if reason:
         # Store reason; field name kept for compatibility
         visit.cancellation_reason = reason

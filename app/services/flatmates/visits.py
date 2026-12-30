@@ -11,7 +11,11 @@ from app.core.exceptions import BadRequestException
 from app.models.enums import VisitContext, VisitStatus
 from app.models.properties import Visit
 from app.services.flatmates.realtime import EVENT_VISIT_UPDATED, queue_flatmates_realtime_event
-from app.services.visit import _ensure_no_visit_conflict
+from app.services.visit import (
+    _ensure_no_visit_conflict,
+    ensure_may_confirm_meet,
+    proposed_meet_status,
+)
 
 
 async def update_visit_status(
@@ -30,9 +34,19 @@ async def update_visit_status(
     if visit.status in (VisitStatus.cancelled, VisitStatus.completed):
         raise BadRequestException(detail=f"A {visit.status.value} visit cannot be changed")
 
-    new_status = payload.status.value if payload.status is not None else None
+    new_status = payload.status
     new_date = payload.scheduled_date
-    if new_date is not None and new_date != visit.scheduled_date:
+    if new_date == visit.scheduled_date:
+        new_date = None
+    if new_status == VisitStatus.confirmed and new_date is None:
+        ensure_may_confirm_meet(visit, user_id)
+    elif new_status not in (VisitStatus.completed, VisitStatus.cancelled) and (
+        new_status is not None or new_date is not None
+    ):
+        # This person proposes a time, so the other one has to confirm it.
+        new_status = proposed_meet_status(visit, user_id)
+
+    if new_date is not None:
         # The rules of POST /visits/{id}/reschedule: a time in the future that is free.
         if new_date < datetime.now(UTC):
             raise BadRequestException(detail="scheduled_date must be in the future")
@@ -44,7 +58,7 @@ async def update_visit_status(
         visit.status = new_status
     await db.flush()
 
-    effective_status = new_status or visit.status
+    effective_status = visit.status.value
 
     for uid in (visit.user_id, visit.counterparty_user_id):
         queue_flatmates_realtime_event(
