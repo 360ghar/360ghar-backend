@@ -6,7 +6,7 @@ import logging
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 #: unknown rather than assumed, and a stale stage would be a claim the filing no
 #: longer supports.
 _CLEARABLE_ON_REPARSE = frozenset({"stage"})
+
+# Far longer than any run takes, and shorter than the daily gap between two runs.
+_STALE_RUN_AGE = timedelta(hours=12)
 
 
 @dataclass
@@ -259,15 +262,36 @@ class BaseScraper(ABC):
             await pw.stop()
 
     async def _start_run(self, db: AsyncSession, run_type: str, triggered_by: int | None) -> int:
-        """Insert a ScraperRun row and return its id."""
+        """Insert a ScraperRun row and return its id.
+
+        First close runs of this scraper that never ended because the server stopped. If one
+        is still alive after all, its ``_finish_run`` writes the real result later.
+        """
+        from sqlalchemy import update
+
         from app.models.data_hub import ScraperRun
         from app.models.enums import ScraperStatus
+        now = datetime.now(UTC)
+        await db.execute(
+            update(ScraperRun)
+            .where(
+                ScraperRun.scraper_name == self.name,
+                ScraperRun.status == ScraperStatus.running,
+                ScraperRun.started_at < now - _STALE_RUN_AGE,
+            )
+            .values(
+                status=ScraperStatus.failed,
+                error_message="The run stopped before it ended",
+                finished_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
         run = ScraperRun(
             scraper_name=self.name,
             run_type=run_type,
             status=ScraperStatus.running,
             triggered_by=triggered_by,
-            started_at=datetime.now(UTC),
+            started_at=now,
         )
         db.add(run)
         await db.flush()

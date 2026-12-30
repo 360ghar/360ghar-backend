@@ -81,7 +81,7 @@ app/models/
 
 ## How it works
 
-Every scraper extends `BaseScraper`. The `run()` method is a three-phase pipeline that carefully manages DB sessions: phase 1 opens a short session to insert a `ScraperRun` row with `status=running`, phase 2 calls `_scrape()` with no DB session held (so the background pool is not exhausted while waiting on external HTTP), and phase 3 opens a fresh session for `_upsert()` and `_finish_run()`. RERA and zoning report page/source coverage and structured errors in `scraper_runs.metadata`; fetch, parse, and row failures determine `success`, `partial`, or `failed`. Per-record writes use savepoints so one bad row does not roll back earlier successes.
+Every scraper extends `BaseScraper`. The `run()` method is a three-phase pipeline that carefully manages DB sessions: phase 1 opens a short session to insert a `ScraperRun` row with `status=running` (and to close as `failed` a run of the same scraper that has been `running` for more than 12 hours, which means that the server stopped during it), phase 2 calls `_scrape()` with no DB session held (so the background pool is not exhausted while waiting on external HTTP), and phase 3 opens a fresh session for `_upsert()` and `_finish_run()`. RERA and zoning report page/source coverage and structured errors in `scraper_runs.metadata`; fetch, parse, and row failures determine `success`, `partial`, or `failed`. Per-record writes use savepoints so one bad row does not roll back earlier successes.
 
 ## Provenance and freshness
 
