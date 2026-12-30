@@ -53,12 +53,12 @@ graph TD
     EC --> UC[(UserConversation)]
     MS -->|mutual?| UM[(UserMatch)]
     UM --> RT1[Supabase Broadcast new_match]
-    Client -->|POST /flatmates/.../messages| MSG[conversations.send_message]
+    Client -->|"POST /flatmates/conversations/{conversation_id}/messages"| MSG[conversations.send_message]
     MSG --> UM2[(UserMessage)]
     MSG --> RT2[Supabase Broadcast new_message]
     Client -->|private channel| RT[flatmates:user:id]
     RT --> Client
-    Mod[Admin] -->|POST /admin/.../moderate| AD[flatmates_admin.py]
+    Mod[Admin] -->|"PUT /flatmates/moderation/listings/{listing_id}"| AD[flatmates_admin.py]
     AD --> MOD[moderation.prescreen/apply]
     MOD -->|moderation_status| LP[listing_preferences JSONB]
 ```

@@ -65,7 +65,7 @@ graph TD
     Flat[flatmates events] --> PUSH[push_notification.py]
     PUSH --> DISP
     PUSH --> RT[Supabase Broadcast new_notification]
-    Client -->|GET /notifications| EP[app/api/.../notifications.py]
+    Client -->|GET /notifications/me| EP[app/api/.../notifications.py]
     EP --> List[list_notifications_for_user]
     Client -->|POST /notifications/devices/register| REG[register_device_token]
 ```

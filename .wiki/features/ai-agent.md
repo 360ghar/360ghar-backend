@@ -14,14 +14,14 @@ app/services/ai_agent/
 ├── agent_service.py       # Agent instance, stream_events, sse_frame, message history builder
 ├── conversation_store.py  # get_or_create_conversation, add_message, get_history, list
 ├── system_prompt.py       # role-aware prompts (guest, user, admin)
-├── tool_bridge.py         # deprecated shim re-exporting from tools/
+├── deps.py                # what a tool call gets: session, user, page context
+├── page_context.py        # the page the user has open, as prompt text
 └── tools/
     ├── __init__.py        # USER_TOOLS, ADMIN_TOOLS, GUEST_TOOLS, get_tools_for_role
     ├── discovery.py       # guest_property_search, guest_property_details, guest_property_recommendations
     ├── owner.py           # owner_* and agent_* tools (676 lines)
     ├── tenant.py          # tenant_* tools
-    ├── booking.py         # bookings_* and agent_bookings_* tools
-    └── visits.py          # visits re-exports
+    └── booking.py         # bookings_* and agent_bookings_* tools
 app/models/
 └── ai_conversations.py    # AIConversation, AIConversationMessage
 ```
@@ -85,7 +85,7 @@ Guest mode (`/agent/chat-public`) is rate-limited at 10 requests per 60 seconds 
 
 ## Entry points for modification
 
-Add a new agent tool by implementing it in `app/services/ai_agent/tools/`, registering it in the appropriate `USER_TOOLS` / `ADMIN_TOOLS` / `GUEST_TOOLS` list in `tools/__init__.py`, and updating the relevant section of `system_prompt.py` so the model knows the capability exists. New tools should delegate to `app/mcp/tool_ops/` to avoid duplicating MCP logic. The `tool_bridge.py` shim is deprecated — import from `tools/` directly.
+Add a new agent tool by implementing it in `app/services/ai_agent/tools/`, registering it in the appropriate `USER_TOOLS` / `ADMIN_TOOLS` / `GUEST_TOOLS` list in `tools/__init__.py`, and updating the relevant section of `system_prompt.py` so the model knows the capability exists. New tools should delegate to `app/mcp/tool_ops/` to avoid duplicating MCP logic.
 
 ## Key source files
 
@@ -101,6 +101,5 @@ Add a new agent tool by implementing it in `app/services/ai_agent/tools/`, regis
 | `app/services/ai_agent/tools/booking.py` | Booking tools |
 | `app/services/ai_agent/tools/discovery.py` | Guest discovery tools |
 | `app/services/ai_agent/deps.py` | `AgentDeps` dependency container |
-| `app/services/ai_agent/tool_bridge.py` | Deprecated re-export shim |
 | `app/models/ai_conversations.py` | `AIConversation`, `AIConversationMessage` |
 | `app/mcp/tool_ops/` | Shared business logic with MCP servers |

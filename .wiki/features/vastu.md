@@ -17,7 +17,7 @@ app/services/ai/vastu/
 app/services/ai/
 ├── base.py                # AIProvider ABC, AIMessage, VisionInput
 └── providers/             # AgnesProvider
-app/core/constants.py      # DEFAULT_VISION_PROVIDER
+app/core/constants/        # DEFAULT_VISION_PROVIDER
 ```
 
 ## Key abstractions
@@ -67,7 +67,7 @@ The response is a `VastuAnalyzeResponse` containing an overall `score` (1-10), `
 ## Integration points
 
 - **AI providers**: vastu uses `get_ai_provider` from `app/services/ai/` with the Agnes AI provider, sharing the same abstraction as [tour AI](virtual-tours.md) and other vision features.
-- **Constants**: `DEFAULT_VISION_PROVIDER` in `app/core/constants.py` (Agnes only).
+- **Constants**: `DEFAULT_VISION_PROVIDER` in `app/core/constants/__init__.py` (Agnes only).
 - **Auth**: the endpoint is public — no `get_current_user` dependency. An `EndpointRateLimiter` allows 5 requests per minute per client IP, on top of the global 500 req/min per-IP window.
 - **Storage**: vastu does not persist uploaded images or analysis results; it is a stateless request-response service.
 
@@ -85,4 +85,4 @@ Vastu rules and prompt engineering live in `app/services/ai/vastu/prompts.py` �
 | `app/services/ai/vastu/schemas.py` | Request/response Pydantic schemas (230 lines) |
 | `app/services/ai/base.py` | AIProvider ABC, AIMessage, VisionInput |
 | `app/services/ai/providers/` | AgnesProvider |
-| `app/core/constants.py` | Vision provider defaults |
+| `app/core/constants/__init__.py` | Vision provider defaults |

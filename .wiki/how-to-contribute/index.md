@@ -9,7 +9,7 @@ This is the entry point for working on the 360Ghar backend. It covers how work i
 Work is tracked through GitHub issues and PRs against `main`. There is no formal project board; coordination is informal because the team is two people. A few principles:
 
 - Match the layer to the change. HTTP behavior goes in `app/api/api_v1/endpoints/`, business rules in `app/services/`, persistence in `app/models/`, transport shapes in `app/schemas/`. The [contribution contract](../../docs/contribution-contract.md) is the authoritative placement guide.
-- Reuse before you create. MCP servers and the AI agent both call shared logic in `app/mcp/tool_ops/` and `app/services/ai_agent/tool_bridge.py`. Do not duplicate service-layer behavior in a new surface.
+- Reuse before you create. MCP servers and the AI agent both call shared logic in `app/mcp/tool_ops/` and `app/services/ai_agent/tools/`. Do not duplicate service-layer behavior in a new surface.
 - Read the [architecture contract](../../docs/architecture-contract.md) before touching cross-cutting infrastructure. Lifespan wiring, schedulers, and shared httpx clients have specific ownership rules.
 - Check [lore.md](../lore.md) for the current active refactor. As of June 2026, cursor pagination is rolling out across list endpoints; new list endpoints should follow the 3-tuple `(items, next_cursor, has_more)` pattern.
 

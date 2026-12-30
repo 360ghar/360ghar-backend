@@ -56,7 +56,7 @@ graph TD
     Persist --> SEO[auto meta_title, meta_description, reading_time, word_count]
     Persist --> Cats[DEFAULT_CATEGORIES, DEFAULT_TAGS attached]
     Persist --> DB[(BlogPost, BlogPostCategory, BlogPostTag)]
-    Client -->|GET /blog| EP[app/api/.../blog.py]
+    Client -->|GET /blog/posts| EP[app/api/.../blog.py]
     EP --> List[keyset paginated published posts]
 ```
 

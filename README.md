@@ -394,9 +394,9 @@ Additional endpoints:
 ### Notifications API
 
 - `POST /api/v1/notifications/devices/register` — Register or refresh device token (uses auth header when present)
-- `POST /api/v1/notifications/send/token` — Send to a single token (admin only)
-- `POST /api/v1/notifications/send/user` — Send to all tokens for a user (admin only)
-- `POST /api/v1/notifications/send/bulk` — Bulk send to up to 500 tokens (admin only)
+- `POST /api/v1/notifications/send/typed/user` — Send a registered type to one user (admin only)
+- `POST /api/v1/notifications/marketing/broadcast` — Marketing send to every active user (admin only)
+- `POST /api/v1/notifications/marketing/segment` — Marketing send to a segment (admin only)
 - `POST /api/v1/notifications/deliveries/{delivery_id}/opened` — Mark a delivery as opened
 
 ## Key Implementation Details

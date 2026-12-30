@@ -12,7 +12,7 @@ Endpoints in `app/api/api_v1/endpoints/` are thin controllers: validate input, e
 
 ## Shared MCP tool logic
 
-MCP tool business logic lives in `app/mcp/tool_ops/`. Both MCP servers (`app/mcp/user_server.py`, `app/mcp/admin/server.py`) and the AI agent (`app/services/ai_agent/tool_bridge.py`) call into `tool_ops`. Never duplicate tool behavior in the server or the bridge. When adding a new MCP tool, implement the logic in `tool_ops/` first, then wire it through both surfaces. Multi-client wrappers in `app/mcp/chatgpt/` format responses and bind widgets but still call `tool_ops` for the actual work.
+MCP tool business logic lives in `app/mcp/tool_ops/`. Both MCP servers (`app/mcp/user/server.py`, `app/mcp/admin/server.py`) and the AI agent (`app/services/ai_agent/tools/`) call into `tool_ops`. Never duplicate tool behavior in the server or the agent. When adding a new MCP tool, implement the logic in `tool_ops/` first, then wire it through both surfaces. Multi-client wrappers in `app/mcp/chatgpt/` format responses and bind widgets but still call `tool_ops` for the actual work.
 
 ## Shared httpx clients
 

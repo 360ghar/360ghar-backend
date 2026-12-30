@@ -66,7 +66,7 @@ The AI layer is the complex part. Each AI operation creates an `AIJob` row with 
 
 ```mermaid
 graph TD
-    Client -->|POST /tours/.../ai/analyze| EP[app/api/.../ai.py]
+    Client -->|"POST /ai/tours/{tour_id}/analyze"| EP[app/api/.../ai.py]
     EP --> AS[analyze_scene]
     AS --> JOB[enqueue_job status=pending]
     JOB --> BG[worker claims the job]
@@ -75,11 +75,11 @@ graph TD
     AI -->|JSON parse fail + retry| JSON[_complete_json_with_retry]
     JSON --> UPD[update_job_status completed]
     UPD --> Client2[ws job status from a row poll]
-    Client -->|POST /tours/.../ai/suggest-hotspots| SH[suggest_scene_hotspots]
+    Client -->|"POST /ai/scenes/{scene_id}/hotspots"| SH[suggest_scene_hotspots]
     SH --> BG2[worker _run_hotspot_suggestions]
     BG2 --> APPLY[apply_hotspot_suggestions]
     APPLY --> HP[(Hotspot rows)]
-    Public -->|GET /tours/public/{slug}| PUB[public.py]
+    Public -->|"GET /public/tours/{tour_id}"| PUB[public.py]
     PUB --> EVT[record_analytics_event]
     EVT --> TA[(TourAnalyticsEvent)]
 ```

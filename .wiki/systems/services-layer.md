@@ -88,8 +88,8 @@ graph TD
     Service --> Cache["app/core/cache<br/>CacheManager + decorators"]
     MCP["app/mcp tool"] --> ToolOps["app/mcp/tool_ops"]
     ToolOps --> Service
-    AIAgent["app/services/ai_agent"] --> ToolBridge["tool_bridge"]
-    ToolBridge --> ToolOps
+    AIAgent["app/services/ai_agent"] --> AgentTools["ai_agent/tools"]
+    AgentTools --> ToolOps
 ```
 
 Only queue-backed `ai_jobs` need the worker. The API still runs scene thumbnail and metadata processing through `asyncio.create_task`. The API enqueues an `ai_jobs` row through `app/services/tour_ai/jobs.py` (`enqueue_job`), which also reserves the credits of a chargeable job (`app/services/tour_credits/`). The worker process (`python -m app.worker`) claims the row and runs the handler that `app/services/tour_ai/job_registry.py` names. `docs/tours-v2.md` describes the queue, the handlers, the credits, R2 and the GPU contract.
@@ -100,7 +100,7 @@ Services own the unit of work: they begin queries on the injected session, commi
 
 - **Endpoints** in `app/api/api_v1/endpoints/` instantiate services with `Depends(get_db)`.
 - **MCP servers** call the same services through `app/mcp/tool_ops/`, never re-implementing business rules. See [features/mcp-servers](../features/mcp-servers.md).
-- **AI agent** routes tool calls through `app/services/ai_agent/tool_bridge.py` into `tool_ops`.
+- **AI agent** routes tool calls through `app/services/ai_agent/tools/` into `tool_ops`.
 - **Schedulles** in `app/services/*_scheduler.py` register jobs on the shared scheduler; see [infrastructure](infrastructure.md).
 - **Cache** is applied via `@cached` decorators and `PropertyCacheManager`; see [cache-subsystem](cache-subsystem.md).
 

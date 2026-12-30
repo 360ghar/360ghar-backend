@@ -8,7 +8,7 @@ The backend follows a layered architecture that runs from `app/infrastructure/` 
 
 ## Pages
 
-- [api-layer](api-layer.md) — REST surface: 333 endpoints across 38 modules, router composition, auth dependencies, OpenAPI tags.
+- [api-layer](api-layer.md) — REST surface: 398 endpoints across 74 modules, router composition, auth dependencies, OpenAPI tags.
 - [services-layer](services-layer.md) — Async-first business logic, the service class pattern, AsyncSession injection, 50+ modules.
 - [repositories](repositories.md) — `BaseRepository`, `PropertyRepository`, `PropertyQueryBuilder` (geospatial, full-text, filters).
 - [models](models.md) — 96 ORM tables across 22 model files, 100 enums, relationships, the `EnumStringType` adapter.

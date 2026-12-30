@@ -60,6 +60,7 @@ Declared in `pyproject.toml` under `[project].dependencies`. Requires Python `>=
 - `qrcode[pil]>=8.2` - QR code generation
 - `bleach>=6.3.0` - HTML sanitization for blog content
 - `PyYAML>=6.0.3` - YAML parsing
+- `zstandard>=0.25.0` - decompression of SPZ 3D world files
 - `dnspython>=2.8.0` - DNS resolution
 - `PyJWT[crypto]>=2.9.0` - JWT verification against Supabase JWKS
 
