@@ -429,8 +429,12 @@ async def _ensure_match(
     return match
 
 
-async def geocode_listing(db: AsyncSession, property_id: int) -> None:
-    """Best-effort geocoding for a listing. Uses Google Maps Geocoding API if configured."""
+async def geocode_listing(db: AsyncSession, property_id: int, *, moved: bool = False) -> None:
+    """Best-effort geocoding for a listing. Uses Google Maps Geocoding API if configured.
+
+    ``moved`` means the address changed and no coordinates came with it: the stored point is
+    of the old address. It is replaced, or cleared when the new address has no result.
+    """
     import os
 
     api_key = os.getenv("GOOGLE_MAPS_API_KEY")
@@ -441,17 +445,24 @@ async def geocode_listing(db: AsyncSession, property_id: int) -> None:
     prop = (await db.execute(stmt)).scalar_one_or_none()
     if prop is None:
         return
-    if prop.latitude is not None and prop.longitude is not None:
+    if not moved and prop.latitude is not None and prop.longitude is not None:
         if prop.location is None:
             prop.location = wkt_point(prop.longitude, prop.latitude)
             await db.flush()
         return
 
-    address_parts = [prop.full_address, prop.locality, prop.city, prop.state]
+    address_parts = [prop.full_address, prop.sub_locality, prop.locality, prop.city, prop.state]
     address = ", ".join(p for p in address_parts if p)
-    if not address:
+    point = await _geocode(address, api_key) if address else None
+    if point is None and not moved:
         return
+    prop.latitude, prop.longitude = point or (None, None)
+    prop.location = wkt_point(point[1], point[0]) if point else None
+    await db.flush()
 
+
+async def _geocode(address: str, api_key: str) -> tuple[float, float] | None:
+    """The (latitude, longitude) of an address, or None when there is no answer."""
     try:
         from app.core.http import get_general_client
 
@@ -461,13 +472,10 @@ async def geocode_listing(db: AsyncSession, property_id: int) -> None:
             params={"address": address, "key": api_key},
             timeout=10.0,
         )
-        data = resp.json()
-        if data.get("results"):
-            loc = data["results"][0]["geometry"]["location"]
-            prop.latitude = loc["lat"]
-            prop.longitude = loc["lng"]
-            prop.location = wkt_point(prop.longitude, prop.latitude)
-            await db.flush()
+        results = resp.json().get("results")
+        if results:
+            loc = results[0]["geometry"]["location"]
+            return loc["lat"], loc["lng"]
     except Exception as exc:  # noqa: BLE001
         logger.warning("Property geocoding failed (best-effort): %s", exc, exc_info=True)
-        pass
+    return None

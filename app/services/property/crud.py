@@ -828,6 +828,12 @@ async def update_property(
             lat = update_data.get("latitude", property_obj.latitude)
             lon = update_data.get("longitude", property_obj.longitude)
             update_data["location"] = build_location_wkt(lat, lon)
+        # Clients send the whole address on every save, so compare it with the stored one.
+        moved = "location" not in update_data and any(
+            (update_data[part] or "") != (getattr(property_obj, part) or "")
+            for part in ("city", "locality", "sub_locality", "full_address")
+            if part in update_data
+        )
 
         for field, value in update_data.items():
             setattr(property_obj, field, value)
@@ -861,7 +867,7 @@ async def update_property(
 
         await db.flush()
         if final_property_type in PG_FLATMATE_TYPES:
-            await geocode_listing(db, property_id)
+            await geocode_listing(db, property_id, moved=moved)
         # Re-fetch with relationships to avoid MissingGreenlet on property_amenities
         repo = PropertyRepository(db)
         property_obj = await repo.get_property_with_owner(property_id)
