@@ -166,3 +166,19 @@ async def test_only_an_unexpected_exception_reaches_sentry_and_without_the_argum
     body = json.dumps(sentry_events)
     assert note not in body
     assert SECRET not in body
+
+
+@pytest.mark.parametrize("status_code", [401, 429, 503, None])
+async def test_a_refusal_by_an_upstream_service_is_reported(status_code, sentry_events):
+    """An AI or mail client sets ``status_code`` too, and its 401 is our failure."""
+    failure = RuntimeError("upstream refused")
+    failure.status_code = status_code
+    server = AppsSDKFastMCP("upstream")
+
+    @server.tool("crash")
+    async def crash():
+        raise failure
+
+    async with Client(server) as client:
+        await client.call_tool("crash", {}, raise_on_error=False)
+    assert [event["tags"] for event in sentry_events] == [{"mcp.tool": "crash"}]

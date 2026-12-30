@@ -174,13 +174,13 @@ def map_mcp_exception(
 
 
 def report_mcp_exception(exc: BaseException, *, tool_name: str) -> None:
-    """Send a failed tool to Sentry.
+    """Send a failed tool to Sentry, unless it refused the call with one of our 4xx errors.
 
     FastMCP turns every failure into a normal response, so Sentry's own MCP and
     FastAPI integrations never see one. ``app.main`` strips what the caller sent
     from the events that carry this tag.
     """
-    if getattr(exc, "status_code", 500) >= 500:
+    if not isinstance(exc, BaseAPIException) or exc.status_code >= 500:
         sentry_sdk.capture_exception(exc, tags={"mcp.tool": tool_name})
 
 
