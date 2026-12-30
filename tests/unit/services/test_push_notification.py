@@ -44,7 +44,7 @@ class TestDispatchFallback:
                 mock_db_session,
                 recipient_db_id=1,
                 peer_name="Bob",
-                match_id=7,
+                conversation_id=7,
             )
             assert result["fallback"] is True
 
@@ -57,6 +57,7 @@ class TestDispatchFallback:
             result = await notify_listing_approved(
                 mock_db_session,
                 recipient_db_id=1,
+                property_id=5,
                 listing_title="My Room",
             )
             assert result["fallback"] is True
@@ -113,7 +114,12 @@ class TestNotifyDeepLinks:
             mock_db_session.begin_nested.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_new_match_has_no_route_until_a_conversation_id_is_passed(self, mock_db_session):
+    @pytest.mark.parametrize(
+        ("conversation_id", "link"), [(99, "/flatmates/chat/99"), (None, None)]
+    )
+    async def test_new_match_opens_its_chat_when_there_is_one(
+        self, mock_db_session, conversation_id, link
+    ):
         with patch(
             "app.services.notification_dispatcher.dispatch_notification_to_user",
             new_callable=AsyncMock,
@@ -123,14 +129,12 @@ class TestNotifyDeepLinks:
                 mock_db_session,
                 recipient_db_id=1,
                 peer_name="Bob",
-                match_id=99,
+                conversation_id=conversation_id,
             )
-            call_kwargs = mock_dispatch.call_args.kwargs
-            # The chat route takes a conversation id. match_id is not one, so no route is sent.
-            assert call_kwargs.get("deep_link") is None
+            assert mock_dispatch.call_args.kwargs.get("deep_link") == link
 
     @pytest.mark.asyncio
-    async def test_listing_approved_has_no_route(self, mock_db_session):
+    async def test_listing_approved_opens_the_listing(self, mock_db_session):
         with patch(
             "app.services.notification_dispatcher.dispatch_notification_to_user",
             new_callable=AsyncMock,
@@ -139,12 +143,12 @@ class TestNotifyDeepLinks:
             await notify_listing_approved(
                 mock_db_session,
                 recipient_db_id=1,
+                property_id=5,
                 listing_title="Room A",
                 boosted_for_hours=24,
             )
             call_kwargs = mock_dispatch.call_args.kwargs
-            # The flatmates app has no /post route, so no deep link is sent.
-            assert call_kwargs.get("deep_link") is None
+            assert call_kwargs.get("deep_link") == "/flatmates/listing/5"
             assert "boosted for 24 hours" in call_kwargs["body"]
 
     @pytest.mark.asyncio
@@ -164,6 +168,7 @@ class TestNotifyDeepLinks:
             await notify_listing_approved(
                 mock_db_session,
                 recipient_db_id=1,
+                property_id=5,
                 listing_title="Room A",
                 realtime_publish_immediately=True,
             )

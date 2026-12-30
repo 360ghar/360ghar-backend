@@ -29,12 +29,12 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _chat_route(identifier: int) -> str:
-    """Flatmates chat route. The path comes from the deep-link registry, the single source."""
+def _link(entity: str, identifier: int) -> str:
+    """Flatmates link of a "chat" or "listing". The path comes from the deep-link registry."""
     app = get_app("flatmates")
     if app is None:  # pragma: no cover - the registry always defines flatmates
         raise RuntimeError("flatmates app missing from the deep-link registry")
-    return app.https_path("chat", str(identifier))
+    return app.https_path(entity, str(identifier))
 
 
 async def _dispatch(
@@ -136,7 +136,7 @@ async def notify_new_message(
         type_key="flatmate_new_message",
         title=sender_name,
         body="Sent you a message",
-        deep_link=_chat_route(conversation_id),
+        deep_link=_link("chat", conversation_id),
     )
 
 
@@ -145,20 +145,16 @@ async def notify_new_match(
     *,
     recipient_db_id: int,
     peer_name: str,
-    match_id: int,
+    conversation_id: int | None,
 ) -> dict[str, Any]:
-    """Notify a user about a new flatmate match.
-
-    No deep link yet. The chat route needs the conversation id, not match_id.
-    The match detail opens the conversation.
-    """
+    """Notify a user about a new flatmate match. Opens the chat of the match, when it has one."""
     return await _dispatch(
         db,
         user_db_id=recipient_db_id,
         type_key="flatmate_new_match",
         title="New Match!",
         body=f"You matched with {peer_name}",
-        deep_link=None,
+        deep_link=_link("chat", conversation_id) if conversation_id is not None else None,
     )
 
 
@@ -166,14 +162,12 @@ async def notify_listing_approved(
     db: AsyncSession,
     *,
     recipient_db_id: int,
+    property_id: int,
     listing_title: str,
     boosted_for_hours: int | None = None,
     realtime_publish_immediately: bool = False,
 ) -> dict[str, Any]:
-    """Notify a listing owner that their flatmate listing was approved.
-
-    No deep link. The flatmates app has no /post route.
-    """
+    """Notify a listing owner that their flatmate listing was approved. Opens the listing."""
     body = f'Your listing "{listing_title}" is now live'
     if boosted_for_hours:
         body = f"{body} and boosted for {boosted_for_hours} hours"
@@ -183,7 +177,7 @@ async def notify_listing_approved(
         type_key="flatmate_listing_approved",
         title="Listing Approved",
         body=body,
-        deep_link=None,
+        deep_link=_link("listing", property_id),
         realtime_publish_immediately=realtime_publish_immediately,
     )
 

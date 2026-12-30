@@ -218,13 +218,13 @@ async def record_swipe(
                         db,
                         recipient_db_id=payload.target_user_id,
                         peer_name=swiper_name,
-                        match_id=match_id,
+                        conversation_id=conversation_id,
                     )
                     await notify_new_match(
                         db,
                         recipient_db_id=user_id,
                         peer_name=target_name,
-                        match_id=match_id,
+                        conversation_id=conversation_id,
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Match notification failed (best-effort): %s", exc, exc_info=True)

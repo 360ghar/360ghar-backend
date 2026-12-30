@@ -224,6 +224,7 @@ async def moderate_listing(
         await notify_listing_approved(
             db,
             recipient_db_id=listing.owner_id,
+            property_id=listing.id,
             listing_title=listing.title or "Your listing",
             realtime_publish_immediately=True,
         )
