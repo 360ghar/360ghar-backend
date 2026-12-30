@@ -53,9 +53,9 @@ app/
 
 | Abstraction | Location | Purpose |
 |---|---|---|
-| `api_router` | `app/api/api_v1/api.py` | Single `APIRouter` that all endpoint modules attach to with a prefix and tag |
+| `register_api_routes` | `app/api/api_v1/api.py` | Includes every endpoint module router straight in the app, with `API_V1_STR` plus its prefix, its tag and the unknown-query-key check |
 | `create_app` | `app/factory.py` | App factory that builds the FastAPI instance, OpenAPI tags, lifespan, middleware, MCP apps |
-| `register_routes` | `app/infrastructure/routing.py` | Mounts `api_router` at `API_V1_STR`, plus WS, share, OAuth well-known, and the two MCP apps |
+| `register_routes` | `app/infrastructure/routing.py` | Calls `register_api_routes(app)`, then adds WS, share, OAuth well-known, and the two MCP apps |
 | `OPENAPI_TAGS` | `app/factory.py` | Tag descriptions used by Swagger/Redoc grouping |
 | `install_openapi` | `app/infrastructure/openapi.py` | Post-processes the schema: error envelopes on every operation, bearer security per operation, standard bound keywords |
 | Auth dependencies | `app/api/api_v1/dependencies/auth.py` | `get_current_user`, `get_current_user_optional`, `get_current_active_user`, `get_current_cached_active_user`, `get_current_agent`, `get_current_admin` |
@@ -66,8 +66,7 @@ app/
 graph LR
     Client -->|HTTP| App[FastAPI app]
     App --> MW["Middleware stack<br/>CORS, rate limit, security, request ID, logging"]
-    MW --> Router["api_router mounted at /api/v1"]
-    Router --> Endpoint["endpoint module router<br/>prefix + tag"]
+    MW --> Endpoint["endpoint module router<br/>/api/v1 + prefix, tag, unknown query keys refused"]
     Endpoint --> Deps["Auth dependencies<br/>get_current_user / get_current_*"]
     Deps --> Service["app/services business logic"]
     Endpoint --> Service
@@ -75,9 +74,9 @@ graph LR
     App --> WS["/ws/* websocket routes"]
 ```
 
-Each endpoint module defines its own `APIRouter` and is included by `api_router` with a `prefix` and `tags=[...]`. The tags mirror the entries in `OPENAPI_TAGS` so Swagger groups operations by domain (properties, bookings, pm-rent, data-hub, and so on). A `/api/v1/health` route redirects to the root `/health` endpoint with a 307.
+Each endpoint module defines its own `APIRouter` and is included straight in the app by `register_api_routes` with a `prefix` and `tags=[...]`. There is no router in between: it would build every route a second time. The tags mirror the entries in `OPENAPI_TAGS` so Swagger groups operations by domain (properties, bookings, pm-rent, data-hub, and so on). A `/api/v1/health` route redirects to the root `/health` endpoint with a 307.
 
-The factory mounts `api_router` at `settings.API_V1_STR` (default `/api/v1`), then adds the websocket router, the share preview router, the OAuth well-known routers, and the two MCP sub-apps at `/mcp` and `/mcp-admin`. `redirect_slashes=False` plus a trailing-slash middleware normalizes paths.
+`register_routes` calls `register_api_routes(app)`, which puts `settings.API_V1_STR` (default `/api/v1`) before every prefix, then adds the websocket router, the share preview router, the OAuth well-known routers, and the two MCP sub-apps at `/mcp` and `/mcp-admin`. `redirect_slashes=False` plus a trailing-slash middleware normalizes paths.
 
 ## Integration points
 

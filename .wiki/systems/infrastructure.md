@@ -47,7 +47,7 @@ graph TD
     Build --> App["FastAPI(lifespan=..., openapi_tags=OPENAPI_TAGS)"]
     App --> RegMW["register_middleware<br/>CORS → rate limit → security → cache control → trailing slash → request ID → logging"]
     App --> RegErr["register_exception_handlers"]
-    App --> RegRoutes["register_routes<br/>api_router, ws, share, oauth, /mcp, /mcp-admin"]
+    App --> RegRoutes["register_routes<br/>register_api_routes, ws, share, oauth, /mcp, /mcp-admin"]
     Lifespan["lifespan(app)"] --> Cache["initialize_cache"]
     Lifespan --> Migrations["_apply_pending_migrations<br/>ALTER TYPE / ADD COLUMN IF NOT EXISTS"]
     Lifespan --> DNS["_prewarm_supabase_dns<br/>getaddrinfo against SUPABASE_URL"]

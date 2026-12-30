@@ -6,7 +6,7 @@ Active contributors: Saksham, Ravi
 
 ## Router composition
 
-All REST routers are mounted by `app/api/api_v1/api.py` onto a single `APIRouter` named `api_router`, which the app factory mounts at `/api/v1`. The file imports 56 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and calls `include_router` 58 times, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
+All REST routers are included straight in the app by `register_api_routes(app)` in `app/api/api_v1/api.py`, each under `/api/v1` and with the check that refuses unknown query keys. The file imports 56 endpoint modules (the deep-link fallback pages in `app/api/deeplinks.py` are mounted at the root, not under `/api/v1`) and includes 59 routers, with explicit `prefix` and `tags`. Tags drive the OpenAPI grouping in Swagger UI at `/api/v1/docs`. The authoritative full OpenAPI spec is committed at `docs/openapi.json` (regenerate with `uv run python scripts/generate_openapi.py`); a curated flatmates-only subset lives at `docs/flatmates-openapi.yaml`.
 
 ## Route groups
 
@@ -93,7 +93,7 @@ The engine is implemented in `app/services/flatmates/compatibility.py` and is al
 - `GET /agent/conversations/{id}/messages` (bare list) is removed. Use `GET /agent/conversations/{id}/messages/page`.
 - A cursor is bound to the request filters. A cursor sent with other filters returns 422 `INVALID_CURSOR`.
 - Streaming endpoints (SSE, AI agent chat) release the main DB session and use the background pool via `get_bg_db`.
-- MCP routes (`/mcp`, `/mcp-admin`) are mounted outside `api_router` and bypass the request ID middleware for streaming tool calls.
+- MCP routes (`/mcp`, `/mcp-admin`) are mounted outside `register_api_routes` and bypass the request ID middleware for streaming tool calls.
 
 ## Capture and assembly v2
 
