@@ -29,6 +29,7 @@ import pytest
 from bs4 import BeautifulSoup
 
 from app.config import settings
+from app.services.data_hub import delhi_rera_projects
 from app.services.data_hub.delhi_rera_projects import (
     DELHI_SEARCH_REQUIRES_CAPTCHA,
     DelhiReraProjectScraper,
@@ -569,6 +570,8 @@ def _install_fetch(
         return payloads.get(url, DETAIL_FIXTURE.read_text(encoding="utf-8"))
 
     monkeypatch.setattr(DelhiReraProjectScraper, "_fetch_url", fake_fetch)
+    # The pause between two filings is for the real portal.
+    monkeypatch.setattr(delhi_rera_projects, "_DETAIL_DELAY_SECONDS", 0)
     return calls
 
 

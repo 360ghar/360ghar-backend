@@ -24,6 +24,7 @@ from sqlalchemy import func, select, text
 
 from app.config import settings
 from app.models.data_hub import ReraProject, ReraProjectCost, ReraProjectProfile
+from app.services.data_hub import delhi_rera_projects
 from app.services.data_hub.base_scraper import attach_source_checked_at
 from app.services.data_hub.delhi_rera_projects import (
     DelhiReraProjectScraper,
@@ -57,6 +58,8 @@ def _install_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
         return register_html if url == REGISTER_URL else detail_html
 
     monkeypatch.setattr(DelhiReraProjectScraper, "_fetch_url", fake_fetch)
+    # The pause between two filings is for the real portal.
+    monkeypatch.setattr(delhi_rera_projects, "_DETAIL_DELAY_SECONDS", 0)
 
 
 async def _delhi_records(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
