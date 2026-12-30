@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, insert, select
 
 from app.models.conversations import Conversation, ConversationParticipant
 from app.models.enums import LeaseStatus
@@ -112,6 +112,41 @@ async def test_scenes_are_reordered_together(db_session, test_user):
             (scene_id, index) for index, scene_id in enumerate(wanted)
         ]
     assert counts[12] == counts[2]
+
+
+async def test_a_reorder_touches_only_the_scenes_that_move(db_session, test_user):
+    """A scene added by another request after the check keeps its place, as do unmoved scenes."""
+    tour = Tour(user_id=test_user.id, title="Home")
+    db_session.add(tour)
+    await db_session.flush()
+    long_ago = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    values = {"tour_id": tour.id, "image_url": "https://x/1.jpg", "updated_at": long_ago}
+    scenes = [Scene(**values, title=str(index), order_index=index) for index in range(3)]
+    db_session.add_all(scenes)
+    await db_session.commit()
+    first, second, third = [scene.id for scene in scenes]
+    connection = db_session.bind.sync_connection
+
+    def add_late_scene(conn, _cursor, statement, *_):
+        if statement.startswith("UPDATE scenes"):
+            conn.execute(insert(Scene.__table__).values(**values, title="late", order_index=3))
+
+    event.listen(connection, "before_cursor_execute", add_late_scene)
+    try:
+        result = await reorder_scenes(db_session, tour.id, test_user.id, [second, first, third])
+    finally:
+        event.remove(connection, "before_cursor_execute", add_late_scene)
+
+    late = result[-1]
+    assert [(scene.id, scene.order_index) for scene in result] == [
+        (second, 0), (first, 1), (third, 2), (late.id, 3),
+    ]
+    await db_session.refresh(late)
+    assert late.title == "late"
+    stored = await db_session.execute(
+        select(Scene.id).where(Scene.tour_id == tour.id, Scene.updated_at == long_ago)
+    )
+    assert set(stored.scalars()) == {third, late.id}
 
 
 async def _add_activity(db_session, me: User, number: int) -> None:

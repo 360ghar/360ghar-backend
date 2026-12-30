@@ -299,7 +299,12 @@ async def reorder_scenes(
         position = case(
             {scene_id: index for index, scene_id in enumerate(scene_ids)}, value=Scene.id
         )
-        await db.execute(update(Scene).where(Scene.tour_id == tour_id).values(order_index=position))
+        # Only the scenes asked for: another request can add one after the check above.
+        await db.execute(
+            update(Scene)
+            .where(Scene.id.in_(scene_ids), Scene.order_index != position)
+            .values(order_index=position)
+        )
 
     await db.commit()
 
