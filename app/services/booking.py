@@ -12,6 +12,8 @@ from app.config import settings
 from app.core.exceptions import (
     BadRequestException,
     BookingConflictError,
+    ConflictException,
+    NotFoundException,
     PropertyNotFoundException,
 )
 from app.core.logging import get_logger
@@ -328,6 +330,9 @@ async def process_payment(db: AsyncSession, payment_data: BookingPayment):
 
     Validates that the supplied amount covers the booking total to prevent
     underpayment attacks where a user sends a tiny amount to mark a booking as paid.
+
+    A paid booking keeps its first transaction reference. The same reference again changes
+    nothing and returns False, so a client can safely retry. A different one is refused.
     """
     booking = await _lock_booking(db, payment_data.booking_id)
 
@@ -338,6 +343,14 @@ async def process_payment(db: AsyncSession, payment_data: BookingPayment):
             raise BadRequestException(
                 detail="Booking cannot take a payment in its current status",
                 error_code="BOOKING_NOT_PAYABLE",
+            )
+
+        if booking.payment_status == PaymentStatus.paid and booking.transaction_id is not None:
+            if booking.transaction_id == payment_data.transaction_id:
+                return False
+            raise ConflictException(
+                detail="Booking is already paid with another transaction reference",
+                error_code="BOOKING_ALREADY_PAID",
             )
 
         # Prevent payment amount bypass
@@ -370,7 +383,7 @@ async def process_payment(db: AsyncSession, payment_data: BookingPayment):
         )
         return True
 
-    return False
+    raise NotFoundException(detail="Booking not found")
 
 async def add_review(db: AsyncSession, review_data: BookingReview, actor_id: int):
     """Add a guest review to a completed booking.

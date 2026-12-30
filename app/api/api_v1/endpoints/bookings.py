@@ -437,9 +437,9 @@ async def process_booking_payment(
     ):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    success = await process_payment(db, payment_data)
-    if not success:
-        raise BadRequestException(detail="Payment processing failed", error_code="PAYMENT_FAILED")
+    if not await process_payment(db, payment_data):
+        # The same payment sent again. The guest was already told.
+        return await _reload_out(db, payment_data.booking_id, viewer)
 
     # Send booking confirmation notification via multi-channel dispatcher
     try:

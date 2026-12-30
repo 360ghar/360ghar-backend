@@ -942,6 +942,45 @@ async def test_payment_still_confirms_a_pending_booking(test_app, client: AsyncC
     assert response.json()["payment_status"] == "paid"
 
 
+@pytest.mark.parametrize("booking_status", [s for s in BookingStatus if s not in CLOSED_STATUSES])
+async def test_a_paid_booking_keeps_its_first_transaction(
+    test_app, client: AsyncClient, db_session, booking_status
+):
+    """The same payment again is a retry and changes nothing. Another reference is refused."""
+    guest = await UserFactory.create(db_session)
+    admin = await UserFactory.create(db_session, role=UserRole.admin.value)
+    booking = await BookingFactory.create(
+        db_session,
+        user=guest,
+        property_obj=await _property(db_session),
+        booking_status=booking_status,
+    )
+    _act_as(test_app, admin, get_current_active_user)
+    payment = {
+        "booking_id": booking.id,
+        "payment_method": "cash",
+        "transaction_id": "TXN-1",
+        "amount": float(booking.total_amount),
+    }
+    notify = AsyncMock()
+    with patch("app.api.api_v1.endpoints.bookings.dispatch_notification_to_user", new=notify):
+        first = await client.post("/api/v1/bookings/payment", json=payment)
+        retry = await client.post(
+            "/api/v1/bookings/payment", json={**payment, "payment_method": "upi"}
+        )
+        other = await client.post(
+            "/api/v1/bookings/payment", json={**payment, "transaction_id": "TXN-2"}
+        )
+
+    assert (first.status_code, retry.status_code) == (200, 200), retry.text
+    assert retry.json() == first.json()
+    assert other.status_code == 409, other.text
+    assert other.json()["error"]["code"] == "BOOKING_ALREADY_PAID"
+    await db_session.refresh(booking)
+    assert (booking.transaction_id, booking.payment_method) == ("TXN-1", "cash")
+    notify.assert_awaited_once()
+
+
 async def test_non_guest_review_is_rejected_with_review_not_allowed(
     test_app, client: AsyncClient, db_session
 ):

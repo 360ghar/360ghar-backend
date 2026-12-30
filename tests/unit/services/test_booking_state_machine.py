@@ -44,6 +44,7 @@ async def test_guest_operations_follow_the_booking_lifecycle(db_session, test_bo
         booking.booking_status, booking.payment_status = status, payment
         booking.check_out_date = first_day + timedelta(days=nights)
         booking.total_amount, booking.refund_amount = Decimal("1.00"), None
+        booking.transaction_id = None
         await db_session.flush()
         try:
             if operation == "change dates":
