@@ -9,9 +9,17 @@ Usage
 Designed to be invoked by an existing scheduler hook. If no scheduler is
 available, run it ad-hoc::
 
-    python -c "import asyncio; \\
-      from app.services.media.integrity_sweep import run_image_integrity_sweep; \\
-      print(asyncio.run(run_image_integrity_sweep()))"
+    python - <<'EOF'
+    import asyncio
+    from app.core.database import AsyncSessionLocalBG
+    from app.services.media.integrity_sweep import run_image_integrity_sweep
+
+    async def main():
+        async with AsyncSessionLocalBG() as db:
+            print(await run_image_integrity_sweep(db))
+
+    asyncio.run(main())
+    EOF
 
 The sample size is controlled by ``IMAGE_SWEEP_SAMPLE_SIZE`` (default 200)
 and stratified 50/50 between recent and random rows so both new uploads and
