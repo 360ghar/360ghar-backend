@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, Query
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import Field
 from starlette.applications import Starlette
@@ -310,10 +311,13 @@ def test_envelope_builder_omits_empty_details():
     }
 
 
-def test_strict_query_dependency_is_attached_to_api_router():
-    from app.api.api_v1.api import api_router
-
-    assert any(
-        dep.dependency is query_params.reject_unknown_query_params
-        for dep in api_router.dependencies
-    )
+def test_strict_query_dependency_is_attached_to_every_versioned_route(_shared_app):
+    routes = [
+        route
+        for route in _shared_app.routes
+        if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
+    ]
+    assert len(routes) > 300
+    for route in routes:
+        calls = [dep.call for dep in route.dependant.dependencies]
+        assert query_params.reject_unknown_query_params in calls, route.path
